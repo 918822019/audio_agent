@@ -22,9 +22,12 @@ PYTHONPATH=$PWD python examples/analyze_usage.py
 推荐阅读顺序：
 
 1. [快速开始](getting-started.md)
-2. [架构](agent_architecture.md)
-3. 模块说明：`硬件抽象层` / `信号分析层` / `决策引擎`
-4. [开发与维护](development.md)
+2. [Windows 部署](windows-deployment.md)
+3. [架构](agent_architecture.md)
+4. 模块说明：`硬件抽象层` / `信号分析层` / `决策引擎`
+5. [开发与维护](development.md)
+
+> Windows 用户建议优先阅读 [Windows 部署](windows-deployment.md)。
 
 如果需要在本地预览（需要安装 mkdocs-material）：
 

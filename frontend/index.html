@@ -141,10 +141,25 @@
 
     <section class="panel">
       <h2>真实麦克风测试</h2>
+      <div class="controls prompt-controls">
+        <label class="prompt-label">真实麦克风风格 Prompt
+          <input
+            id="micPromptInput"
+            class="prompt-input"
+            type="text"
+            placeholder="例如：我的人声太薄，想要更厚一点但保持清晰"
+          />
+        </label>
+      </div>
       <div class="virtual-test-grid">
         <label>输入设备
           <select id="micDevice">
             <option value="default">系统默认输入设备</option>
+          </select>
+        </label>
+        <label>目标风格
+          <select id="micStylePreset">
+            <option value="natural_chat">自然聊天</option>
           </select>
         </label>
         <label>采样率
@@ -159,11 +174,22 @@
         <label>轮数
           <input id="micLoops" type="number" step="1" min="1" max="20" value="5" />
         </label>
+        <label>自动调节步数
+          <input id="micMaxSteps" type="number" step="1" min="1" max="8" value="4" />
+        </label>
+        <label class="checkbox-label">
+          <input id="micApplyProfile" type="checkbox" checked />
+          应用自动调音配置到 Agent
+        </label>
       </div>
       <div class="controls">
         <button id="runMicTestBtn">执行麦克风测试</button>
+        <button id="runMicAutoTuneBtn">真实麦克风自动调音</button>
+        <button id="runMicPromptTuneBtn">按 Prompt 自动调音</button>
       </div>
       <pre id="micTestResult" class="log virtual-test-result">未执行</pre>
+      <pre id="micAutoTuneResult" class="log virtual-test-result">未执行</pre>
+      <pre id="micPromptTuneResult" class="log virtual-test-result">未执行</pre>
     </section>
 
     <section class="panel">

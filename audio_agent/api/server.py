@@ -619,6 +619,378 @@ def _level_check(avg_rms_db):
     }
 
 
+def _default_mic_profile() -> dict:
+    return {
+        "gain_db": 0.0,
+        "eq_low_db": 0.0,
+        "eq_presence_db": 0.0,
+        "compressor_ratio": 2.0,
+        "compressor_threshold_db": -18.0,
+        "noise_reduction": 0.2,
+        "gate_db": -60.0,
+    }
+
+
+def _normalize_mic_profile(profile: dict | None) -> dict:
+    base = _default_mic_profile()
+    incoming = profile or {}
+    base["gain_db"] = float(incoming.get("gain_db", base["gain_db"]))
+    base["eq_low_db"] = float(incoming.get("eq_low_db", base["eq_low_db"]))
+    base["eq_presence_db"] = float(
+        incoming.get("eq_presence_db", base["eq_presence_db"])
+    )
+    base["compressor_ratio"] = float(
+        incoming.get("compressor_ratio", base["compressor_ratio"])
+    )
+    base["compressor_threshold_db"] = float(
+        incoming.get(
+            "compressor_threshold_db",
+            base["compressor_threshold_db"],
+        )
+    )
+    base["noise_reduction"] = float(
+        incoming.get("noise_reduction", base["noise_reduction"])
+    )
+    base["gate_db"] = float(incoming.get("gate_db", base["gate_db"]))
+
+    base["gain_db"] = max(-12.0, min(20.0, base["gain_db"]))
+    base["eq_low_db"] = max(-6.0, min(6.0, base["eq_low_db"]))
+    base["eq_presence_db"] = max(-6.0, min(6.0, base["eq_presence_db"]))
+    base["compressor_ratio"] = max(1.0, min(8.0, base["compressor_ratio"]))
+    base["compressor_threshold_db"] = max(
+        -40.0,
+        min(-4.0, base["compressor_threshold_db"]),
+    )
+    base["noise_reduction"] = max(0.0, min(1.0, base["noise_reduction"]))
+    base["gate_db"] = max(-80.0, min(-20.0, base["gate_db"]))
+    return base
+
+
+def _average_bands(iterations: list) -> dict:
+    bucket: dict[str, list[float]] = {}
+    for item in iterations:
+        bands = item.get("bands_db", {}) if isinstance(item, dict) else {}
+        if not isinstance(bands, dict):
+            continue
+        for key, value in bands.items():
+            if value is None:
+                continue
+            bucket.setdefault(key, []).append(float(value))
+
+    out = {}
+    for key, values in bucket.items():
+        out[key] = _safe_json_float(np.mean(values)) if values else None
+    return out
+
+
+def _mic_features(mic_result: dict) -> dict:
+    summary = mic_result.get("summary", {}) if isinstance(mic_result, dict) else {}
+    iterations = (
+        mic_result.get("iterations", []) if isinstance(mic_result, dict) else []
+    )
+    avg_rms_db = summary.get("avg_rms_db")
+    avg_peak_db = summary.get("avg_peak_db")
+    bands = _average_bands(iterations)
+
+    dynamic_span_db = None
+    if avg_peak_db is not None and avg_rms_db is not None:
+        dynamic_span_db = _safe_json_float(float(avg_peak_db) - float(avg_rms_db))
+
+    return {
+        "avg_rms_db": avg_rms_db,
+        "avg_peak_db": avg_peak_db,
+        "dynamic_span_db": dynamic_span_db,
+        "bands_db": bands,
+    }
+
+
+def _mic_style_target(style_id: str) -> dict:
+    preset = _get_style_preset(style_id) or {}
+    target = preset.get("target", {}) if isinstance(preset, dict) else {}
+    rms_min = float(target.get("rms_min_db", -56.0))
+    rms_max = float(target.get("rms_max_db", -38.0))
+
+    defaults = {
+        "natural_chat": {"dynamic": 16.0, "presence": 0.0, "warmth": 0.0},
+        "clear_bright": {"dynamic": 14.0, "presence": 3.0, "warmth": -1.0},
+        "warm_close": {"dynamic": 12.0, "presence": -1.0, "warmth": 3.0},
+        "radio_host": {"dynamic": 10.0, "presence": 2.0, "warmth": 1.0},
+    }
+    profile = defaults.get(style_id, defaults["natural_chat"])
+    return {
+        "rms_center": (rms_min + rms_max) / 2.0,
+        "rms_min": rms_min,
+        "rms_max": rms_max,
+        "dynamic": float(profile["dynamic"]),
+        "presence": float(profile["presence"]),
+        "warmth": float(profile["warmth"]),
+    }
+
+
+def _project_mic_features(raw: dict, profile: dict) -> dict:
+    avg_rms_db = raw.get("avg_rms_db")
+    avg_peak_db = raw.get("avg_peak_db")
+    bands = dict(raw.get("bands_db", {}))
+
+    gain_db = float(profile.get("gain_db", 0.0))
+    eq_low_db = float(profile.get("eq_low_db", 0.0))
+    eq_presence_db = float(profile.get("eq_presence_db", 0.0))
+    comp_ratio = float(profile.get("compressor_ratio", 2.0))
+    noise_reduction = float(profile.get("noise_reduction", 0.2))
+
+    projected_rms = None
+    if avg_rms_db is not None:
+        projected_rms = float(avg_rms_db) + gain_db - (noise_reduction * 2.0)
+
+    projected_peak = None
+    if avg_peak_db is not None:
+        projected_peak = (
+            float(avg_peak_db) + gain_db - (max(0.0, comp_ratio - 1.0) * 1.4)
+        )
+
+    projected_dynamic = None
+    if projected_peak is not None and projected_rms is not None:
+        projected_dynamic = projected_peak - projected_rms
+
+    low_key = "30-150Hz"
+    mid_key = "150-500Hz"
+    high_key = "500-5000Hz"
+
+    low = bands.get(low_key)
+    mid = bands.get(mid_key)
+    high = bands.get(high_key)
+
+    if low is not None:
+        bands[low_key] = float(low) + eq_low_db - (noise_reduction * 0.3)
+    if mid is not None:
+        bands[mid_key] = float(mid) - (noise_reduction * 0.2)
+    if high is not None:
+        bands[high_key] = float(high) + eq_presence_db - (noise_reduction * 0.6)
+
+    presence_delta = None
+    warmth_delta = None
+    low_v = bands.get(low_key)
+    mid_v = bands.get(mid_key)
+    high_v = bands.get(high_key)
+    if high_v is not None and mid_v is not None:
+        presence_delta = float(high_v) - float(mid_v)
+    if low_v is not None and mid_v is not None:
+        warmth_delta = float(low_v) - float(mid_v)
+
+    return {
+        "avg_rms_db": (
+            _safe_json_float(projected_rms) if projected_rms is not None else None
+        ),
+        "avg_peak_db": (
+            _safe_json_float(projected_peak) if projected_peak is not None else None
+        ),
+        "dynamic_span_db": (
+            _safe_json_float(projected_dynamic)
+            if projected_dynamic is not None
+            else None
+        ),
+        "presence_delta_db": (
+            _safe_json_float(presence_delta) if presence_delta is not None else None
+        ),
+        "warmth_delta_db": (
+            _safe_json_float(warmth_delta) if warmth_delta is not None else None
+        ),
+        "bands_db": bands,
+    }
+
+
+def _evaluate_mic_projection(style_id: str, projected: dict) -> dict:
+    target = _mic_style_target(style_id)
+    fit = "good"
+    score = 100
+    adjustments = []
+
+    rms = projected.get("avg_rms_db")
+    if rms is None:
+        fit = "bad"
+        score -= 50
+        adjustments.append("未获得有效电平，检查麦克风权限/连接")
+    else:
+        if rms < target["rms_min"]:
+            fit = "warn"
+            score -= 20
+            adjustments.append("建议提升增益（gain）")
+        elif rms > target["rms_max"]:
+            fit = "warn"
+            score -= 20
+            adjustments.append("建议降低增益或加强压缩")
+
+    dyn = projected.get("dynamic_span_db")
+    if dyn is not None:
+        gap = abs(float(dyn) - float(target["dynamic"]))
+        if gap > 8.0:
+            fit = "warn" if fit == "good" else fit
+            score -= 15
+            adjustments.append("建议调整 compressor ratio / threshold")
+
+    presence = projected.get("presence_delta_db")
+    if presence is not None:
+        if abs(float(presence) - float(target["presence"])) > 4.0:
+            fit = "warn" if fit == "good" else fit
+            score -= 10
+            adjustments.append("建议调整高频 presence EQ")
+
+    warmth = projected.get("warmth_delta_db")
+    if warmth is not None:
+        if abs(float(warmth) - float(target["warmth"])) > 4.0:
+            fit = "warn" if fit == "good" else fit
+            score -= 10
+            adjustments.append("建议调整低频低中频 EQ")
+
+    if score < 55:
+        fit = "bad"
+
+    return {
+        "fit": fit,
+        "score": max(0, min(100, score)),
+        "message": "真实麦克风自动调音评估完成",
+        "adjustments": adjustments,
+        "target": target,
+    }
+
+
+def _step_mic_profile(profile: dict, projected: dict, style_id: str) -> dict:
+    target = _mic_style_target(style_id)
+    new_profile = dict(profile)
+
+    rms = projected.get("avg_rms_db")
+    if rms is not None:
+        if rms < target["rms_min"]:
+            new_profile["gain_db"] = float(new_profile["gain_db"]) + 1.5
+        elif rms > target["rms_max"]:
+            new_profile["gain_db"] = float(new_profile["gain_db"]) - 1.5
+
+    dyn = projected.get("dynamic_span_db")
+    if dyn is not None:
+        if dyn > target["dynamic"] + 2.0:
+            new_profile["compressor_ratio"] = (
+                float(new_profile["compressor_ratio"]) + 0.4
+            )
+            new_profile["compressor_threshold_db"] = (
+                float(new_profile["compressor_threshold_db"]) - 1.0
+            )
+        elif dyn < target["dynamic"] - 2.0:
+            new_profile["compressor_ratio"] = (
+                float(new_profile["compressor_ratio"]) - 0.3
+            )
+
+    presence = projected.get("presence_delta_db")
+    if presence is not None:
+        delta = float(target["presence"]) - float(presence)
+        if delta > 1.0:
+            new_profile["eq_presence_db"] = float(new_profile["eq_presence_db"]) + 0.8
+        elif delta < -1.0:
+            new_profile["eq_presence_db"] = float(new_profile["eq_presence_db"]) - 0.8
+
+    warmth = projected.get("warmth_delta_db")
+    if warmth is not None:
+        delta = float(target["warmth"]) - float(warmth)
+        if delta > 1.0:
+            new_profile["eq_low_db"] = float(new_profile["eq_low_db"]) + 0.8
+        elif delta < -1.0:
+            new_profile["eq_low_db"] = float(new_profile["eq_low_db"]) - 0.8
+
+    raw_high = projected.get("bands_db", {}).get("500-5000Hz")
+    if raw_high is not None and raw_high > -35.0:
+        new_profile["noise_reduction"] = float(new_profile["noise_reduction"]) + 0.08
+    elif raw_high is not None and raw_high < -58.0:
+        new_profile["noise_reduction"] = float(new_profile["noise_reduction"]) - 0.05
+
+    return _normalize_mic_profile(new_profile)
+
+
+def _autotune_real_mic(style_id: str, payload: dict) -> dict:
+    preset = _get_style_preset(style_id)
+    if preset is None:
+        return {"ok": False, "error": f"unknown style: {style_id}"}
+
+    max_steps = _clamp_int(payload.get("max_steps", 4), 4, 1, 8)
+    apply_profile = bool(payload.get("apply_profile", True))
+    profile = _normalize_mic_profile(
+        payload.get("tuning_profile") or _state.get("mic_tuning_profile")
+    )
+
+    history = []
+    final_eval = None
+    final_raw = None
+    final_projected = None
+
+    for step in range(1, max_steps + 1):
+        mic_result = _run_mic_test(payload)
+        if not mic_result.get("ok"):
+            return mic_result
+
+        raw_features = _mic_features(mic_result)
+        projected = _project_mic_features(raw_features, profile)
+        evaluation = _evaluate_mic_projection(style_id, projected)
+
+        history.append(
+            {
+                "step": step,
+                "profile": dict(profile),
+                "raw": raw_features,
+                "projected": projected,
+                "evaluation": evaluation,
+            }
+        )
+
+        final_eval = evaluation
+        final_raw = raw_features
+        final_projected = projected
+
+        if evaluation.get("fit") == "good":
+            break
+
+        next_profile = _step_mic_profile(profile, projected, style_id)
+        if next_profile == profile:
+            break
+
+        _record_action(
+            "auto_adjust_mic_profile",
+            {
+                "style_id": style_id,
+                "step": step,
+                "old_profile": profile,
+                "new_profile": next_profile,
+            },
+        )
+        profile = next_profile
+
+    if apply_profile:
+        _state["mic_tuning_profile"] = profile
+        _record_action(
+            "apply_mic_tuning_profile",
+            {
+                "style_id": style_id,
+                "profile": profile,
+            },
+        )
+
+    return {
+        "ok": True,
+        "style": {
+            "id": style_id,
+            "name": preset.get("name"),
+            "description": preset.get("description"),
+        },
+        "tuning_profile": profile,
+        "history": history,
+        "raw_features": final_raw,
+        "projected_features": final_projected,
+        "evaluation": final_eval,
+        "applied_profile": apply_profile,
+        "note": (
+            "当前为软件参数闭环：基于真实麦克风采样评估并联动"
+            "增益/EQ/压缩/降噪配置，便于后续应用到直播链路。"
+        ),
+    }
+
+
 # 允许前端在本地开发时访问
 app.add_middleware(
     CORSMiddleware,
@@ -632,6 +1004,7 @@ controller = create_application(action_notifier=api_events.notify)
 _state: dict[str, Any] = {
     "status": "stopped",
     "backend_mode": "auto",
+    "mic_tuning_profile": _default_mic_profile(),
     "backend_config": {
         "virtual": {
             "waveform": "sine",
@@ -947,6 +1320,51 @@ async def hardware_mic_test(payload: dict | None = None):
         return _run_mic_test(payload)
     except Exception as e:
         return {"ok": False, "error": str(e)}
+
+
+@app.get("/api/hardware/mic_profile")
+async def hardware_mic_profile():
+    return {
+        "ok": True,
+        "profile": _state.get("mic_tuning_profile", _default_mic_profile()),
+    }
+
+
+@app.post("/api/hardware/mic_auto_tune")
+async def hardware_mic_auto_tune(payload: dict | None = None):
+    body = payload or {}
+    style_id = body.get("style_id") or "natural_chat"
+    try:
+        return _autotune_real_mic(style_id, body)
+    except Exception as e:
+        return {"ok": False, "error": str(e)}
+
+
+@app.post("/api/hardware/mic_auto_tune_by_prompt")
+async def hardware_mic_auto_tune_by_prompt(payload: dict | None = None):
+    body = payload or {}
+    prompt = str(body.get("prompt", "")).strip()
+    parsed = _style_from_prompt(prompt)
+
+    tune_payload = dict(body)
+    tune_payload["style_id"] = parsed["style_id"]
+    try:
+        result = _autotune_real_mic(parsed["style_id"], tune_payload)
+    except Exception as e:
+        return {"ok": False, "error": str(e)}
+
+    if not result.get("ok"):
+        return result
+
+    result["prompt"] = {
+        "text": prompt,
+        "parsed_style_id": parsed["style_id"],
+        "confidence": parsed["confidence"],
+        "reason": parsed["reason"],
+        "matched": parsed["matched"],
+        "scores": parsed["scores"],
+    }
+    return result
 
 
 @app.post("/api/hardware/preflight")

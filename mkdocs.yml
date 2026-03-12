@@ -18,6 +18,7 @@ markdown_extensions:
 nav:
   - 首页: index.md
   - 快速开始: getting-started.md
+  - Windows 部署: windows-deployment.md
   - 架构: agent_architecture.md
   - 模块说明:
     - 硬件抽象层: hardware.md

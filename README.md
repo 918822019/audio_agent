@@ -12,6 +12,20 @@ python -m pip install -r requirements.txt
 PYTHONPATH=$PWD python examples/analyze_usage.py
 ```
 
+Windows 快速部署（PowerShell）：
+
+```powershell
+python -m venv .venv
+.\.venv\Scripts\Activate.ps1
+python -m pip install --upgrade pip
+python -m pip install -r requirements.txt
+uvicorn audio_agent.api.server:app --host 127.0.0.1 --port 9000
+```
+
+浏览器访问：`http://127.0.0.1:9000/`
+
+完整 Windows 步骤见：`docs/windows-deployment.md`
+
 启动文档本地预览（推荐先安装 mkdocs-material）：
 
 ```bash

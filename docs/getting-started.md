@@ -1,5 +1,7 @@
 # 快速开始
 
+> 如果你在 Windows 上部署，请优先参考 [Windows 部署指南](windows-deployment.md)。
+
 ## 1. 环境准备
 
 - 建议 Python 3.10+
@@ -11,6 +13,15 @@
 pip install -r requirements.txt
 ```
 
+Windows PowerShell 对应命令：
+
+```powershell
+python -m venv .venv
+.\.venv\Scripts\Activate.ps1
+python -m pip install --upgrade pip
+python -m pip install -r requirements.txt
+```
+
 ## 2. 常用运行命令
 
 在项目根目录执行：
@@ -20,6 +31,16 @@ PYTHONPATH=$PWD python examples/list_devices.py
 PYTHONPATH=$PWD python examples/stream_demo.py
 PYTHONPATH=$PWD python examples/analyze_demo.py
 PYTHONPATH=$PWD python examples/decision_demo.py
+```
+
+Windows PowerShell 对应写法：
+
+```powershell
+$env:PYTHONPATH = (Get-Location).Path
+python examples\list_devices.py
+python examples\stream_demo.py
+python examples\analyze_demo.py
+python examples\decision_demo.py
 ```
 
 macOS 集成测试（需麦克风权限）：
@@ -42,6 +63,14 @@ PYTHONPATH=$PWD python examples/macos_integration_test.py
 - 检查系统麦克风权限（尤其 macOS）
 - 确认设备未被其他应用独占
 - 降低采样率或通道数重试
+
+### Windows 下命令执行策略报错（`Activate.ps1`）
+
+- 可先执行：
+
+```powershell
+Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass
+```
 
 ### 分析结果异常（例如全是 `-inf`）
 

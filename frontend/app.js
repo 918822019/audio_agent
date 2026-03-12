@@ -103,8 +103,16 @@ const micChannels = document.getElementById('micChannels');
 const micFrames = document.getElementById('micFrames');
 const micLoops = document.getElementById('micLoops');
 const micDevice = document.getElementById('micDevice');
+const micPromptInput = document.getElementById('micPromptInput');
+const micStylePreset = document.getElementById('micStylePreset');
+const micMaxSteps = document.getElementById('micMaxSteps');
+const micApplyProfile = document.getElementById('micApplyProfile');
 const runMicTestBtn = document.getElementById('runMicTestBtn');
+const runMicAutoTuneBtn = document.getElementById('runMicAutoTuneBtn');
+const runMicPromptTuneBtn = document.getElementById('runMicPromptTuneBtn');
 const micTestResult = document.getElementById('micTestResult');
+const micAutoTuneResult = document.getElementById('micAutoTuneResult');
+const micPromptTuneResult = document.getElementById('micPromptTuneResult');
 const runPreflightBtn = document.getElementById('runPreflightBtn');
 const preflightResult = document.getElementById('preflightResult');
 const clearLogsBtn = document.getElementById('clearLogsBtn');
@@ -152,6 +160,10 @@ function collectUIState() {
     micFrames: micFrames?.value,
     micLoops: micLoops?.value,
     micDevice: micDevice?.value,
+    micPromptInput: micPromptInput?.value,
+    micStylePreset: micStylePreset?.value,
+    micMaxSteps: micMaxSteps?.value,
+    micApplyProfile: Boolean(micApplyProfile?.checked),
     autoRefresh: Boolean(autoRefresh?.checked),
     autoLog: Boolean(autoLog?.checked),
   };
@@ -195,6 +207,11 @@ function restoreUIState() {
     if (micChannels && state.micChannels) micChannels.value = state.micChannels;
     if (micFrames && state.micFrames) micFrames.value = state.micFrames;
     if (micLoops && state.micLoops) micLoops.value = state.micLoops;
+    if (micPromptInput && state.micPromptInput) {
+      micPromptInput.value = state.micPromptInput;
+    }
+    if (micMaxSteps && state.micMaxSteps) micMaxSteps.value = state.micMaxSteps;
+    if (micApplyProfile) micApplyProfile.checked = Boolean(state.micApplyProfile);
 
     if (autoRefresh) autoRefresh.checked = Boolean(state.autoRefresh);
     if (autoLog) autoLog.checked = Boolean(state.autoLog);
@@ -208,8 +225,8 @@ function bindPersistOnChange() {
     vtWaveform, vtAmplitude, vtFreq, vtSweepEnd, vtSamplerate, vtChannels,
     vtFrames, vtLoops, stylePresetSelect, stylePromptInput, styleSamplerate,
     styleChannels, styleFrames, styleLoops, styleMaxSteps, styleApplyBackend,
-    micSamplerate, micChannels, micFrames, micLoops, micDevice, autoRefresh,
-    autoLog,
+    micSamplerate, micChannels, micFrames, micLoops, micDevice, micPromptInput,
+    micStylePreset, micMaxSteps, micApplyProfile, autoRefresh, autoLog,
   ].filter(Boolean);
 
   elements.forEach(el => {
@@ -311,6 +328,28 @@ async function loadStylePresets() {
       if (desired && Array.from(stylePresetSelect.options).some(o => o.value === desired)) {
         stylePresetSelect.value = desired;
       }
+
+      if (micStylePreset) {
+        micStylePreset.innerHTML = '';
+        data.styles.forEach(style => {
+          const opt = document.createElement('option');
+          opt.value = style.id;
+          opt.textContent = style.name;
+          micStylePreset.appendChild(opt);
+        });
+        const micDesired = state.micStylePreset;
+        if (micDesired && Array.from(micStylePreset.options).some(o => o.value === micDesired)) {
+          micStylePreset.value = micDesired;
+        }
+      }
+    } else if (micStylePreset) {
+      micStylePreset.innerHTML = '';
+      data.styles.forEach(style => {
+        const opt = document.createElement('option');
+        opt.value = style.id;
+        opt.textContent = style.name;
+        micStylePreset.appendChild(opt);
+      });
     }
   } catch (e) {
     stylePresetSelect.innerHTML = '<option value="">加载失败</option>';
@@ -595,6 +634,122 @@ async function runMicTest() {
 
 if (runMicTestBtn) {
   runMicTestBtn.addEventListener('click', runMicTest);
+}
+
+async function runMicAutoTune() {
+  const payload = {
+    style_id: (micStylePreset?.value || 'natural_chat').trim(),
+    samplerate: Number(micSamplerate?.value || 48000),
+    channels: Number(micChannels?.value || 1),
+    frames_per_block: Number(micFrames?.value || 4800),
+    loops: Number(micLoops?.value || 5),
+    max_steps: Number(micMaxSteps?.value || 4),
+    device_id: (micDevice?.value || 'default').trim(),
+    apply_profile: Boolean(micApplyProfile?.checked),
+  };
+
+  micAutoTuneResult.textContent = '执行中...';
+  setButtonBusy(runMicAutoTuneBtn, true, '自动调音中...', '真实麦克风自动调音');
+  try {
+    const res = await fetch('/api/hardware/mic_auto_tune', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    micAutoTuneResult.textContent = JSON.stringify(data, null, 2);
+    if (data.ok) {
+      log(`真实麦克风自动调音完成，fit=${data.evaluation?.fit || '-'} score=${data.evaluation?.score ?? '-'} steps=${data.history?.length || 0}`);
+    } else {
+      log(`真实麦克风自动调音失败：${data.error || 'unknown error'}`);
+    }
+  } catch (e) {
+    micAutoTuneResult.textContent = `调用失败: ${String(e)}`;
+    log(`真实麦克风自动调音调用失败：${String(e)}`);
+  } finally {
+    setButtonBusy(
+      runMicAutoTuneBtn,
+      false,
+      '自动调音中...',
+      '真实麦克风自动调音',
+    );
+    saveUIState();
+    scrollResultIntoView(micAutoTuneResult);
+  }
+}
+
+if (runMicAutoTuneBtn) {
+  runMicAutoTuneBtn.addEventListener('click', runMicAutoTune);
+}
+
+async function runMicPromptTune() {
+  const prompt = (micPromptInput?.value || '').trim();
+  if (!prompt) {
+    micPromptTuneResult.textContent = '请先输入真实麦克风 Prompt';
+    return;
+  }
+
+  const payload = {
+    prompt,
+    samplerate: Number(micSamplerate?.value || 48000),
+    channels: Number(micChannels?.value || 1),
+    frames_per_block: Number(micFrames?.value || 4800),
+    loops: Number(micLoops?.value || 5),
+    max_steps: Number(micMaxSteps?.value || 4),
+    device_id: (micDevice?.value || 'default').trim(),
+    apply_profile: Boolean(micApplyProfile?.checked),
+  };
+
+  micPromptTuneResult.textContent = '执行中...';
+  setButtonBusy(runMicPromptTuneBtn, true, '解析并调音中...', '按 Prompt 自动调音');
+  try {
+    const res = await fetch('/api/hardware/mic_auto_tune_by_prompt', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    micPromptTuneResult.textContent = JSON.stringify(data, null, 2);
+    if (data.ok) {
+      const styleId = data.prompt?.parsed_style_id || 'natural_chat';
+      if (
+        micStylePreset
+        && Array.from(micStylePreset.options).some(o => o.value === styleId)
+      ) {
+        micStylePreset.value = styleId;
+      }
+      log(`麦克风 Prompt 调音完成，style=${styleId} fit=${data.evaluation?.fit || '-'} score=${data.evaluation?.score ?? '-'}`);
+    } else {
+      log(`麦克风 Prompt 调音失败：${data.error || 'unknown error'}`);
+    }
+  } catch (e) {
+    micPromptTuneResult.textContent = `调用失败: ${String(e)}`;
+    log(`麦克风 Prompt 调音调用失败：${String(e)}`);
+  } finally {
+    setButtonBusy(
+      runMicPromptTuneBtn,
+      false,
+      '解析并调音中...',
+      '按 Prompt 自动调音',
+    );
+    saveUIState();
+    scrollResultIntoView(micPromptTuneResult);
+  }
+}
+
+if (runMicPromptTuneBtn) {
+  runMicPromptTuneBtn.addEventListener('click', runMicPromptTune);
+}
+
+if (micPromptInput) {
+  micPromptInput.addEventListener('keydown', (event) => {
+    if (event.key === 'Enter' && !event.shiftKey) {
+      event.preventDefault();
+      runMicPromptTune();
+    }
+  });
 }
 
 async function runPreflight() {
