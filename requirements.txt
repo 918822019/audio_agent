@@ -1,3 +1,5 @@
 sounddevice
 numpy
 scipy
+fastapi
+uvicorn[standard]

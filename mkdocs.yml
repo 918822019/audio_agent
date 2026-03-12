@@ -1,4 +1,20 @@
 site_name: audio_agent 文档
+site_description: 声卡诊断与调优工具箱 — 硬件抽象、信号分析与决策引擎
+theme:
+  name: material
+  palette:
+    scheme: default
+    primary: indigo
+    accent: indigo
+  font:
+    text: Roboto
+    code: Roboto Mono
+  logo: images/logo.png
+markdown_extensions:
+  - admonition
+  - codehilite
+  - toc:
+      permalink: true
 nav:
   - 首页: index.md
   - 快速开始: getting-started.md
@@ -8,3 +24,9 @@ nav:
     - 信号分析层: analysis.md
     - 决策引擎: decision.md
   - 开发与维护: development.md
+
+extra:
+  social:
+    - type: github
+      link: https://github.com/your-org/audio_agent
+      icon: fontawesome/brands/github

@@ -18,10 +18,19 @@ extensions = [
     "sphinx.ext.napoleon",
 ]
 
+# Prefer a modern, readable theme in Sphinx builds (requires sphinx-rtd-theme or furo)
+try:
+    import sphinx_rtd_theme  # type: ignore
+
+    html_theme = "sphinx_rtd_theme"
+except Exception:
+    # fallback
+    html_theme = "alabaster"
+
 templates_path = ["_templates"]
 exclude_patterns = []
 
 
 # -- Options for HTML output -------------------------------------------------
-html_theme = "alabaster"
+# html_theme is set above based on availability
 html_static_path = ["_static"]

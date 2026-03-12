@@ -36,10 +36,12 @@ class WindowsBackend(AudioHardwareInterface):
         return None
 
     def list_devices(self) -> Iterable[AudioDeviceInfo]:
+        """Yield devices reported by sounddevice/PortAudio on Windows."""
         for d in sd.query_devices():
             yield AudioDeviceInfo(d)
 
     def get_default_input(self) -> Optional[AudioDeviceInfo]:
+        """Return default input device info or ``None`` on error."""
         try:
             idx = sd.default.device[0]
             if idx is None:
@@ -49,6 +51,7 @@ class WindowsBackend(AudioHardwareInterface):
             return None
 
     def get_default_output(self) -> Optional[AudioDeviceInfo]:
+        """Return default output device info or ``None`` on error."""
         try:
             idx = sd.default.device[1]
             if idx is None:
@@ -58,9 +61,15 @@ class WindowsBackend(AudioHardwareInterface):
             return None
 
     def get_device_info(self, device_id: Any) -> AudioDeviceInfo:
+        """Return device info for ``device_id`` (delegates to sounddevice)."""
         return AudioDeviceInfo(sd.query_devices(device_id))
 
     def supports_sample_rate(self, device_id: Any, rate: float) -> bool:
+        """Return True if the device supports ``rate`` (input/output).
+
+        Wraps sounddevice checks and returns False only if both input and
+        output checks fail.
+        """
         try:
             sd.check_input_settings(device=device_id, samplerate=rate)
             return True
@@ -72,6 +81,10 @@ class WindowsBackend(AudioHardwareInterface):
                 return False
 
     def open_input_stream(self, device_id: Any, samplerate: float, channels: int):
+        """Return a sounddevice ``InputStream`` configured for the hostapi.
+
+        Preferred hostapi (e.g., WASAPI) will be applied when available.
+        """
         kwargs = dict(device=device_id, samplerate=samplerate, channels=channels)
         if self._hostapi_id is not None:
             kwargs["hostapi"] = self._hostapi_id
