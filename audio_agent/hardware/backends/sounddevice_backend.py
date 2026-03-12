@@ -19,6 +19,8 @@ class SoundDeviceBackend(AudioHardwareInterface):
             raise RuntimeError(
                 "sounddevice not available; install via pip install sounddevice"
             )
+        # 在初始化时可以选择自动扫描硬件并保存探测信息
+        self.probe_info = self.probe_hardware()
 
     def list_devices(self) -> Iterable[AudioDeviceInfo]:
         """Yield available devices as ``AudioDeviceInfo`` dicts.
@@ -75,3 +77,38 @@ class SoundDeviceBackend(AudioHardwareInterface):
         return sd.InputStream(
             device=device_id, samplerate=samplerate, channels=channels
         )
+
+    def probe_hardware(self) -> dict:
+        """扫描可用设备并尝试提取声卡/驱动型号信息。
+
+        返回示例结构::
+            {
+                'devices': [AudioDeviceInfo, ...],
+                'card_models': ['Built-in Microphone', 'Focusrite USB Audio', ...]
+            }
+
+        实现为启发式提取：优先使用设备名称与 hostapi 名称组合。
+        """
+        devices = list(self.list_devices())
+        card_models = []
+        try:
+            hostapis = {i: h for i, h in enumerate(sd.query_hostapis())}
+        except Exception:
+            hostapis = {}
+
+        for d in devices:
+            name = d.get("name") or d.get("device") or "unknown"
+            # sounddevice 设备信息中可能包含 hostapi 字段
+            hostapi_idx = d.get("hostapi")
+            hostapi_name = None
+            if hostapi_idx is not None and hostapi_idx in hostapis:
+                hostapi_name = hostapis[hostapi_idx].get("name")
+            model = name if hostapi_name is None else f"{name} ({hostapi_name})"
+            if model not in card_models:
+                card_models.append(model)
+
+        return {"devices": devices, "card_models": card_models}
+
+    def get_card_models(self) -> list:
+        """返回最近一次探测得到的声卡型号列表（字符串）。"""
+        return list(self.probe_info.get("card_models", []))

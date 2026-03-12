@@ -9,3 +9,17 @@ main { padding:20px; display:flex; gap:16px; flex-wrap:wrap }
 button { padding:8px 12px; border-radius:6px; border:1px solid #cbd5e1; background:#fff; cursor:pointer }
 button + button { margin-left:8px }
 .log { height:240px; overflow:auto; background:#0f1724; color:#d1fae5; padding:12px; border-radius:6px }
+
+.log-controls { display:flex; gap:8px; align-items:center; margin-bottom:8px }
+.log { height:320px }
+
+/* Draggable logs panel */
+.draggable-logs { position:fixed; right:20px; bottom:20px; width:480px; max-width:90vw; z-index:1100; box-shadow:0 8px 24px rgba(12,20,40,0.12); border-radius:8px; overflow:hidden }
+.drag-handle { background:#0b73ff; color:#fff; padding:8px 12px; font-weight:600; cursor:grab; user-select:none }
+.drag-handle:active { cursor:grabbing }
+.draggable-logs .log { margin:0; height:260px; border-radius:0 }
+
+.hw-panel { min-height:120px }
+.hw-table th { background:#f8fafc; font-weight:600; border-bottom:1px solid #e6eef8 }
+.hw-table td { background:transparent }
+.hw-table tr:nth-child(even) td { background:#fbfdff }

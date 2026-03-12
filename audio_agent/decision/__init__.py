@@ -2,6 +2,7 @@ from .engine import DecisionEngine
 from .rules import Rule, RuleSet
 from .policies import BasePolicy, SimplePolicy
 from .actions import Action, ActionExecutor
+from .context import DecisionContext, RuleResult
 
 __all__ = [
     "DecisionEngine",
@@ -11,4 +12,6 @@ __all__ = [
     "SimplePolicy",
     "Action",
     "ActionExecutor",
+    "DecisionContext",
+    "RuleResult",
 ]

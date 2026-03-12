@@ -1,0 +1,40 @@
+<!doctype html>
+<html>
+  <head>
+    <meta charset="utf-8" />
+    <title>Agent Control</title>
+    <link rel="stylesheet" href="/static/styles.css" />
+    <link rel="stylesheet" href="/static/control.css" />
+  </head>
+  <body>
+    <div class="container">
+      <h1>Agent 控制层</h1>
+      <div id="capabilities" class="card">
+        <h2>硬件能力</h2>
+        <pre id="capabilities-json">加载中...</pre>
+      </div>
+
+      <div id="hwinfo" class="card">
+        <h2>决策层硬件信息</h2>
+        <pre id="hwinfo-json">加载中...</pre>
+      </div>
+
+      <div id="actions" class="card">
+        <h2>已执行动作</h2>
+        <button id="refresh-actions">刷新</button>
+        <ul id="actions-list"></ul>
+      </div>
+
+      <div id="execute" class="card">
+        <h2>手动执行动作</h2>
+        <form id="execute-form">
+          <label>动作名: <input id="action-name" required /></label>
+          <label>参数(JSON): <input id="action-params" placeholder='{"foo": "bar"}' /></label>
+          <button type="submit">执行</button>
+        </form>
+        <pre id="exec-result"></pre>
+      </div>
+    </div>
+    <script src="/static/control.js"></script>
+  </body>
+</html>

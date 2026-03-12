@@ -23,6 +23,8 @@ class MockBackend(AudioHardwareInterface):
                 "default_samplerate": 48000,
             },
         ]
+        self._default_input_id = self._devices[0]["id"]
+        self._default_output_id = self._devices[1]["id"]
 
     def list_devices(self) -> Iterable[AudioDeviceInfo]:
         for d in self._devices:
@@ -58,3 +60,20 @@ class MockBackend(AudioHardwareInterface):
                 return np.zeros((frames, channels), dtype="float32")
 
         return DummyStream()
+
+    def set_default_input(self, device_id: Any) -> bool:
+        try:
+            # validate device exists
+            self.get_device_info(device_id)
+            self._default_input_id = device_id
+            return True
+        except Exception:
+            return False
+
+    def set_default_output(self, device_id: Any) -> bool:
+        try:
+            self.get_device_info(device_id)
+            self._default_output_id = device_id
+            return True
+        except Exception:
+            return False

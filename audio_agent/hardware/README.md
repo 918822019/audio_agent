@@ -9,6 +9,7 @@
 - `backends/mock_backend.py`：开发与测试使用。
 - `backends/sounddevice_backend.py`：通用后端。
 - `backends/coreaudio_backend.py`：macOS 后端。
+- `backends/miniaudio_virtual.py`: 基于 Miniaudio 的虚拟声卡（用于开发与跨厂商兼容性测试）。
 
 ## 快速开始
 

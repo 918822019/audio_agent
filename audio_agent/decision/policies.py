@@ -1,12 +1,11 @@
 from typing import List, Dict, Any
+from .context import RuleResult, DecisionContext
 
 
 class BasePolicy:
     """策略接口：接收候选动作并返回最终动作列表。"""
 
-    def select(
-        self, candidates: List[Dict[str, Any]], metrics: Dict[str, Any]
-    ) -> List[Dict[str, Any]]:
+    def select(self, candidates: List[Any], context: DecisionContext) -> List[Any]:
         raise NotImplementedError()
 
 
@@ -16,9 +15,14 @@ class SimplePolicy(BasePolicy):
     def __init__(self, max_actions: int = 3):
         self.max_actions = max_actions
 
-    def select(
-        self, candidates: List[Dict[str, Any]], metrics: Dict[str, Any]
-    ) -> List[Dict[str, Any]]:
-        # 支持 'priority' 字段，缺省为 0
-        sorted_c = sorted(candidates, key=lambda a: -a.get("priority", 0))
+    def select(self, candidates: List[Any], context: DecisionContext) -> List[Any]:
+        # candidates can be either dicts or RuleResult objects
+        def key_fn(a: Any) -> int:
+            if isinstance(a, RuleResult):
+                return -a.priority
+            if isinstance(a, dict):
+                return -int(a.get("priority", 0))
+            return 0
+
+        sorted_c = sorted(candidates, key=key_fn)
         return sorted_c[: self.max_actions]

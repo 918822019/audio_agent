@@ -20,11 +20,19 @@ except Exception:  # pragma: no cover - optional dep
 
 from ..abstraction import AudioHardwareInterface, AudioDeviceInfo
 
+try:
+    from . import _coreaudio_util as _coreaudio_util
+except Exception:
+    _coreaudio_util = None
+
 import threading
 import queue
 import time
 import ctypes
 import traceback
+import subprocess
+import sys
+import json
 
 try:
     import numpy as np
@@ -38,6 +46,76 @@ class CoreAudioBackend(AudioHardwareInterface):
             raise RuntimeError(
                 "需要安装 pyobjc（AVFoundation）或 sounddevice 以使用 CoreAudioBackend"
             )
+        # 自动探测硬件信息并缓存结果，便于上层查询型号
+        try:
+            self.probe_info = self.probe_hardware()
+        except Exception:
+            self.probe_info = {"devices": [], "card_models": []}
+
+    def probe_hardware(self) -> dict:
+        """扫描并返回设备与声卡型号信息（启发式）。
+
+        返回字典包含 'devices' 和 'card_models'。
+        """
+        devices = list(self.list_devices())
+        card_models = []
+
+        # 1) 优先尝试使用 macOS 原生 system_profiler 输出以获取更准确的硬件型号
+        if sys.platform == "darwin":
+            try:
+                cp = subprocess.run(
+                    ["system_profiler", "SPAudioDataType", "-json"],
+                    capture_output=True,
+                    text=True,
+                    check=True,
+                )
+                data = json.loads(cp.stdout)
+                # SPAudioDataType 结构可能嵌套，尝试提取设备名称
+                # 不强依赖字段，使用启发式解析
+                models = set()
+
+                def walk(obj):
+                    if isinstance(obj, dict):
+                        for k, v in obj.items():
+                            if k in ("_name", "_name_with_info", "name") and isinstance(
+                                v, str
+                            ):
+                                models.add(v)
+                            else:
+                                walk(v)
+                    elif isinstance(obj, list):
+                        for item in obj:
+                            walk(item)
+
+                walk(data)
+                for m in models:
+                    if m not in card_models:
+                        card_models.append(m)
+            except Exception:
+                # 忽略 system_profiler 失败，回退到 hostapi/name 拼接
+                pass
+
+        # 2) 回退方案：使用 sounddevice 的 hostapi 信息（若可用）来丰富型号
+        hostapi_map = {}
+        if sd is not None:
+            try:
+                for i, h in enumerate(sd.query_hostapis()):
+                    hostapi_map[i] = h.get("name")
+            except Exception:
+                hostapi_map = {}
+
+        for d in devices:
+            name = d.get("name") or d.get("id") or "unknown"
+            hostapi_idx = d.get("hostapi")
+            hostapi_name = hostapi_map.get(hostapi_idx) if hostapi_map else None
+            model = name if not hostapi_name else f"{name} ({hostapi_name})"
+            if model not in card_models:
+                card_models.append(model)
+
+        return {"devices": devices, "card_models": card_models}
+
+    def get_card_models(self) -> list:
+        return list(getattr(self, "probe_info", {}).get("card_models", []))
 
     def list_devices(self) -> Iterable[AudioDeviceInfo]:
         """Yield available devices discovered via AVFoundation and sounddevice.
@@ -214,6 +292,132 @@ class CoreAudioBackend(AudioHardwareInterface):
         raise RuntimeError(
             "无法打开流：sounddevice 未安装，且 pyobjc/AVFoundation 不可用"
         )
+
+    def set_default_input(self, device_id: Any) -> bool:
+        """尝试设置默认输入设备。接受 AVFoundation UID 字符串或 sd: 索引式 id。
+
+        返回 True 表示成功，False 表示不支持或失败。
+        """
+        # 如果有 AVFoundation 支持，优先尝试设置会话的 preferred input
+        if (
+            AVFoundation is not None
+            and isinstance(device_id, str)
+            and not device_id.startswith("sd:")
+        ):
+            try:
+                session = getattr(AVFoundation, "AVAudioSession", None)
+                if session is not None:
+                    shared = session.sharedInstance()
+                    for d in AVFoundation.AVCaptureDevice.devicesWithMediaType_(
+                        AVFoundation.AVMediaTypeAudio
+                    ):
+                        if str(d.uniqueID()) == str(device_id):
+                            try:
+                                shared.setPreferredInput_error_(d, None)
+                            except Exception:
+                                try:
+                                    shared.setPreferredInput_(d)
+                                except Exception:
+                                    return False
+                            return True
+            except Exception:
+                pass
+
+        # 如果提供 sd: 风格 id 且 sounddevice 可用，尝试通过名称映射到 AVFoundation UID
+        if (
+            isinstance(device_id, str)
+            and device_id.startswith("sd:")
+            and sd is not None
+        ):
+            try:
+                parts = device_id.split(":", 2)
+                idx = int(parts[1])
+                dev = sd.query_devices(idx)
+                name = dev.get("name")
+                if name and AVFoundation is not None:
+                    for d in AVFoundation.AVCaptureDevice.devicesWithMediaType_(
+                        AVFoundation.AVMediaTypeAudio
+                    ):
+                        if str(d.localizedName()) == str(name):
+                            # found matching UID
+                            return self.set_default_input(str(d.uniqueID()))
+            except Exception:
+                pass
+
+        # 回退到本地编译的 CoreAudio 工具（系统范围更改）
+        if _coreaudio_util is not None and isinstance(device_id, str):
+            # accept AVFoundation UID directly
+            uid = device_id
+            # if sd: style, attempt to map name->uid via AVFoundation
+            if (
+                device_id.startswith("sd:")
+                and sd is not None
+                and AVFoundation is not None
+            ):
+                try:
+                    parts = device_id.split(":", 2)
+                    idx = int(parts[1])
+                    dev = sd.query_devices(idx)
+                    name = dev.get("name")
+                    for d in AVFoundation.AVCaptureDevice.devicesWithMediaType_(
+                        AVFoundation.AVMediaTypeAudio
+                    ):
+                        if str(d.localizedName()) == str(name):
+                            uid = str(d.uniqueID())
+                            break
+                except Exception:
+                    pass
+            return _coreaudio_util.set_default_device(uid, mode="input")
+
+        return False
+
+    def set_default_output(self, device_id: Any) -> bool:
+        """尝试设置默认输出设备。接受 AVFoundation UID 字符串或 sd: 索引式 id。
+
+        返回 True 表示成功，False 表示不支持或失败。
+        """
+        # AVFoundation 不提供通用输出枚举，但我们仍可尝试通过 sounddevice 名称映射
+        if (
+            isinstance(device_id, str)
+            and device_id.startswith("sd:")
+            and sd is not None
+        ):
+            try:
+                parts = device_id.split(":", 2)
+                idx = int(parts[1])
+                dev = sd.query_devices(idx)
+                name = dev.get("name")
+                # AVFoundation 没有输出枚举；如果工具支持使用 UID（例如来自 CoreAudio 底层），需要用户传入 UID
+            except Exception:
+                pass
+
+        # 使用本地工具修改系统默认输出（需要 uid）；如果传入的是 sd: id，尝试回退到用 name 匹配 CoreAudio UID via AVFoundation
+        if _coreaudio_util is not None and isinstance(device_id, str):
+            uid = device_id
+            if (
+                device_id.startswith("sd:")
+                and sd is not None
+                and AVFoundation is not None
+            ):
+                try:
+                    parts = device_id.split(":", 2)
+                    idx = int(parts[1])
+                    dev = sd.query_devices(idx)
+                    name = dev.get("name")
+                    for d in AVFoundation.AVCaptureDevice.devicesWithMediaType_(
+                        AVFoundation.AVMediaTypeAudio
+                    ):
+                        if str(d.localizedName()) == str(name):
+                            uid = str(d.uniqueID())
+                            break
+                except Exception:
+                    pass
+            # If uid still starts with sd: then we can't use the CoreAudio tool
+            if uid.startswith("sd:"):
+                return False
+            return _coreaudio_util.set_default_device(uid, mode="output")
+
+        return False
 
 
 class AVAudioEngineInputStream:

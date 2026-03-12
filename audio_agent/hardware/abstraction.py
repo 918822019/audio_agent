@@ -84,6 +84,14 @@ class AudioHardwareInterface(ABC):
         上层可基于此结果决定是否需要做重采样。
         """
 
+    def probe_hardware(self) -> Dict[str, Any]:
+        """默认的硬件探测实现：返回 `list_devices()` 的结果和空的 `card_models` 列表。
+
+        子类可以重写此方法以实现更复杂的探测（例如从驱动或系统 API 读取型号）。
+        """
+        devices = list(self.list_devices())
+        return {"devices": devices, "card_models": []}
+
     @abstractmethod
     def open_input_stream(self, device_id: Any, samplerate: float, channels: int):
         """打开输入流的上下文管理器（可选）。
@@ -95,4 +103,19 @@ class AudioHardwareInterface(ABC):
 
         如果后端不支持某些参数，应当在此抛出异常以便上层处理。
         返回值的具体 API 由实现定义，但文档中应说明可用的方法（例如 ``read(count)``、``start()``、``stop()`` 等）。
+        """
+
+    @abstractmethod
+    def set_default_input(self, device_id: Any) -> bool:
+        """设置系统或会话的默认输入设备（best-effort）。
+
+        返回 True 表示操作成功，False 表示不可用或失败。
+        实现可以选择对系统范围（例如 CoreAudio 系统属性）或运行时会话（例如 AVAudioSession）进行修改。
+        """
+
+    @abstractmethod
+    def set_default_output(self, device_id: Any) -> bool:
+        """设置系统或会话的默认输出设备（best-effort）。
+
+        返回 True 表示操作成功，False 表示不可用或失败。
         """

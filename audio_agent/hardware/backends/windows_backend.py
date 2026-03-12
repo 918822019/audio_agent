@@ -14,6 +14,11 @@ except Exception:  # pragma: no cover - optional dependency
 
 from ..abstraction import AudioHardwareInterface, AudioDeviceInfo
 
+try:
+    from . import _windows_util as _windows_util
+except Exception:
+    _windows_util = None
+
 
 class WindowsBackend(AudioHardwareInterface):
     def __init__(self, preferred_hostapi: Optional[str] = "WASAPI") -> None:
@@ -23,6 +28,79 @@ class WindowsBackend(AudioHardwareInterface):
             )
         self._preferred_hostapi = preferred_hostapi
         self._hostapi_id = self._select_hostapi(preferred_hostapi)
+        # 自动探测并缓存硬件摘要
+        try:
+            self.probe_info = self.probe_hardware()
+        except Exception:
+            self.probe_info = {"devices": [], "card_models": []}
+
+    def probe_hardware(self) -> dict:
+        """扫描并返回设备与声卡/hostapi 型号信息。
+
+        返回字典包含 'devices'（AudioDeviceInfo 列表）和 'card_models'（字符串列表）。
+        """
+        devices = list(self.list_devices())
+        card_models = []
+        try:
+            hostapis = {i: h.get("name") for i, h in enumerate(sd.hostapis())}
+        except Exception:
+            hostapis = {}
+
+        # 1) 优先尝试用 PowerShell 获取系统级声卡信息（仅在 Windows 上）
+        import sys, subprocess, json as _json
+
+        if sys.platform == "win32":
+            try:
+                ps = "Get-CimInstance Win32_SoundDevice | Select-Object Name,Manufacturer | ConvertTo-Json"
+                completed = subprocess.run(
+                    [
+                        "powershell",
+                        "-NoProfile",
+                        "-Command",
+                        ps,
+                    ],
+                    capture_output=True,
+                    text=True,
+                    check=True,
+                )
+                j = _json.loads(completed.stdout)
+                names = set()
+                if isinstance(j, list):
+                    for item in j:
+                        n = item.get("Name")
+                        m = item.get("Manufacturer")
+                        if n:
+                            names.add(f"{n} ({m})" if m else n)
+                elif isinstance(j, dict):
+                    n = j.get("Name")
+                    m = j.get("Manufacturer")
+                    if n:
+                        names.add(f"{n} ({m})" if m else n)
+                for nm in names:
+                    if nm not in card_models:
+                        card_models.append(nm)
+            except Exception:
+                pass
+
+        # 2) 回退：使用 sounddevice 提取 hostapi 信息
+        for d in devices:
+            name = d.get("name") or str(d.get("index", "unknown"))
+            hostapi = d.get("hostapi")
+            hostname = hostapis.get(hostapi) if hostapi is not None else None
+            model = name if hostname is None else f"{name} ({hostname})"
+            if model not in card_models:
+                card_models.append(model)
+
+        # 优先将首选 hostapi 放到前面（如果存在）
+        if self._hostapi_id is not None:
+            pref = hostapis.get(self._hostapi_id)
+            if pref and pref not in card_models:
+                card_models.insert(0, pref)
+
+        return {"devices": devices, "card_models": card_models}
+
+    def get_card_models(self) -> list:
+        return list(getattr(self, "probe_info", {}).get("card_models", []))
 
     def _select_hostapi(self, name_substring: Optional[str]) -> Optional[int]:
         if name_substring is None:
@@ -89,3 +167,44 @@ class WindowsBackend(AudioHardwareInterface):
         if self._hostapi_id is not None:
             kwargs["hostapi"] = self._hostapi_id
         return sd.InputStream(**kwargs)
+
+    def set_default_input(self, device_id: Any) -> bool:
+        """Attempt to set default input device. Accepts sd: style id or a device name/ID."""
+        if _windows_util is None:
+            return False
+        # If sd style, try map to friendly name
+        if (
+            isinstance(device_id, str)
+            and device_id.startswith("sd:")
+            and sd is not None
+        ):
+            try:
+                parts = device_id.split(":", 2)
+                idx = int(parts[1])
+                dev = sd.query_devices(idx)
+                name = dev.get("name")
+                return _windows_util.set_default_device(name or device_id, mode="input")
+            except Exception:
+                return _windows_util.set_default_device(device_id, mode="input")
+        return _windows_util.set_default_device(device_id, mode="input")
+
+    def set_default_output(self, device_id: Any) -> bool:
+        """Attempt to set default output device. Accepts sd: style id or a device name/ID."""
+        if _windows_util is None:
+            return False
+        if (
+            isinstance(device_id, str)
+            and device_id.startswith("sd:")
+            and sd is not None
+        ):
+            try:
+                parts = device_id.split(":", 2)
+                idx = int(parts[1])
+                dev = sd.query_devices(idx)
+                name = dev.get("name")
+                return _windows_util.set_default_device(
+                    name or device_id, mode="output"
+                )
+            except Exception:
+                return _windows_util.set_default_device(device_id, mode="output")
+        return _windows_util.set_default_device(device_id, mode="output")
