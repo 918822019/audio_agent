@@ -1,0 +1,10 @@
+site_name: audio_agent 文档
+nav:
+  - 首页: index.md
+  - 快速开始: getting-started.md
+  - 架构: agent_architecture.md
+  - 模块说明:
+    - 硬件抽象层: hardware.md
+    - 信号分析层: analysis.md
+    - 决策引擎: decision.md
+  - 开发与维护: development.md
