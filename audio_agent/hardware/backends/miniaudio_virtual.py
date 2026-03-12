@@ -3,14 +3,30 @@ from ..abstraction import AudioHardwareInterface, AudioDeviceInfo
 
 
 class MiniaudioVirtualBackend(AudioHardwareInterface):
-    """基于 Miniaudio 的“虚拟声卡”后端（轻量实现）。
+    """可生成测试信号的虚拟声卡后端。
 
-    说明：该实现提供一个可用于开发和 CI 的“虚拟”输入/输出设备，
-    行为可预测且独立于系统硬件。若运行环境安装了 `miniaudio`，
-    可以在将来扩展为通过 miniaudio 打开真实/虚拟流。
+    参数化选项（在实例化时设置）：
+    - waveform: 'sine' | 'noise' | 'sweep'
+    - amplitude: 线性幅值（0..1），例如 0.1 ~ -20 dBFS
+    - freq: 基频（Hz），对 `sine` 有效
+    - sweep_end: `sweep` 终止频率（Hz）
+
+    open_input_stream 接口会返回一个上下文管理器，该管理器的 `read(frames)`
+    返回形状为 (frames, channels) 的 float32 numpy 数组（或回退为列表）。
     """
 
-    def __init__(self) -> None:
+    def __init__(
+        self,
+        waveform: str = "sine",
+        amplitude: float = 0.1,
+        freq: float = 1000.0,
+        sweep_end: float = 8000.0,
+    ) -> None:
+        self.waveform = waveform
+        self.amplitude = float(amplitude)
+        self.freq = float(freq)
+        self.sweep_end = float(sweep_end)
+
         self._devices = [
             {
                 "id": "miniaudio_virtual_in_0",
@@ -49,7 +65,15 @@ class MiniaudioVirtualBackend(AudioHardwareInterface):
         return abs(info.get("default_samplerate", 48000) - rate) <= 0.01 * rate
 
     def open_input_stream(self, device_id: Any, samplerate: float, channels: int):
+        """返回一个可读取测试信号的上下文管理器。"""
+
         class VirtualStream:
+            def __init__(self, parent: "MiniaudioVirtualBackend"):
+                self.parent = parent
+                self.samplerate = None
+                self.channels = None
+                self._pos = 0.0  # 以秒为单位的时间位置
+
             def __enter__(self):
                 return self
 
@@ -60,12 +84,50 @@ class MiniaudioVirtualBackend(AudioHardwareInterface):
                 try:
                     import numpy as np
 
-                    return np.zeros((frames, channels), dtype="float32")
+                    sr = float(self.samplerate)
+                    t0 = self._pos
+                    t = t0 + (np.arange(frames) / sr)
+                    wf = self.parent.waveform
+                    amp = float(self.parent.amplitude)
+                    if wf == "sine":
+                        sig = amp * np.sin(2.0 * np.pi * self.parent.freq * t)
+                    elif wf == "noise":
+                        sig = amp * np.random.normal(0.0, 1.0, size=frames)
+                    elif wf == "sweep":
+                        # 线性扫频从 freq -> sweep_end，基于时间位置
+                        f0 = float(self.parent.freq)
+                        f1 = float(self.parent.sweep_end)
+                        # 假设每次 read 的片段延续扫频，使用瞬时相位积分
+                        duration = frames / sr
+                        # 生成时间 vector 相对 t0
+                        tt = t
+                        # 线性频率随时间变化
+                        k = (f1 - f0) / max(1.0, duration)
+                        # 简化实现：使用累加相位近似
+                        phase = (
+                            2.0 * np.pi * (f0 * tt + 0.5 * (f1 - f0) * (tt - t0) * tt)
+                        )
+                        sig = amp * np.sin(phase)
+                    else:
+                        sig = np.zeros(frames, dtype="float32")
+
+                    self._pos += frames / sr
+                    # 多通道处理：复制到每个通道
+                    if channels > 1:
+                        out = np.tile(sig.reshape(frames, 1), (1, channels)).astype(
+                            "float32"
+                        )
+                    else:
+                        out = sig.astype("float32").reshape(frames, 1)
+                    return out
                 except Exception:
-                    # 回退：返回 Python 列表
+                    # 回退：返回列表形式的零（safe fallback）
                     return [[0.0] * channels for _ in range(frames)]
 
-        return VirtualStream()
+        vs = VirtualStream(self)
+        vs.samplerate = samplerate
+        vs.channels = channels
+        return vs
 
     def set_default_input(self, device_id: Any) -> bool:
         try:

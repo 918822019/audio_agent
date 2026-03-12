@@ -1,36 +1,32 @@
+import numpy as np
 import pytest
 
-try:
-    import miniaudio  # type: ignore
-
-    HAS_MINIAUDIO = True
-except Exception:
-    HAS_MINIAUDIO = False
-
-
 from audio_agent.hardware.backends.miniaudio_virtual import MiniaudioVirtualBackend
+from audio_agent.analysis.dynamics import rms_db
 
 
-@pytest.mark.skipif(not HAS_MINIAUDIO, reason="miniaudio not installed")
-def test_miniaudio_virtual_basic():
-    mb = MiniaudioVirtualBackend()
-    devices = list(mb.list_devices())
-    assert len(devices) >= 1
-
-    default_in = mb.get_default_input()
-    assert default_in is not None
-
-    default_out = mb.get_default_output()
-    assert default_out is not None
-
-    assert mb.supports_sample_rate(default_in.get("id"), 48000)
-
-
-@pytest.mark.skipif(not HAS_MINIAUDIO, reason="miniaudio not installed")
-def test_miniaudio_virtual_stream_read():
-    mb = MiniaudioVirtualBackend()
+def test_miniaudio_virtual_signal_levels():
+    # Test sine wave generation: amplitude 0.1 -> RMS ~= 0.1/sqrt(2)
+    mb = MiniaudioVirtualBackend(waveform="sine", amplitude=0.1, freq=1000.0)
     default_in = mb.get_default_input()
     stream = mb.open_input_stream(default_in.get("id"), samplerate=48000, channels=1)
     with stream as s:
-        data = s.read(64)
-        assert data is not None
+        data = s.read(4800)  # 0.1s
+        # data may be numpy array shape (frames,1)
+        arr = np.asarray(data).reshape(-1)
+        val_db = rms_db(arr)
+        # Expected RMS dB: 20*log10(0.1/sqrt(2)) ~= -23.01 dB
+        assert -25.0 < val_db < -21.0
+
+
+def test_miniaudio_virtual_noise_level():
+    # Test noise: amplitude acts as stddev -> RMS ~= amplitude
+    mb = MiniaudioVirtualBackend(waveform="noise", amplitude=0.05)
+    default_in = mb.get_default_input()
+    stream = mb.open_input_stream(default_in.get("id"), samplerate=48000, channels=1)
+    with stream as s:
+        data = s.read(4800)
+        arr = np.asarray(data).reshape(-1)
+        val_db = rms_db(arr)
+        # Expected ~20*log10(0.05) ~= -26.02 dB
+        assert -28.0 < val_db < -24.0

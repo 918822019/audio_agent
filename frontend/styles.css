@@ -15,11 +15,35 @@ button + button { margin-left:8px }
 
 /* Draggable logs panel */
 .draggable-logs { position:fixed; right:20px; bottom:20px; width:480px; max-width:90vw; z-index:1100; box-shadow:0 8px 24px rgba(12,20,40,0.12); border-radius:8px; overflow:hidden }
-.drag-handle { background:#0b73ff; color:#fff; padding:8px 12px; font-weight:600; cursor:grab; user-select:none }
+.drag-handle { background:#0b73ff; color:#fff; padding:8px 12px; font-weight:600; cursor:grab; -webkit-user-select:none; user-select:none }
 .drag-handle:active { cursor:grabbing }
 .draggable-logs .log { margin:0; height:260px; border-radius:0 }
 
 .hw-panel { min-height:120px }
+.ml-8 { margin-left:8px }
 .hw-table th { background:#f8fafc; font-weight:600; border-bottom:1px solid #e6eef8 }
 .hw-table td { background:transparent }
 .hw-table tr:nth-child(even) td { background:#fbfdff }
+.hw-table-main { width:100%; margin-top:8px; border-collapse:collapse }
+.card-models-log { height:100px; margin-top:8px }
+.virtual-test-result { margin-top:8px; height:180px }
+
+.virtual-test-grid { display:grid; grid-template-columns:repeat(2, minmax(180px, 1fr)); gap:10px 12px; margin-top:8px }
+.virtual-test-grid label { display:flex; flex-direction:column; gap:6px; font-size:13px }
+.virtual-test-grid input,
+.virtual-test-grid select { height:34px; border:1px solid #cbd5e1; border-radius:6px; padding:0 8px; background:#fff }
+.virtual-test-grid .checkbox-label { display:flex; flex-direction:row; align-items:center; gap:8px; margin-top:22px }
+.virtual-test-grid .checkbox-label input { width:auto; height:auto; padding:0 }
+
+.prompt-controls { display:flex; flex-direction:column; gap:10px }
+.prompt-label { display:flex; flex-direction:column; gap:6px; font-size:13px }
+.prompt-input { height:36px; border:1px solid #cbd5e1; border-radius:6px; padding:0 10px; background:#fff }
+.prompt-input:focus { outline:none; border-color:#0b73ff; box-shadow:0 0 0 3px rgba(11,115,255,0.12) }
+.quick-prompts { display:flex; gap:8px; flex-wrap:wrap }
+.prompt-chip { padding:6px 10px; border:1px solid #d7deea; border-radius:999px; background:#f8fbff; font-size:12px }
+.prompt-chip:hover { background:#eef5ff }
+.prompt-hint { font-size:12px; color:#5a6880 }
+
+@media (max-width: 860px) {
+	.draggable-logs { width:94vw; right:3vw; left:3vw; bottom:12px }
+}

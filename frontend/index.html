@@ -25,7 +25,7 @@
       <h2>日志</h2>
       <div class="log-controls">
         <button id="clearLogsBtn">清空日志</button>
-        <label style="margin-left:8px"><input id="autoLog" type="checkbox"> 自动滚动</label>
+        <label class="ml-8"><input id="autoLog" type="checkbox"> 自动滚动</label>
       </div>
       <div id="draggableLogs" class="draggable-logs" aria-label="可拖动日志面板">
         <div id="logHandle" class="drag-handle">日志（拖动或双击固定/停靠）</div>
@@ -37,13 +37,141 @@
       <h2>硬件信息</h2>
       <div class="controls">
         <button id="refreshHwBtn">刷新硬件信息</button>
-        <label style="margin-left:8px"><input id="autoRefresh" type="checkbox"> 自动刷新</label>
+        <label class="ml-8"><input id="autoRefresh" type="checkbox"> 自动刷新</label>
       </div>
       <div id="hwInfo" class="hw-panel">
         <div id="hwSummary"></div>
-        <table id="hwTable" class="hw-table" style="width:100%;margin-top:8px;border-collapse:collapse"></table>
-        <pre id="cardModels" class="log" style="height:100px;margin-top:8px">card_models: 未获取</pre>
+        <table id="hwTable" class="hw-table hw-table-main"></table>
+        <pre id="cardModels" class="log card-models-log">card_models: 未获取</pre>
       </div>
+    </section>
+
+    <section class="panel">
+      <h2>虚拟声卡测试</h2>
+      <div class="virtual-test-grid">
+        <label>波形
+          <select id="vtWaveform">
+            <option value="sine">sine</option>
+            <option value="noise">noise</option>
+            <option value="sweep">sweep</option>
+          </select>
+        </label>
+        <label>幅值 (0~1)
+          <input id="vtAmplitude" type="number" step="0.01" min="0" max="1" value="0.1" />
+        </label>
+        <label>频率 Hz
+          <input id="vtFreq" type="number" step="1" min="1" value="1000" />
+        </label>
+        <label>sweep_end Hz
+          <input id="vtSweepEnd" type="number" step="1" min="1" value="8000" />
+        </label>
+        <label>采样率
+          <input id="vtSamplerate" type="number" step="1" min="8000" value="48000" />
+        </label>
+        <label>通道数
+          <input id="vtChannels" type="number" step="1" min="1" max="2" value="1" />
+        </label>
+        <label>每轮帧数
+          <input id="vtFrames" type="number" step="1" min="256" value="4800" />
+        </label>
+        <label>轮数
+          <input id="vtLoops" type="number" step="1" min="1" max="20" value="5" />
+        </label>
+      </div>
+      <div class="controls">
+        <button id="runVirtualTestBtn">执行虚拟测试</button>
+      </div>
+      <pre id="virtualTestResult" class="log virtual-test-result">未执行</pre>
+    </section>
+
+    <section class="panel">
+      <h2>风格虚拟调试</h2>
+      <div class="controls prompt-controls">
+        <label class="prompt-label">用户需求 Prompt
+          <input
+            id="stylePromptInput"
+            class="prompt-input"
+            type="text"
+            placeholder="例如：我要更像电台主持，清晰稳定、贴耳一点"
+          />
+        </label>
+        <div class="quick-prompts" id="quickPrompts">
+          <button type="button" class="prompt-chip" data-prompt="我要电台主持感，稳定、专业、贴耳">电台主持</button>
+          <button type="button" class="prompt-chip" data-prompt="我想声音更清晰通透，咬字更明显">清晰通透</button>
+          <button type="button" class="prompt-chip" data-prompt="我想更温暖厚一点，陪伴感强">温暖贴耳</button>
+          <button type="button" class="prompt-chip" data-prompt="我想自然一点，轻松聊天就行">自然聊天</button>
+        </div>
+        <div id="stylePromptHint" class="prompt-hint">支持输入后按 Enter 直接执行 Prompt 自动调声</div>
+      </div>
+      <div class="virtual-test-grid">
+        <label>直播风格
+          <select id="stylePresetSelect">
+            <option value="">加载中...</option>
+          </select>
+        </label>
+        <label>采样率
+          <input id="styleSamplerate" type="number" step="1" min="8000" value="48000" />
+        </label>
+        <label>通道数
+          <input id="styleChannels" type="number" step="1" min="1" max="2" value="1" />
+        </label>
+        <label>每轮帧数
+          <input id="styleFrames" type="number" step="1" min="256" value="4800" />
+        </label>
+        <label>轮数
+          <input id="styleLoops" type="number" step="1" min="1" max="20" value="5" />
+        </label>
+        <label>自动调节步数
+          <input id="styleMaxSteps" type="number" step="1" min="1" max="12" value="6" />
+        </label>
+        <label class="checkbox-label">
+          <input id="styleApplyBackend" type="checkbox" />
+          同时切换 Agent 到该虚拟风格
+        </label>
+      </div>
+      <div class="controls">
+        <button id="runStylePreviewBtn">执行风格调试</button>
+        <button id="runStyleAutoTuneBtn">自动调声</button>
+        <button id="runStylePromptTuneBtn">按 Prompt 自动调声</button>
+      </div>
+      <pre id="stylePreviewResult" class="log virtual-test-result">未执行</pre>
+      <pre id="styleAutoTuneResult" class="log virtual-test-result">未执行</pre>
+      <pre id="stylePromptTuneResult" class="log virtual-test-result">未执行</pre>
+    </section>
+
+    <section class="panel">
+      <h2>真实麦克风测试</h2>
+      <div class="virtual-test-grid">
+        <label>输入设备
+          <select id="micDevice">
+            <option value="default">系统默认输入设备</option>
+          </select>
+        </label>
+        <label>采样率
+          <input id="micSamplerate" type="number" step="1" min="8000" value="48000" />
+        </label>
+        <label>通道数
+          <input id="micChannels" type="number" step="1" min="1" max="2" value="1" />
+        </label>
+        <label>每轮帧数
+          <input id="micFrames" type="number" step="1" min="256" value="4800" />
+        </label>
+        <label>轮数
+          <input id="micLoops" type="number" step="1" min="1" max="20" value="5" />
+        </label>
+      </div>
+      <div class="controls">
+        <button id="runMicTestBtn">执行麦克风测试</button>
+      </div>
+      <pre id="micTestResult" class="log virtual-test-result">未执行</pre>
+    </section>
+
+    <section class="panel">
+      <h2>开播前声卡预检</h2>
+      <div class="controls">
+        <button id="runPreflightBtn">一键预检</button>
+      </div>
+      <pre id="preflightResult" class="log virtual-test-result">未执行</pre>
     </section>
   </main>
 

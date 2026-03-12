@@ -112,3 +112,21 @@ class SoundDeviceBackend(AudioHardwareInterface):
     def get_card_models(self) -> list:
         """返回最近一次探测得到的声卡型号列表（字符串）。"""
         return list(self.probe_info.get("card_models", []))
+
+    def set_default_input(self, device_id: Any) -> bool:
+        """尝试设置 sounddevice 的默认输入设备（best-effort）。"""
+        try:
+            cur_out = sd.default.device[1] if sd.default.device is not None else None
+            sd.default.device = (device_id, cur_out)
+            return True
+        except Exception:
+            return False
+
+    def set_default_output(self, device_id: Any) -> bool:
+        """尝试设置 sounddevice 的默认输出设备（best-effort）。"""
+        try:
+            cur_in = sd.default.device[0] if sd.default.device is not None else None
+            sd.default.device = (cur_in, device_id)
+            return True
+        except Exception:
+            return False

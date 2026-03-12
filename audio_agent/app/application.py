@@ -18,39 +18,6 @@ class Application:
         # attach logging handler so internal logs are captured
         self._attach_log_handler()
 
-        # 如果没有传入决策组件且有硬件接口，自动创建并注入 DecisionEngine（最小集成）
-        if self.decision is None and self.hardware is not None:
-            try:
-                from audio_agent.decision.engine import DecisionEngine
-
-                self.decision = DecisionEngine(hw_interface=self.hardware)
-                # 尝试在 MCP 启动时将硬件能力信息注入到决策层，便于规则/策略使用
-                try:
-                    from audio_agent.mcp.hardware_capabilities import (
-                        get_hardware_capabilities,
-                    )
-
-                    caps = get_hardware_capabilities()
-                    # 决策层可通过 .capabilities 或 hw_info 中的 'mcp_capabilities' 读取
-                    try:
-                        self.decision.capabilities = caps
-                    except Exception:
-                        pass
-                    try:
-                        if not isinstance(
-                            getattr(self.decision, "hw_info", None), dict
-                        ):
-                            self.decision.hw_info = {}
-                        self.decision.hw_info["mcp_capabilities"] = caps
-                    except Exception:
-                        pass
-                except Exception:
-                    # 能力注入非致命：忽略注入错误
-                    pass
-            except Exception:
-                # 失败时保持 None
-                self.decision = None
-
         if self.hardware and hasattr(self.hardware, "open_streams"):
             try:
                 self.hardware.open_streams()

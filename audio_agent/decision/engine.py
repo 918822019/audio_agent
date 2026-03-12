@@ -16,10 +16,12 @@ class DecisionEngine:
         executor: ActionExecutor = None,
         hw_info: Optional[Dict[str, Any]] = None,
         hw_interface: Optional[AudioHardwareInterface] = None,
+        capabilities: Optional[Dict[str, Any]] = None,
     ):
         self.rules = rules or RuleSet()
         self.policy = policy or SimplePolicy()
         self.executor = executor or ActionExecutor()
+        self.capabilities = capabilities or {}
         # 如果传入了硬件接口，优先使用其探测结果；否则使用传入的 hw_info 或空字典
         self.hw_interface = hw_interface
         if hw_interface is not None:
@@ -30,6 +32,11 @@ class DecisionEngine:
                 self.hw_info = hw_info or {}
         else:
             self.hw_info = hw_info or {}
+
+        if self.capabilities:
+            if not isinstance(self.hw_info, dict):
+                self.hw_info = {}
+            self.hw_info.setdefault("mcp_capabilities", self.capabilities)
 
     def process(
         self, metrics: Dict[str, Any], context: Optional[DecisionContext] = None
