@@ -1,0 +1,7 @@
+# 开发与文档依赖（可选）
+mkdocs
+mkdocs-material
+sphinx
+sphinx-rtd-theme
+black
+flake8
