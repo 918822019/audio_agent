@@ -3,6 +3,7 @@ import time
 from typing import Any
 
 import numpy as np
+from scipy.io import wavfile  # type: ignore[import-untyped]
 
 from fastapi import FastAPI
 from fastapi import WebSocket, WebSocketDisconnect
@@ -586,6 +587,98 @@ def _run_mic_test(payload: dict) -> dict:
     }
 
 
+def _run_wav_mic_test(payload: dict) -> dict:
+    wav_path = str(payload.get("wav_path", "")).strip()
+    if not wav_path:
+        return {"ok": False, "error": "wav_path is required"}
+
+    path_obj = Path(wav_path).expanduser()
+    if not path_obj.exists() or not path_obj.is_file():
+        return {
+            "ok": False,
+            "error": f"wav file not found: {wav_path}",
+        }
+
+    try:
+        samplerate, data = wavfile.read(str(path_obj))
+    except Exception as exc:
+        return {"ok": False, "error": f"failed to read wav: {exc}"}
+
+    if samplerate <= 0:
+        return {"ok": False, "error": "invalid wav samplerate"}
+
+    arr = np.asarray(data)
+    if arr.size == 0:
+        return {"ok": False, "error": "wav has no audio samples"}
+
+    if np.issubdtype(arr.dtype, np.integer):
+        max_int = np.iinfo(arr.dtype).max
+        arr = arr.astype(np.float64) / float(max_int)
+    else:
+        arr = arr.astype(np.float64)
+
+    if arr.ndim > 1:
+        arr = np.mean(arr, axis=1)
+    arr = np.asarray(arr, dtype=np.float64).reshape(-1)
+
+    params = _extract_stream_params(payload)
+    frames_per_block = params["frames_per_block"]
+    loops = params["loops"]
+
+    total = arr.shape[0]
+    iterations = []
+    rms_values = []
+    peak_values = []
+
+    start_time = time.perf_counter()
+    for i in range(loops):
+        start = (i * frames_per_block) % total
+        end = start + frames_per_block
+        if end <= total:
+            chunk = arr[start:end]
+        else:
+            part1 = arr[start:total]
+            part2 = arr[: (end - total)]
+            chunk = np.concatenate([part1, part2])
+
+        rms_value = _safe_json_float(rms_db(chunk))
+        peak_value = _safe_json_float(peak_db(chunk))
+        bands = band_levels_db(chunk, samplerate=samplerate)
+        band_values = {k: _safe_json_float(v) for k, v in bands.items()}
+
+        iterations.append(
+            {
+                "rms_db": rms_value,
+                "peak_db": peak_value,
+                "bands_db": band_values,
+            }
+        )
+        rms_values.append(rms_value)
+        peak_values.append(peak_value)
+
+    elapsed_ms = (time.perf_counter() - start_time) * 1000.0
+    return {
+        "ok": True,
+        "device": {
+            "id": "wav_file",
+            "name": path_obj.name,
+        },
+        "config": {
+            "samplerate": int(samplerate),
+            "channels": 1,
+            "frames_per_block": frames_per_block,
+            "loops": loops,
+            "wav_path": str(path_obj),
+        },
+        "summary": _build_summary(
+            rms_values=rms_values,
+            peak_values=peak_values,
+            elapsed_ms=elapsed_ms,
+        ),
+        "iterations": iterations,
+    }
+
+
 def _level_check(avg_rms_db):
     if avg_rms_db is None:
         return {
@@ -904,7 +997,11 @@ def _step_mic_profile(profile: dict, projected: dict, style_id: str) -> dict:
     return _normalize_mic_profile(new_profile)
 
 
-def _autotune_real_mic(style_id: str, payload: dict) -> dict:
+def _autotune_real_mic(
+    style_id: str,
+    payload: dict,
+    measure_fn=_run_mic_test,
+) -> dict:
     preset = _get_style_preset(style_id)
     if preset is None:
         return {"ok": False, "error": f"unknown style: {style_id}"}
@@ -921,7 +1018,7 @@ def _autotune_real_mic(style_id: str, payload: dict) -> dict:
     final_projected = None
 
     for step in range(1, max_steps + 1):
-        mic_result = _run_mic_test(payload)
+        mic_result = measure_fn(payload)
         if not mic_result.get("ok"):
             return mic_result
 
@@ -1350,6 +1447,53 @@ async def hardware_mic_auto_tune_by_prompt(payload: dict | None = None):
     tune_payload["style_id"] = parsed["style_id"]
     try:
         result = _autotune_real_mic(parsed["style_id"], tune_payload)
+    except Exception as e:
+        return {"ok": False, "error": str(e)}
+
+    if not result.get("ok"):
+        return result
+
+    result["prompt"] = {
+        "text": prompt,
+        "parsed_style_id": parsed["style_id"],
+        "confidence": parsed["confidence"],
+        "reason": parsed["reason"],
+        "matched": parsed["matched"],
+        "scores": parsed["scores"],
+    }
+    return result
+
+
+@app.post("/api/hardware/mic_auto_tune_from_wav")
+async def hardware_mic_auto_tune_from_wav(payload: dict | None = None):
+    body = payload or {}
+    style_id = body.get("style_id") or "natural_chat"
+    try:
+        return _autotune_real_mic(
+            style_id,
+            body,
+            measure_fn=_run_wav_mic_test,
+        )
+    except Exception as e:
+        return {"ok": False, "error": str(e)}
+
+
+@app.post("/api/hardware/mic_auto_tune_from_wav_by_prompt")
+async def hardware_mic_auto_tune_from_wav_by_prompt(
+    payload: dict | None = None,
+):
+    body = payload or {}
+    prompt = str(body.get("prompt", "")).strip()
+    parsed = _style_from_prompt(prompt)
+    tune_payload = dict(body)
+    tune_payload["style_id"] = parsed["style_id"]
+
+    try:
+        result = _autotune_real_mic(
+            parsed["style_id"],
+            tune_payload,
+            measure_fn=_run_wav_mic_test,
+        )
     except Exception as e:
         return {"ok": False, "error": str(e)}
 

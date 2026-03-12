@@ -104,15 +104,19 @@ const micFrames = document.getElementById('micFrames');
 const micLoops = document.getElementById('micLoops');
 const micDevice = document.getElementById('micDevice');
 const micPromptInput = document.getElementById('micPromptInput');
+const micWavPath = document.getElementById('micWavPath');
 const micStylePreset = document.getElementById('micStylePreset');
 const micMaxSteps = document.getElementById('micMaxSteps');
 const micApplyProfile = document.getElementById('micApplyProfile');
 const runMicTestBtn = document.getElementById('runMicTestBtn');
 const runMicAutoTuneBtn = document.getElementById('runMicAutoTuneBtn');
 const runMicPromptTuneBtn = document.getElementById('runMicPromptTuneBtn');
+const runMicWavTuneBtn = document.getElementById('runMicWavTuneBtn');
+const runMicWavPromptTuneBtn = document.getElementById('runMicWavPromptTuneBtn');
 const micTestResult = document.getElementById('micTestResult');
 const micAutoTuneResult = document.getElementById('micAutoTuneResult');
 const micPromptTuneResult = document.getElementById('micPromptTuneResult');
+const micWavTuneResult = document.getElementById('micWavTuneResult');
 const runPreflightBtn = document.getElementById('runPreflightBtn');
 const preflightResult = document.getElementById('preflightResult');
 const clearLogsBtn = document.getElementById('clearLogsBtn');
@@ -161,6 +165,7 @@ function collectUIState() {
     micLoops: micLoops?.value,
     micDevice: micDevice?.value,
     micPromptInput: micPromptInput?.value,
+    micWavPath: micWavPath?.value,
     micStylePreset: micStylePreset?.value,
     micMaxSteps: micMaxSteps?.value,
     micApplyProfile: Boolean(micApplyProfile?.checked),
@@ -210,6 +215,7 @@ function restoreUIState() {
     if (micPromptInput && state.micPromptInput) {
       micPromptInput.value = state.micPromptInput;
     }
+    if (micWavPath && state.micWavPath) micWavPath.value = state.micWavPath;
     if (micMaxSteps && state.micMaxSteps) micMaxSteps.value = state.micMaxSteps;
     if (micApplyProfile) micApplyProfile.checked = Boolean(state.micApplyProfile);
 
@@ -226,7 +232,8 @@ function bindPersistOnChange() {
     vtFrames, vtLoops, stylePresetSelect, stylePromptInput, styleSamplerate,
     styleChannels, styleFrames, styleLoops, styleMaxSteps, styleApplyBackend,
     micSamplerate, micChannels, micFrames, micLoops, micDevice, micPromptInput,
-    micStylePreset, micMaxSteps, micApplyProfile, autoRefresh, autoLog,
+    micWavPath, micStylePreset, micMaxSteps, micApplyProfile, autoRefresh,
+    autoLog,
   ].filter(Boolean);
 
   elements.forEach(el => {
@@ -750,6 +757,130 @@ if (micPromptInput) {
       runMicPromptTune();
     }
   });
+}
+
+async function runMicWavTune() {
+  const wavPath = (micWavPath?.value || '').trim();
+  if (!wavPath) {
+    micWavTuneResult.textContent = '请先输入 WAV 文件路径';
+    return;
+  }
+
+  const payload = {
+    wav_path: wavPath,
+    style_id: (micStylePreset?.value || 'natural_chat').trim(),
+    max_steps: Number(micMaxSteps?.value || 4),
+    loops: Number(micLoops?.value || 5),
+    frames_per_block: Number(micFrames?.value || 4800),
+    apply_profile: Boolean(micApplyProfile?.checked),
+  };
+
+  micWavTuneResult.textContent = '执行中...';
+  setButtonBusy(
+    runMicWavTuneBtn,
+    true,
+    '导入调音中...',
+    '导入 WAV 自动调音',
+  );
+  try {
+    const res = await fetch('/api/hardware/mic_auto_tune_from_wav', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    micWavTuneResult.textContent = JSON.stringify(data, null, 2);
+    if (data.ok) {
+      log(`WAV 导入调音完成，fit=${data.evaluation?.fit || '-'} score=${data.evaluation?.score ?? '-'} steps=${data.history?.length || 0}`);
+    } else {
+      log(`WAV 导入调音失败：${data.error || 'unknown error'}`);
+    }
+  } catch (e) {
+    micWavTuneResult.textContent = `调用失败: ${String(e)}`;
+    log(`WAV 导入调音调用失败：${String(e)}`);
+  } finally {
+    setButtonBusy(
+      runMicWavTuneBtn,
+      false,
+      '导入调音中...',
+      '导入 WAV 自动调音',
+    );
+    saveUIState();
+    scrollResultIntoView(micWavTuneResult);
+  }
+}
+
+if (runMicWavTuneBtn) {
+  runMicWavTuneBtn.addEventListener('click', runMicWavTune);
+}
+
+async function runMicWavPromptTune() {
+  const wavPath = (micWavPath?.value || '').trim();
+  const prompt = (micPromptInput?.value || '').trim();
+  if (!wavPath) {
+    micWavTuneResult.textContent = '请先输入 WAV 文件路径';
+    return;
+  }
+  if (!prompt) {
+    micWavTuneResult.textContent = '请先输入真实麦克风 Prompt';
+    return;
+  }
+
+  const payload = {
+    wav_path: wavPath,
+    prompt,
+    max_steps: Number(micMaxSteps?.value || 4),
+    loops: Number(micLoops?.value || 5),
+    frames_per_block: Number(micFrames?.value || 4800),
+    apply_profile: Boolean(micApplyProfile?.checked),
+  };
+
+  micWavTuneResult.textContent = '执行中...';
+  setButtonBusy(
+    runMicWavPromptTuneBtn,
+    true,
+    '解析并导入调音中...',
+    '导入 WAV + Prompt 调音',
+  );
+  try {
+    const res = await fetch('/api/hardware/mic_auto_tune_from_wav_by_prompt', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    micWavTuneResult.textContent = JSON.stringify(data, null, 2);
+    if (data.ok) {
+      const styleId = data.prompt?.parsed_style_id || 'natural_chat';
+      if (
+        micStylePreset
+        && Array.from(micStylePreset.options).some(o => o.value === styleId)
+      ) {
+        micStylePreset.value = styleId;
+      }
+      log(`WAV+Prompt 调音完成，style=${styleId} fit=${data.evaluation?.fit || '-'} score=${data.evaluation?.score ?? '-'}`);
+    } else {
+      log(`WAV+Prompt 调音失败：${data.error || 'unknown error'}`);
+    }
+  } catch (e) {
+    micWavTuneResult.textContent = `调用失败: ${String(e)}`;
+    log(`WAV+Prompt 调音调用失败：${String(e)}`);
+  } finally {
+    setButtonBusy(
+      runMicWavPromptTuneBtn,
+      false,
+      '解析并导入调音中...',
+      '导入 WAV + Prompt 调音',
+    );
+    saveUIState();
+    scrollResultIntoView(micWavTuneResult);
+  }
+}
+
+if (runMicWavPromptTuneBtn) {
+  runMicWavPromptTuneBtn.addEventListener('click', runMicWavPromptTune);
 }
 
 async function runPreflight() {

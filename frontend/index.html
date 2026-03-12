@@ -150,6 +150,14 @@
             placeholder="例如：我的人声太薄，想要更厚一点但保持清晰"
           />
         </label>
+        <label class="prompt-label">WAV 文件路径（离线导入）
+          <input
+            id="micWavPath"
+            class="prompt-input"
+            type="text"
+            placeholder="例如：C:\\recordings\\voice_take.wav"
+          />
+        </label>
       </div>
       <div class="virtual-test-grid">
         <label>输入设备
@@ -186,10 +194,13 @@
         <button id="runMicTestBtn">执行麦克风测试</button>
         <button id="runMicAutoTuneBtn">真实麦克风自动调音</button>
         <button id="runMicPromptTuneBtn">按 Prompt 自动调音</button>
+        <button id="runMicWavTuneBtn">导入 WAV 自动调音</button>
+        <button id="runMicWavPromptTuneBtn">导入 WAV + Prompt 调音</button>
       </div>
       <pre id="micTestResult" class="log virtual-test-result">未执行</pre>
       <pre id="micAutoTuneResult" class="log virtual-test-result">未执行</pre>
       <pre id="micPromptTuneResult" class="log virtual-test-result">未执行</pre>
+      <pre id="micWavTuneResult" class="log virtual-test-result">未执行</pre>
     </section>
 
     <section class="panel">
