@@ -78,13 +78,18 @@
       <div id="audio-tune-section" class="card" style="margin-top:2em;">
         <h2>音频调优（上传音频，下载结果）</h2>
         <form id="audio-tune-form">
-          <label>Prompt: <input id="audio-tune-prompt" placeholder="例如：温暖、贴耳、电台主持感" /></label>
-          <label style="margin-left:8px;"><input type="checkbox" id="audio-tune-use-llm" checked /> 使用LLM解析Prompt</label>
-          <input type="file" id="audio-file-input" accept="audio/*" required />
-          <button type="submit">上传并调优</button>
+          <div class="form-row">
+            <input id="audio-tune-prompt" class="form-input" placeholder="例如：温暖、贴耳、电台主持感" />
+            <label class="small" style="display:flex;align-items:center;gap:8px;"><input type="checkbox" id="audio-tune-use-llm" checked /> 使用LLM解析Prompt</label>
+          </div>
+          <div class="form-row">
+            <input type="file" id="audio-file-input" class="file-input" accept="audio/*" required />
+            <input id="llm-api-key" type="password" placeholder="可选：在此填写 LLM API Key" class="form-input" />
+            <button type="submit" class="primary-btn">上传并调优</button>
+          </div>
         </form>
         <div id="audio-tune-progress" style="margin-top:1em;display:none;">处理中...</div>
-        <div id="audio-tune-result" style="margin-top:1em;"></div>
+        <div id="audio-tune-result" class="result-card"></div>
       </div>
 
     </div>
