@@ -13,7 +13,7 @@ app = FastAPI()
 # ===== 基础配置 =====
 DEFAULT_OPENAI_API_BASE = os.getenv(
     "OPENAI_API_BASE_DEFAULT",
-    "https://modelservice.jdcloud.com/v1",
+    "http://ai-api.jdcloud.com/v1",
 )
 
 DEFAULT_TIMEOUT_SECONDS = float(os.getenv("PROXY_TIMEOUT_SECONDS", "120"))
@@ -22,31 +22,39 @@ DEFAULT_MAX_RETRIES = int(os.getenv("PROXY_MAX_RETRIES", "2"))
 DEFAULT_RETRY_BACKOFF_SECONDS = float(os.getenv("PROXY_RETRY_BACKOFF_SECONDS", "0.8"))
 ENABLE_DEBUG_PROXY_META = os.getenv("PROXY_DEBUG_META", "true").lower() in {"1", "true", "yes", "on"}
 
-# ===== 不同请求格式对应默认模型 =====
+# ===== 统一默认模型：所有格式默认走 GPT 5.3-codex =====
+GLOBAL_DEFAULT_MODEL = os.getenv("MODEL_DEFAULT_ALL", "GPT 5.3-codex")
+
+# ===== 不同请求格式对应默认模型（统一指向 GLOBAL_DEFAULT_MODEL）=====
 FORMAT_DEFAULT_MODEL_MAP: Dict[str, str] = {
-    "claude": os.getenv("MODEL_DEFAULT_CLAUDE", "Kimi-K2.5"),
-    "openai_chat": os.getenv("MODEL_DEFAULT_OPENAI_CHAT", "Qwen3.5-397B-A17B"),
-    "openai_responses": os.getenv("MODEL_DEFAULT_OPENAI_RESPONSES", "GPT 5.3-codex"),
+    "claude": os.getenv("MODEL_DEFAULT_CLAUDE", GLOBAL_DEFAULT_MODEL),
+    "openai_chat": os.getenv("MODEL_DEFAULT_OPENAI_CHAT", GLOBAL_DEFAULT_MODEL),
+    "openai_responses": os.getenv("MODEL_DEFAULT_OPENAI_RESPONSES", GLOBAL_DEFAULT_MODEL),
+}
+
+# ===== 模型别名规范化 =====
+MODEL_ALIASES: Dict[str, str] = {
+    "gpt 5.3-codex": "GPT 5.3-codex",
+    "gpt-5.3-codex": "GPT 5.3-codex",
+    "gpt5.3-codex": "GPT 5.3-codex",
+    "gpt codex3": "GPT 5.3-codex",
+    "gpt-codex3": "GPT 5.3-codex",
+    "codex3": "GPT 5.3-codex",
+    "gpt 5.3 codex": "GPT 5.3-codex",
 }
 
 # ===== 模型 -> 反代地址映射 =====
+# 需求：所有模型默认反代到 GPT 5.3-codex 的 base
+GPT53_CODEX_BASE = os.getenv("OPENAI_API_BASE_GPT_CODEX3", "http://ai-api.jdcloud.com/v1")
+
 MODEL_PROXY_MAP: Dict[str, str] = {
-    "Kimi-K2.5": os.getenv("OPENAI_API_BASE_KIMI", "https://modelservice.jdcloud.com/v1"),
-    "Qwen3.5-397B-A17B": os.getenv("OPENAI_API_BASE_QWEN", "https://modelservice.jdcloud.com/v1"),
-    "gpt-4o-mini": os.getenv("OPENAI_API_BASE_GPT4O_MINI", "https://api.openai.com/v1"),
-    "gpt-4o": os.getenv("OPENAI_API_BASE_GPT4O", "https://api.openai.com/v1"),
-    "GPT 5.3-codex": os.getenv("OPENAI_API_BASE_GPT_CODEX3", "http://ai-api.jdcloud.com/v1"),
+    "GPT 5.3-codex": GPT53_CODEX_BASE,
 }
 
 # ===== 模型 -> API Key 映射（可选）=====
 # 优先级：模型专属 key > 请求头 Bearer > OPENAI_API_KEY
 MODEL_API_KEY_MAP: Dict[str, str] = {
-    "Kimi-K2.5": os.getenv("OPENAI_API_KEY_KIMI", ""),
-    "Qwen3.5-397B-A17B": os.getenv("OPENAI_API_KEY_QWEN", ""),
-    "gpt-4o-mini": os.getenv("OPENAI_API_KEY_GPT4O_MINI", ""),
-    "gpt-4o": os.getenv("OPENAI_API_KEY_GPT4O", ""),
     "GPT 5.3-codex": os.getenv("OPENAI_API_KEY_GPT_CODEX3", ""),
-    "gpt codex3": os.getenv("OPENAI_API_KEY_GPT_CODEX3", ""),
 }
 
 GLOBAL_OPENAI_API_KEY = os.getenv("OPENAI_API_KEY", "")
@@ -87,27 +95,40 @@ def get_bearer_from_request(request: Request) -> str:
     return ""
 
 
+def normalize_model_name(model: str) -> str:
+    if not isinstance(model, str):
+        return GLOBAL_DEFAULT_MODEL
+    m = model.strip()
+    if not m:
+        return GLOBAL_DEFAULT_MODEL
+    return MODEL_ALIASES.get(m.lower(), m)
+
+
 def resolve_model(format_name: str, body: Dict[str, Any]) -> str:
     req_model = body.get("model")
     if isinstance(req_model, str) and req_model.strip():
-        model = req_model.strip()
+        model = normalize_model_name(req_model.strip())
     else:
-        model = FORMAT_DEFAULT_MODEL_MAP.get(format_name, "gpt-4o-mini")
+        model = normalize_model_name(FORMAT_DEFAULT_MODEL_MAP.get(format_name, GLOBAL_DEFAULT_MODEL))
 
     allow = FORMAT_MODEL_ALLOWLIST.get(format_name) or set()
     if allow and model not in allow:
-        model = FORMAT_DEFAULT_MODEL_MAP.get(format_name, model)
+        model = normalize_model_name(FORMAT_DEFAULT_MODEL_MAP.get(format_name, GLOBAL_DEFAULT_MODEL))
 
     if format_name == "openai_responses" and model in MODEL_DISABLE_RESPONSES:
-        model = FORMAT_DEFAULT_MODEL_MAP.get("openai_responses", model)
+        model = normalize_model_name(FORMAT_DEFAULT_MODEL_MAP.get("openai_responses", GLOBAL_DEFAULT_MODEL))
     if format_name == "claude" and model in MODEL_DISABLE_CLAUDE:
-        model = FORMAT_DEFAULT_MODEL_MAP.get("claude", model)
+        model = normalize_model_name(FORMAT_DEFAULT_MODEL_MAP.get("claude", GLOBAL_DEFAULT_MODEL))
 
+    # 兜底：所有模型最终都默认走 GPT 5.3-codex
+    if not model:
+        model = GLOBAL_DEFAULT_MODEL
     return model
 
 
 def resolve_api_base(model: str) -> str:
-    return MODEL_PROXY_MAP.get(model, DEFAULT_OPENAI_API_BASE)
+    # 需求：所有模型默认反代到 GPT 5.3-codex base
+    return MODEL_PROXY_MAP.get(model, GPT53_CODEX_BASE)
 
 
 def resolve_api_key(model: str, request_bearer: str) -> str:
@@ -132,7 +153,6 @@ def claude_messages_to_openai_messages(claude_data: Dict[str, Any]) -> list[Dict
         role = msg.get("role")
         content = msg.get("content")
         if isinstance(content, list):
-            # 兼容 Claude blocks（只抽 text，其他块先透传占位）
             text_parts: list[str] = []
             for block in content:
                 if isinstance(block, dict):
@@ -144,7 +164,7 @@ def claude_messages_to_openai_messages(claude_data: Dict[str, Any]) -> list[Dict
 
 
 def build_upstream_request(format_name: str, body: Dict[str, Any], model: str) -> Tuple[str, Dict[str, Any], bool]:
-    # GPT 5.3-codex 强制走 responses API
+    # 统一要求：所有模型默认反代到 GPT 5.3-codex 且优先走 responses
     if model == "GPT 5.3-codex":
         payload = dict(body)
         payload["model"] = model
@@ -159,7 +179,6 @@ def build_upstream_request(format_name: str, body: Dict[str, Any], model: str) -
             "stream": body.get("stream", False),
             "max_tokens": body.get("max_tokens", 4096),
         }
-        # 透传常见字段
         if "top_p" in body:
             payload["top_p"] = body.get("top_p")
         if "stop_sequences" in body and isinstance(body.get("stop_sequences"), list):
@@ -182,12 +201,10 @@ def transform_non_stream_response_for_client(format_name: str, upstream_json: Di
     if format_name in {"openai_chat", "openai_responses"}:
         return upstream_json
 
-    # Claude 非流式结构转换
     content_text = ""
     stop_reason = "end_turn"
     usage = upstream_json.get("usage", {})
 
-    # chat.completions
     if "choices" in upstream_json:
         try:
             choice0 = upstream_json.get("choices", [{}])[0]
@@ -198,7 +215,6 @@ def transform_non_stream_response_for_client(format_name: str, upstream_json: Di
         except Exception:
             content_text = ""
 
-    # responses
     if not content_text and "output_text" in upstream_json:
         maybe = upstream_json.get("output_text")
         if isinstance(maybe, str):
@@ -227,7 +243,6 @@ def transform_stream_line_for_client(format_name: str, line: str) -> Optional[st
     if format_name in {"openai_chat", "openai_responses"}:
         return f"{line}\n\n"
 
-    # Claude SSE 事件映射（最小可用）
     try:
         payload = json.loads(line[6:])
     except Exception:
@@ -235,10 +250,8 @@ def transform_stream_line_for_client(format_name: str, line: str) -> Optional[st
 
     delta_text = ""
     if "choices" in payload:
-        # chat.completions stream
         delta_text = payload.get("choices", [{}])[0].get("delta", {}).get("content", "") or ""
     elif payload.get("type") == "response.output_text.delta":
-        # responses stream
         delta_text = payload.get("delta", "") or ""
 
     if delta_text:
@@ -314,7 +327,6 @@ async def call_upstream_stream(
     backoff_seconds: float,
 ):
     timeout = httpx.Timeout(DEFAULT_TIMEOUT_SECONDS, connect=DEFAULT_CONNECT_TIMEOUT_SECONDS)
-    # stream 重试仅重试建立连接，不重放中途流
     last_error = None
     for attempt in range(max_retries + 1):
         try:
@@ -394,8 +406,11 @@ async def proxy_meta():
     return {
         "ok": True,
         "default_api_base": DEFAULT_OPENAI_API_BASE,
+        "global_default_model": GLOBAL_DEFAULT_MODEL,
         "format_default_model_map": FORMAT_DEFAULT_MODEL_MAP,
+        "model_aliases": MODEL_ALIASES,
         "model_proxy_map": MODEL_PROXY_MAP,
+        "fallback_proxy_base": GPT53_CODEX_BASE,
         "allowlist": {k: sorted(list(v)) for k, v in FORMAT_MODEL_ALLOWLIST.items()},
         "disable_matrix": {
             "responses": sorted(list(MODEL_DISABLE_RESPONSES)),
@@ -462,6 +477,7 @@ async def universal_proxy(request: Request):
             "proxy_base": api_base,
             "proxy_upstream_path": upstream_path,
             "proxy_request_id": request_id,
+            "proxy_global_default_model": GLOBAL_DEFAULT_MODEL,
         }
     )
     upstream_payload["metadata"] = metadata
