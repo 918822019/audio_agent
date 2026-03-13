@@ -36,7 +36,6 @@ MODEL_PROXY_MAP: Dict[str, str] = {
     "gpt-4o-mini": os.getenv("OPENAI_API_BASE_GPT4O_MINI", "https://api.openai.com/v1"),
     "gpt-4o": os.getenv("OPENAI_API_BASE_GPT4O", "https://api.openai.com/v1"),
     "GPT 5.3-codex": os.getenv("OPENAI_API_BASE_GPT_CODEX3", "http://ai-api.jdcloud.com/v1"),
-    "gpt codex3": os.getenv("OPENAI_API_BASE_GPT_CODEX3", "http://ai-api.jdcloud.com/v1"),
 }
 
 # ===== 模型 -> API Key 映射（可选）=====
