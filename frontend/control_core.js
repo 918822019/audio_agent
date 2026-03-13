@@ -31,14 +31,23 @@ const _agentWS = {
   ws: null,
   handlers: [],
   connect() {
+    // avoid duplicate connections
+    if (this.ws && (this.ws.readyState === WebSocket.OPEN || this.ws.readyState === WebSocket.CONNECTING)) {
+      devLog('ws_connect_skipped_already_active');
+      return;
+    }
     try {
       const proto = (location.protocol === 'https:') ? 'wss' : 'ws';
       this.ws = new WebSocket(proto + '://' + location.host + '/ws/agent');
       setWsStatus('连接中', '#6b7280');
       this.ws.onmessage = (ev) => {
         let data = null;
-        try { data = JSON.parse(ev.data); } catch (e) { try { data = ev.data; } catch{} }
-        if (data && data.type) {
+        try {
+          data = JSON.parse(ev.data);
+        } catch (e) {
+          data = ev.data;
+        }
+        if (data && typeof data === 'object' && data.type) {
           devLog(`ws_event type=${data.type}`);
         }
         for (const h of this.handlers) {
@@ -63,7 +72,9 @@ const _agentWS = {
       devLog(`ws_unavailable: ${String(e)}`);
     }
   },
-  addHandler(fn) { if (typeof fn === 'function') this.handlers.push(fn); },
+  addHandler(fn) {
+    if (typeof fn === 'function') this.handlers.push(fn);
+  },
 };
 
 document.addEventListener('DOMContentLoaded', ()=>{
