@@ -8,9 +8,9 @@
     <link rel="stylesheet" href="/static/control.css" />
   </head>
   <body>
-    <!-- Inline the full control UI for developers -->
     <div class="container">
       <h1>开发者平台 — Agent 控制层</h1>
+
       <div id="capabilities" class="card">
         <h2>硬件能力</h2>
         <p class="help">展示当前硬件后端能力与可用设备信息，便于确认设备支持与配置。</p>
@@ -31,14 +31,57 @@
       </div>
 
       <div id="execute" class="card">
-        <h2>手动执行动作</h2>
-        <p class="help">手动触发指定动作以测试或调试。参数应为 JSON 格式（可留空）。执行结果显示在下方。</p>
+        <h2>手动执行动作（治理参数）</h2>
+        <p class="help">支持 request_id / idempotency_key / timeout_ms / max_retries。</p>
         <form id="execute-form">
           <label>动作名: <input id="action-name" required /></label>
           <label>参数(JSON): <input id="action-params" placeholder='{"foo": "bar"}' /></label>
+          <label>request_id: <input id="action-request-id" placeholder="可选，不填则后端生成" /></label>
+          <label>idempotency_key: <input id="action-idempotency-key" placeholder="可选，不填则按动作内容计算" /></label>
+          <label>timeout_ms: <input id="action-timeout-ms" type="number" value="1500" /></label>
+          <label>max_retries: <input id="action-max-retries" type="number" value="1" /></label>
           <button type="submit">执行</button>
         </form>
         <pre id="exec-result"></pre>
+      </div>
+
+      <div id="execute-batch" class="card">
+        <h2>批量执行动作</h2>
+        <p class="help">POST /api/decision/execute，传 actions 数组，返回 partial 结果。</p>
+        <form id="execute-batch-form">
+          <label>actions(JSON数组)</label>
+          <textarea id="batch-actions-json" style="width:100%;height:140px;font-family:monospace;">[
+  {"name":"demo_action_1","params":{"x":1}},
+  {"name":"demo_action_2","params":{"x":2}}
+]</textarea>
+          <label>request_id: <input id="batch-request-id" placeholder="可选，批量共享请求ID" /></label>
+          <label>timeout_ms: <input id="batch-timeout-ms" type="number" value="1500" /></label>
+          <label>max_retries: <input id="batch-max-retries" type="number" value="1" /></label>
+          <button type="submit">批量执行</button>
+        </form>
+        <pre id="batch-exec-result"></pre>
+      </div>
+
+      <div id="decision-circuit" class="card">
+        <h2>熔断状态</h2>
+        <p class="help">查看当前决策执行熔断器状态与剩余打开时间。</p>
+        <button id="refresh-circuit">刷新熔断状态</button>
+        <pre id="decision-circuit-json">加载中...</pre>
+      </div>
+
+      <div id="decision-audit" class="card">
+        <h2>执行审计日志</h2>
+        <p class="help">支持按 status / action_name / request_id 筛选。</p>
+        <div style="display:grid;grid-template-columns:repeat(4,minmax(120px,1fr));gap:8px;">
+          <label>limit <input id="audit-limit" type="number" value="100" /></label>
+          <label>status <input id="audit-status" placeholder="succeeded/failed/rejected/deduplicated" /></label>
+          <label>action_name <input id="audit-action-name" placeholder="动作名" /></label>
+          <label>request_id <input id="audit-request-id" placeholder="请求ID" /></label>
+        </div>
+        <div style="margin-top:8px;">
+          <button id="refresh-audit">刷新审计</button>
+        </div>
+        <pre id="decision-audit-json">加载中...</pre>
       </div>
 
       <div id="tuning" class="card">
@@ -66,7 +109,7 @@
 
       <div id="dev-log" class="card">
         <h2>开发调试日志</h2>
-        <p class="help">统一展示前端请求、WebSocket 状态与后端调度事件，便于快速定位问题。</p>
+        <p class="help">统一展示前端请求、WebSocket 状态与后端调度事件，含 retry/open_circuit 可视化。</p>
         <div style="display:flex; gap:8px; align-items:center; margin-bottom:6px;">
           <span>WS:</span>
           <span id="ws-status" class="badge">连接中</span>
@@ -74,7 +117,6 @@
         <pre id="dev-panel-log">初始化中...</pre>
       </div>
 
-      <!-- 音频调优上传与下载区块 -->
       <div id="audio-tune-section" class="card" style="margin-top:2em;">
         <h2>音频调优（上传音频，下载结果）</h2>
         <form id="audio-tune-form">
@@ -91,19 +133,19 @@
         <div id="audio-tune-progress" style="margin-top:1em;display:none;">处理中...</div>
         <div id="audio-tune-result" class="result-card"></div>
       </div>
-
     </div>
-      <div id="radar" class="card">
-        <h2>实时匹配雷达</h2>
-        <p class="help">展示多个关键指标（存在感、温暖度、动态、响度）的匹配程度。点击“模拟更新”查看动画效果。</p>
-        <div class="radar-wrap">
-          <canvas id="radar-canvas" width="480" height="360"></canvas>
-          <div class="radar-legend" id="radar-legend"></div>
-        </div>
-        <div style="margin-top:8px">
-          <button id="radar-random">模拟更新</button>
-        </div>
+
+    <div id="radar" class="card">
+      <h2>实时匹配雷达</h2>
+      <p class="help">展示多个关键指标（存在感、温暖度、动态、响度）的匹配程度。点击“模拟更新”查看动画效果。</p>
+      <div class="radar-wrap">
+        <canvas id="radar-canvas" width="480" height="360"></canvas>
+        <div class="radar-legend" id="radar-legend"></div>
       </div>
+      <div style="margin-top:8px">
+        <button id="radar-random">模拟更新</button>
+      </div>
+    </div>
 
     <script src="/static/control_core.js"></script>
     <script src="/static/actions.js"></script>
@@ -111,7 +153,7 @@
     <script src="/static/audio_tune.js"></script>
     <script src="/static/live_control.js"></script>
     <script src="/static/control_radar.js"></script>
-    <!-- Suggestion editor modal -->
+
     <div id="suggestion-editor" style="display:none;position:fixed;left:50%;top:50%;transform:translate(-50%,-50%);background:#fff;border:1px solid #ccc;padding:12px;z-index:999;max-width:90%;width:720px;box-shadow:0 6px 24px rgba(0,0,0,0.2)">
       <h3>编辑并应用建议的调优配置</h3>
       <p class="small">你可以在此处编辑 LLM 建议的 JSON，然后点击“应用”将其发布为当前麦克风配置。</p>

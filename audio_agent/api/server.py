@@ -417,8 +417,6 @@ def _target_center_db(style_id: str) -> float | None:
     return float(rms_min + rms_max) / 2.0
 
 
-# ...（中间保持原逻辑函数不变，为避免行为回归）...
-
 def _resolve_mic_device(backend, request_device_id):
     if request_device_id in (None, "", "default"):
         dev = backend.get_default_input()
@@ -557,14 +555,37 @@ async def decision_actions():
         return {"ok": False, "error": str(e)}
 
 
+@app.get("/api/decision/circuit")
+async def decision_circuit():
+    try:
+        decision = getattr(controller, "decision", None)
+        executor = getattr(decision, "executor", None) if decision is not None else None
+        if executor is None or not hasattr(executor, "get_circuit_state"):
+            return {"ok": False, "error": "circuit state not available"}
+        return {"ok": True, "circuit": executor.get_circuit_state()}
+    except Exception as e:
+        return {"ok": False, "error": str(e)}
+
+
 @app.get("/api/decision/audit")
-async def decision_audit(limit: int = 200):
+async def decision_audit(
+    limit: int = 200,
+    status: str | None = None,
+    action_name: str | None = None,
+    request_id: str | None = None,
+):
     try:
         decision = getattr(controller, "decision", None)
         executor = getattr(decision, "executor", None) if decision is not None else None
         if executor is None or not hasattr(executor, "get_audit_logs"):
             return {"ok": False, "error": "audit not available"}
-        return {"ok": True, "logs": executor.get_audit_logs(limit)}
+        logs = executor.get_audit_logs(
+            limit=limit,
+            status=status,
+            action_name=action_name,
+            request_id=request_id,
+        )
+        return {"ok": True, "logs": logs}
     except Exception as e:
         return {"ok": False, "error": str(e)}
 
@@ -580,7 +601,6 @@ async def decision_execute(action: dict):
             return {"ok": False, "error": "executor not available"}
 
         req = action if isinstance(action, dict) else {}
-        payload = req.get("action") if isinstance(req.get("action"), dict) else req
         options = {
             "request_id": req.get("request_id"),
             "timeout_ms": req.get("timeout_ms"),
@@ -588,6 +608,41 @@ async def decision_execute(action: dict):
             "idempotency_key": req.get("idempotency_key"),
         }
 
+        if isinstance(req.get("actions"), list):
+            results = []
+            for idx, item in enumerate(req.get("actions", [])):
+                if not isinstance(item, dict):
+                    results.append({"ok": False, "index": idx, "error": "invalid action item"})
+                    continue
+                per_item_opts = dict(options)
+                if item.get("idempotency_key"):
+                    per_item_opts["idempotency_key"] = item.get("idempotency_key")
+                if item.get("request_id"):
+                    per_item_opts["request_id"] = item.get("request_id")
+                try:
+                    res = executor.execute(item, options=per_item_opts)
+                    results.append(
+                        {
+                            "ok": True,
+                            "index": idx,
+                            "result": {
+                                "name": getattr(res, "name", None),
+                                "params": getattr(res, "params", None),
+                            },
+                        }
+                    )
+                except Exception as e:
+                    results.append({"ok": False, "index": idx, "error": str(e)})
+
+            success_count = len([x for x in results if x.get("ok")])
+            return {
+                "ok": success_count == len(results),
+                "partial": success_count != len(results),
+                "results": results,
+                "summary": {"total": len(results), "succeeded": success_count, "failed": len(results) - success_count},
+            }
+
+        payload = req.get("action") if isinstance(req.get("action"), dict) else req
         res = executor.execute(payload, options=options)
         return {"ok": True, "result": {"name": getattr(res, "name", None), "params": getattr(res, "params", None)}}
     except Exception as e:

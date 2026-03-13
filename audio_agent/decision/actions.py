@@ -77,9 +77,44 @@ class ActionExecutor:
         with self._lock:
             self._audit.appendleft(item)
 
-    def get_audit_logs(self, limit: int = 200) -> List[Dict[str, Any]]:
+    def get_audit_logs(
+        self,
+        limit: int = 200,
+        status: Optional[str] = None,
+        action_name: Optional[str] = None,
+        request_id: Optional[str] = None,
+    ) -> List[Dict[str, Any]]:
         with self._lock:
-            return list(list(self._audit)[: max(1, int(limit))])
+            items = list(self._audit)
+
+        def _match(it: Dict[str, Any]) -> bool:
+            if status and str(it.get("status")) != str(status):
+                return False
+            if action_name:
+                act = it.get("action")
+                act_name = None
+                if isinstance(act, dict):
+                    act_name = act.get("name")
+                if str(act_name) != str(action_name):
+                    return False
+            if request_id and str(it.get("request_id")) != str(request_id):
+                return False
+            return True
+
+        filtered = [x for x in items if _match(x)]
+        return filtered[: max(1, int(limit))]
+
+    def get_circuit_state(self) -> Dict[str, Any]:
+        now = self._now()
+        is_open = now < self._circuit_open_until
+        return {
+            "is_open": is_open,
+            "open_until": self._circuit_open_until,
+            "open_remaining_ms": max(0.0, (self._circuit_open_until - now) * 1000.0),
+            "consecutive_failures": self._consecutive_failures,
+            "fail_threshold": self._circuit_fail_threshold,
+            "open_seconds": self._circuit_open_seconds,
+        }
 
     def _circuit_is_open(self) -> bool:
         return self._now() < self._circuit_open_until
@@ -95,7 +130,6 @@ class ActionExecutor:
         )
 
     def _execute_once(self, action: Dict[str, Any], timeout_ms: int) -> Action:
-        # 当前是本地执行，模拟最小超时控制（防止后续扩展阻塞）
         started = self._now()
         a = Action(action.get("name", "unnamed"), action.get("params", {}))
         elapsed_ms = (self._now() - started) * 1000.0
