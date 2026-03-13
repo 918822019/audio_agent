@@ -1,83 +1,172 @@
 import logging
 from collections import deque
+from typing import Any
+
+from .models import ApplicationComponents, ApplicationSettings
 
 
 class Application:
-    """应用层：负责组合硬件、分析与决策组件的简单协调器。"""
+    """应用层：负责组件装配后的生命周期与观测能力。"""
 
-    def __init__(self, hardware=None, analysis=None, decision=None):
-        self.hardware = hardware
-        self.analysis = analysis
-        self.decision = decision
-        # 内存日志缓冲（最近的消息，按时间逆序存储）
-        self._log_buffer = deque(maxlen=2000)
+    def __init__(
+        self,
+        hardware: Any = None,
+        analysis: Any = None,
+        decision: Any = None,
+        *,
+        components: ApplicationComponents | None = None,
+        settings: ApplicationSettings | None = None,
+    ):
+        self.settings = settings or ApplicationSettings()
+        self.components = components or ApplicationComponents(
+            hardware=hardware,
+            analysis=analysis,
+            decision=decision,
+        )
+        self.hardware = self.components.hardware
+        self.analysis = self.components.analysis
+        self.decision = self.components.decision
+        self._status = "stopped"
+        self._probe_cache: dict[str, Any] = {}
+        self._log_buffer: deque = deque(maxlen=self.settings.log_buffer_size)
         self._log_handler = None
 
-    def start(self):
-        """启动应用层：打开硬件流并做最小化初始化。"""
-        # attach logging handler so internal logs are captured
-        self._attach_log_handler()
+    @property
+    def status(self) -> str:
+        return self._status
 
-        if self.hardware and hasattr(self.hardware, "open_streams"):
-            try:
-                self.hardware.open_streams()
-            except Exception:
-                pass
+    @property
+    def is_running(self) -> bool:
+        return self._status == "running"
+
+    def start(self):
+        """启动应用层。重复调用时保持幂等。"""
+        if self.is_running:
+            return self
+
+        if self.settings.capture_logs:
+            self._attach_log_handler()
+
+        if self.settings.auto_open_streams:
+            self._call_if_exists(self.hardware, "open_streams")
+
+        self._status = "running"
         logging.getLogger(__name__).info("Application started")
+        return self
 
     def stop(self):
-        """停止应用层：关闭硬件流并做清理。"""
-        if self.hardware and hasattr(self.hardware, "close_streams"):
-            try:
-                self.hardware.close_streams()
-            except Exception:
-                pass
+        """停止应用层。重复调用时保持幂等。"""
+        if not self.is_running:
+            self._detach_log_handler()
+            return self
+
+        self._call_if_exists(self.hardware, "close_streams")
+        self._status = "stopped"
         logging.getLogger(__name__).info("Application stopped")
-        # detach handler
         self._detach_log_handler()
+        return self
+
+    def refresh_probe_info(self) -> dict:
+        """刷新硬件探测信息并缓存。"""
+        if self.hardware is None:
+            self._probe_cache = {}
+            return {}
+
+        probe = self._call_if_exists(
+            self.hardware,
+            "probe_hardware",
+            default={},
+        )
+        self._probe_cache = probe or {}
+        return dict(self._probe_cache)
 
     def probe_info(self) -> dict:
-        """返回当前可用的硬件探测信息。
-
-        优先返回已注入决策引擎缓存的 `hw_info`，否则尝试从 `hardware.probe_hardware()` 获取。
-        返回简单的 dict，失败时返回空字典。
-        """
+        """优先返回决策引擎缓存，其次返回本地缓存与硬件探测结果。"""
         if self.decision is not None and hasattr(self.decision, "hw_info"):
             try:
-                return self.decision.hw_info or {}
+                hw_info = self.decision.hw_info or {}
             except Exception:
-                pass
+                hw_info = {}
+            if hw_info:
+                return hw_info
 
-        if self.hardware is not None and hasattr(self.hardware, "probe_hardware"):
-            try:
-                return self.hardware.probe_hardware() or {}
-            except Exception:
-                return {}
+        if self._probe_cache:
+            return dict(self._probe_cache)
 
-        return {}
+        return self.refresh_probe_info()
+
+    def action_history(self) -> list:
+        executor = getattr(self.decision, "executor", None)
+        history = getattr(executor, "history", None)
+        if history is None:
+            return []
+        return list(history)
+
+    def summary(self) -> dict:
+        return {
+            "status": self.status,
+            "has_hardware": self.hardware is not None,
+            "has_analysis": self.analysis is not None,
+            "has_decision": self.decision is not None,
+            "probe_info": self.probe_info(),
+        }
+
+    def get_logs(self, limit: int = 200):
+        """返回最近日志条目，按时间降序。"""
+        return list(list(self._log_buffer)[:limit])
+
+    def clear_logs(self):
+        self._log_buffer.clear()
+
+    def __enter__(self):
+        return self.start()
+
+    def __exit__(self, exc_type, exc, tb):
+        self.stop()
+        return False
+
+    def _call_if_exists(
+        self,
+        target: Any,
+        method_name: str,
+        *args: Any,
+        default: Any = None,
+        **kwargs: Any,
+    ) -> Any:
+        if target is None or not hasattr(target, method_name):
+            return default
+
+        try:
+            method = getattr(target, method_name)
+            return method(*args, **kwargs)
+        except Exception:
+            return default
 
     def _attach_log_handler(self):
         if self._log_handler is not None:
             return
 
-        class _BufHandler(logging.Handler):
-            def __init__(self, buf):
+        class _BufferHandler(logging.Handler):
+            def __init__(self, buffer_ref):
                 super().__init__()
-                self.buf = buf
+                self.buffer_ref = buffer_ref
 
             def emit(self, record):
                 try:
-                    msg = self.format(record)
+                    message = self.format(record)
                 except Exception:
-                    msg = record.getMessage()
-                # prepend for easy slicing of recent entries
-                self.buf.appendleft(
-                    {"ts": record.created, "level": record.levelname, "msg": msg}
+                    message = record.getMessage()
+                self.buffer_ref.appendleft(
+                    {
+                        "ts": record.created,
+                        "level": record.levelname,
+                        "msg": message,
+                    }
                 )
 
-        handler = _BufHandler(self._log_buffer)
-        fmt = logging.Formatter("%(asctime)s %(levelname)s %(name)s: %(message)s")
-        handler.setFormatter(fmt)
+        handler = _BufferHandler(self._log_buffer)
+        formatter = logging.Formatter("%(asctime)s %(levelname)s %(name)s: %(message)s")
+        handler.setFormatter(formatter)
         logging.getLogger().addHandler(handler)
         self._log_handler = handler
 
@@ -89,10 +178,3 @@ class Application:
         except Exception:
             pass
         self._log_handler = None
-
-    def get_logs(self, limit: int = 200):
-        """返回最近的日志条目（按时间降序）。"""
-        return list(list(self._log_buffer)[:limit])
-
-    def clear_logs(self):
-        self._log_buffer.clear()

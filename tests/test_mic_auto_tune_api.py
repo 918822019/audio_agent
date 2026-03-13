@@ -98,6 +98,8 @@ def test_mic_auto_tune_by_prompt_returns_prompt_parse(
     data = response.json()
     assert data["ok"] is True
     assert data["prompt"]["parsed_style_id"] == "radio_host"
+    assert isinstance(data["prompt"].get("llm_trace"), list)
+    assert len(data["prompt"]["llm_trace"]) >= 1
     assert data["style"]["id"] == "radio_host"
 
 

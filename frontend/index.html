@@ -1,217 +1,38 @@
-<!doctype html>
-<html lang="zh-CN">
-<head>
-  <meta charset="utf-8" />
-  <meta name="viewport" content="width=device-width,initial-scale=1" />
-  <title>Audio Agent 控制台</title>
-  <link rel="stylesheet" href="/static/styles.css?v=2">
-</head>
-<body>
-  <header>
-    <h1>Audio Agent 控制台</h1>
-  </header>
-
-  <main>
-    <section class="panel">
-      <h2>状态</h2>
-      <div id="status" class="status">未知</div>
-      <div class="controls">
-        <button id="startBtn">启动 Agent</button>
-        <button id="stopBtn">停止 Agent</button>
-      </div>
-    </section>
-
-    <section class="panel">
-      <h2>日志</h2>
-      <div class="log-controls">
-        <button id="clearLogsBtn">清空日志</button>
-        <label class="ml-8"><input id="autoLog" type="checkbox"> 自动滚动</label>
-      </div>
-      <div id="draggableLogs" class="draggable-logs" aria-label="可拖动日志面板">
-        <div id="logHandle" class="drag-handle">日志（拖动或双击固定/停靠）</div>
-        <pre id="log" class="log"></pre>
-      </div>
-    </section>
-
-    <section class="panel">
-      <h2>硬件信息</h2>
-      <div class="controls">
-        <button id="refreshHwBtn">刷新硬件信息</button>
-        <label class="ml-8"><input id="autoRefresh" type="checkbox"> 自动刷新</label>
-      </div>
-      <div id="hwInfo" class="hw-panel">
-        <div id="hwSummary"></div>
-        <table id="hwTable" class="hw-table hw-table-main"></table>
-        <pre id="cardModels" class="log card-models-log">card_models: 未获取</pre>
-      </div>
-    </section>
-
-    <section class="panel">
-      <h2>虚拟声卡测试</h2>
-      <div class="virtual-test-grid">
-        <label>波形
-          <select id="vtWaveform">
-            <option value="sine">sine</option>
-            <option value="noise">noise</option>
-            <option value="sweep">sweep</option>
-          </select>
-        </label>
-        <label>幅值 (0~1)
-          <input id="vtAmplitude" type="number" step="0.01" min="0" max="1" value="0.1" />
-        </label>
-        <label>频率 Hz
-          <input id="vtFreq" type="number" step="1" min="1" value="1000" />
-        </label>
-        <label>sweep_end Hz
-          <input id="vtSweepEnd" type="number" step="1" min="1" value="8000" />
-        </label>
-        <label>采样率
-          <input id="vtSamplerate" type="number" step="1" min="8000" value="48000" />
-        </label>
-        <label>通道数
-          <input id="vtChannels" type="number" step="1" min="1" max="2" value="1" />
-        </label>
-        <label>每轮帧数
-          <input id="vtFrames" type="number" step="1" min="256" value="4800" />
-        </label>
-        <label>轮数
-          <input id="vtLoops" type="number" step="1" min="1" max="20" value="5" />
-        </label>
-      </div>
-      <div class="controls">
-        <button id="runVirtualTestBtn">执行虚拟测试</button>
-      </div>
-      <pre id="virtualTestResult" class="log virtual-test-result">未执行</pre>
-    </section>
-
-    <section class="panel">
-      <h2>风格虚拟调试</h2>
-      <div class="controls prompt-controls">
-        <label class="prompt-label">用户需求 Prompt
-          <input
-            id="stylePromptInput"
-            class="prompt-input"
-            type="text"
-            placeholder="例如：我要更像电台主持，清晰稳定、贴耳一点"
-          />
-        </label>
-        <div class="quick-prompts" id="quickPrompts">
-          <button type="button" class="prompt-chip" data-prompt="我要电台主持感，稳定、专业、贴耳">电台主持</button>
-          <button type="button" class="prompt-chip" data-prompt="我想声音更清晰通透，咬字更明显">清晰通透</button>
-          <button type="button" class="prompt-chip" data-prompt="我想更温暖厚一点，陪伴感强">温暖贴耳</button>
-          <button type="button" class="prompt-chip" data-prompt="我想自然一点，轻松聊天就行">自然聊天</button>
-        </div>
-        <div id="stylePromptHint" class="prompt-hint">支持输入后按 Enter 直接执行 Prompt 自动调声</div>
-      </div>
-      <div class="virtual-test-grid">
-        <label>直播风格
-          <select id="stylePresetSelect">
-            <option value="">加载中...</option>
-          </select>
-        </label>
-        <label>采样率
-          <input id="styleSamplerate" type="number" step="1" min="8000" value="48000" />
-        </label>
-        <label>通道数
-          <input id="styleChannels" type="number" step="1" min="1" max="2" value="1" />
-        </label>
-        <label>每轮帧数
-          <input id="styleFrames" type="number" step="1" min="256" value="4800" />
-        </label>
-        <label>轮数
-          <input id="styleLoops" type="number" step="1" min="1" max="20" value="5" />
-        </label>
-        <label>自动调节步数
-          <input id="styleMaxSteps" type="number" step="1" min="1" max="12" value="6" />
-        </label>
-        <label class="checkbox-label">
-          <input id="styleApplyBackend" type="checkbox" />
-          同时切换 Agent 到该虚拟风格
-        </label>
-      </div>
-      <div class="controls">
-        <button id="runStylePreviewBtn">执行风格调试</button>
-        <button id="runStyleAutoTuneBtn">自动调声</button>
-        <button id="runStylePromptTuneBtn">按 Prompt 自动调声</button>
-      </div>
-      <pre id="stylePreviewResult" class="log virtual-test-result">未执行</pre>
-      <pre id="styleAutoTuneResult" class="log virtual-test-result">未执行</pre>
-      <pre id="stylePromptTuneResult" class="log virtual-test-result">未执行</pre>
-    </section>
-
-    <section class="panel">
-      <h2>真实麦克风测试</h2>
-      <div class="controls prompt-controls">
-        <label class="prompt-label">真实麦克风风格 Prompt
-          <input
-            id="micPromptInput"
-            class="prompt-input"
-            type="text"
-            placeholder="例如：我的人声太薄，想要更厚一点但保持清晰"
-          />
-        </label>
-        <label class="prompt-label">WAV 文件路径（离线导入）
-          <input
-            id="micWavPath"
-            class="prompt-input"
-            type="text"
-            placeholder="例如：C:\\recordings\\voice_take.wav"
-          />
-        </label>
-      </div>
-      <div class="virtual-test-grid">
-        <label>输入设备
-          <select id="micDevice">
-            <option value="default">系统默认输入设备</option>
-          </select>
-        </label>
-        <label>目标风格
-          <select id="micStylePreset">
-            <option value="natural_chat">自然聊天</option>
-          </select>
-        </label>
-        <label>采样率
-          <input id="micSamplerate" type="number" step="1" min="8000" value="48000" />
-        </label>
-        <label>通道数
-          <input id="micChannels" type="number" step="1" min="1" max="2" value="1" />
-        </label>
-        <label>每轮帧数
-          <input id="micFrames" type="number" step="1" min="256" value="4800" />
-        </label>
-        <label>轮数
-          <input id="micLoops" type="number" step="1" min="1" max="20" value="5" />
-        </label>
-        <label>自动调节步数
-          <input id="micMaxSteps" type="number" step="1" min="1" max="8" value="4" />
-        </label>
-        <label class="checkbox-label">
-          <input id="micApplyProfile" type="checkbox" checked />
-          应用自动调音配置到 Agent
-        </label>
-      </div>
-      <div class="controls">
-        <button id="runMicTestBtn">执行麦克风测试</button>
-        <button id="runMicAutoTuneBtn">真实麦克风自动调音</button>
-        <button id="runMicPromptTuneBtn">按 Prompt 自动调音</button>
-        <button id="runMicWavTuneBtn">导入 WAV 自动调音</button>
-        <button id="runMicWavPromptTuneBtn">导入 WAV + Prompt 调音</button>
-      </div>
-      <pre id="micTestResult" class="log virtual-test-result">未执行</pre>
-      <pre id="micAutoTuneResult" class="log virtual-test-result">未执行</pre>
       <pre id="micPromptTuneResult" class="log virtual-test-result">未执行</pre>
       <pre id="micWavTuneResult" class="log virtual-test-result">未执行</pre>
-    </section>
+    <!doctype html>
+    <html lang="zh-CN">
+    <head>
+      <meta charset="utf-8" />
+      <meta name="viewport" content="width=device-width,initial-scale=1" />
+      <title>Audio Agent 控制台</title>
+      <link rel="stylesheet" href="/static/styles.css?v=2">
+      <style>
+        body{font-family:Inter,system-ui,Segoe UI,Helvetica,Arial,sans-serif;padding:32px}
+        .center{max-width:720px;margin:0 auto;text-align:center}
+        .cards{display:flex;gap:16px;justify-content:center;margin-top:24px}
+        .card{border:1px solid #ddd;padding:20px;border-radius:8px;width:260px}
+        a.button{display:inline-block;padding:8px 12px;background:#0b6f3a;color:#fff;border-radius:6px;text-decoration:none}
+      </style>
+    </head>
+    <body>
+      <div class="center">
+        <h1>Audio Agent 控制台</h1>
+        <p>选择平台：开发者用于调试与完整控制，使用者用于简洁运行时监控。</p>
+        <div class="cards">
+          <div class="card">
+            <h3>开发者平台</h3>
+            <p>完整调试、动作历史、能力与详细测试</p>
+            <a class="button" href="/static/developer.html">打开开发者平台</a>
+          </div>
+          <div class="card">
+            <h3>使用者平台</h3>
+            <p>简洁界面，仅展示雷达、快速 Prompt 与实时控制</p>
+            <a class="button" href="/static/user.html">打开使用者平台</a>
+          </div>
+        </div>
 
-    <section class="panel">
-      <h2>开播前声卡预检</h2>
-      <div class="controls">
-        <button id="runPreflightBtn">一键预检</button>
+        <p style="margin-top:24px;color:#666">说明：您也可以直接访问 <code>/static/developer.html</code> 或 <code>/static/user.html</code></p>
       </div>
-      <pre id="preflightResult" class="log virtual-test-result">未执行</pre>
-    </section>
-  </main>
-
-  <script src="/static/app.js?v=2"></script>
-</body>
-</html>
+    </body>
+    </html>

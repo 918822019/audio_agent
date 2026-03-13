@@ -14,6 +14,12 @@
 from typing import Tuple, Optional
 import numpy as np
 
+# 音频文件读取工具
+try:
+    import soundfile as sf
+except ImportError:
+    sf = None
+
 
 def compute_spectrum(
     signal: np.ndarray, samplerate: float, n_fft: Optional[int] = None
@@ -46,3 +52,16 @@ def compute_spectrum(
     mag = np.abs(X) / (np.sum(w) / 2.0)
     freqs = np.fft.rfftfreq(n_fft, d=1.0 / samplerate)
     return freqs, mag
+
+
+def process_audio_file(path: str):
+    """
+    读取音频文件（wav/mp3/flac），返回单声道 numpy array 和采样率。
+    """
+    if sf is None:
+        raise ImportError("soundfile 库未安装，请 pip install soundfile")
+    data, samplerate = sf.read(path)
+    if data.ndim > 1:
+        # 多通道混为单声道
+        data = np.mean(data, axis=1)
+    return data, samplerate

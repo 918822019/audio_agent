@@ -124,6 +124,8 @@ def test_style_auto_tune_by_prompt_selects_expected_style(monkeypatch):
     assert data["ok"] is True
     assert data["prompt"]["parsed_style_id"] == "radio_host"
     assert data["style"]["id"] == "radio_host"
+    assert isinstance(data["prompt"].get("llm_trace"), list)
+    assert len(data["prompt"]["llm_trace"]) >= 1
 
 
 def test_style_auto_tune_by_prompt_empty_fallback(monkeypatch):
@@ -156,3 +158,4 @@ def test_style_auto_tune_by_prompt_empty_fallback(monkeypatch):
         "no_keyword_fallback",
     }
     assert data["style"]["id"] == "natural_chat"
+    assert isinstance(data["prompt"].get("llm_trace"), list)

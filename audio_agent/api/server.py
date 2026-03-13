@@ -11,12 +11,21 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 from fastapi.responses import FileResponse
 from pathlib import Path
+import os
+import json
+import urllib.request
+import urllib.error
 from audio_agent.analysis.dynamics import peak_db, rms_db
 from audio_agent.analysis.metrics import band_levels_db
 from audio_agent.app import create_application
 from audio_agent.api import events as api_events
 
 app = FastAPI(title="Audio Agent API")
+
+# 集成音频调优API
+from audio_agent.api import audio_tune
+
+app.include_router(audio_tune.router, prefix="/api")
 
 
 def _safe_json_float(value):
@@ -286,6 +295,215 @@ def _style_from_prompt(prompt: str) -> dict:
     }
 
 
+def _llm_parse_prompt(prompt: str) -> dict:
+    """Try to parse the user's prompt using an external LLM if configured.
+    Returns a dict compatible with _style_from_prompt's output. Falls back to
+    keyword matcher on any failure or when no API key is configured.
+    """
+    api_key = os.environ.get("OPENAI_API_KEY") or os.environ.get("LLM_API_KEY")
+    api_url = os.environ.get(
+        "LLM_API_URL", "https://api.openai.com/v1/chat/completions"
+    )
+    if not api_key or not prompt.strip():
+        fallback = _style_from_prompt(prompt)
+        trace = {
+            "stage": "llm_parse",
+            "provider": "openai_compatible",
+            "attempted": False,
+            "source": "keyword_fallback",
+            "reason": "missing_api_key_or_empty_prompt",
+            "elapsed_ms": 0.0,
+            "model": "gpt-4o-mini",
+            "api_url": api_url,
+        }
+        fallback["llm_trace"] = [trace]
+        return fallback
+
+    system_msg = (
+        "You are an assistant that maps free-text audio style prompts to a known set of"
+        " style IDs: natural_chat, clear_bright, warm_close, radio_host."
+        " Respond with JSON only with keys: parsed_style_id, confidence (0-1), reason,"
+        " matched (list of keywords you matched), scores (map of style->score),"
+        " optional suggested_tuning (gain_db, eq_low_db, eq_presence_db, compressor_ratio, compressor_threshold_db, noise_reduction, gate_db)."
+    )
+    user_msg = f"Prompt: {prompt}\n\nReturn the JSON object only."
+
+    payload = {
+        "model": "gpt-4o-mini",
+        "messages": [
+            {"role": "system", "content": system_msg},
+            {"role": "user", "content": user_msg},
+        ],
+        "temperature": 0.2,
+        "max_tokens": 300,
+    }
+
+    headers = {
+        "Content-Type": "application/json",
+        "Authorization": f"Bearer {api_key}",
+    }
+
+    started = time.perf_counter()
+    try:
+        req = urllib.request.Request(
+            api_url,
+            data=json.dumps(payload).encode("utf-8"),
+            headers=headers,
+            method="POST",
+        )
+        with urllib.request.urlopen(req, timeout=15) as resp:
+            raw = resp.read().decode("utf-8")
+            try:
+                data = json.loads(raw)
+            except Exception:
+                # some providers wrap content differently; try to extract text
+                text = raw
+                # attempt simple extraction
+                try:
+                    # OpenAI-like response
+                    choices = json.loads(raw).get("choices", [])
+                    if choices:
+                        text = choices[0].get("message", {}).get("content", "")
+                except Exception:
+                    text = raw
+                try:
+                    parsed = json.loads(text)
+                except Exception:
+                    fallback = _style_from_prompt(prompt)
+                    fallback["llm_trace"] = [
+                        {
+                            "stage": "llm_parse",
+                            "provider": "openai_compatible",
+                            "attempted": True,
+                            "source": "keyword_fallback",
+                            "reason": "llm_response_not_json",
+                            "elapsed_ms": round(
+                                (time.perf_counter() - started) * 1000.0,
+                                2,
+                            ),
+                            "model": "gpt-4o-mini",
+                            "api_url": api_url,
+                        }
+                    ]
+                    return fallback
+            else:
+                # try to extract assistant content
+                choices = data.get("choices") or []
+                if choices and isinstance(choices, list):
+                    content = (
+                        choices[0].get("message", {}).get("content")
+                        if isinstance(choices[0].get("message"), dict)
+                        else choices[0].get("text")
+                    )
+                    if content:
+                        try:
+                            parsed = json.loads(content)
+                        except Exception:
+                            fallback = _style_from_prompt(prompt)
+                            fallback["llm_trace"] = [
+                                {
+                                    "stage": "llm_parse",
+                                    "provider": "openai_compatible",
+                                    "attempted": True,
+                                    "source": "keyword_fallback",
+                                    "reason": "llm_content_not_json",
+                                    "elapsed_ms": round(
+                                        (time.perf_counter() - started) * 1000.0,
+                                        2,
+                                    ),
+                                    "model": "gpt-4o-mini",
+                                    "api_url": api_url,
+                                }
+                            ]
+                            return fallback
+                else:
+                    fallback = _style_from_prompt(prompt)
+                    fallback["llm_trace"] = [
+                        {
+                            "stage": "llm_parse",
+                            "provider": "openai_compatible",
+                            "attempted": True,
+                            "source": "keyword_fallback",
+                            "reason": "llm_no_choices",
+                            "elapsed_ms": round(
+                                (time.perf_counter() - started) * 1000.0,
+                                2,
+                            ),
+                            "model": "gpt-4o-mini",
+                            "api_url": api_url,
+                        }
+                    ]
+                    return fallback
+
+        # normalize parsed fields into same shape as _style_from_prompt
+        parsed = parsed or {}
+        style_id = (
+            parsed.get("parsed_style_id")
+            or parsed.get("style_id")
+            or _style_from_prompt(prompt).get("style_id")
+        )
+        confidence = float(parsed.get("confidence") or 0.0)
+        reason = parsed.get("reason") or "llm_parsed"
+        matched = parsed.get("matched") or []
+        scores = parsed.get("scores") or {}
+        suggested = parsed.get("suggested_tuning") or parsed.get("suggested") or {}
+        return {
+            "style_id": style_id,
+            "confidence": max(0.0, min(1.0, confidence)),
+            "matched": matched,
+            "scores": scores,
+            "reason": reason,
+            "suggested_tuning": suggested,
+            "llm_trace": [
+                {
+                    "stage": "llm_parse",
+                    "provider": "openai_compatible",
+                    "attempted": True,
+                    "source": "llm",
+                    "reason": "llm_success",
+                    "elapsed_ms": round(
+                        (time.perf_counter() - started) * 1000.0,
+                        2,
+                    ),
+                    "model": "gpt-4o-mini",
+                    "api_url": api_url,
+                }
+            ],
+        }
+    except urllib.error.HTTPError as exc:
+        fallback = _style_from_prompt(prompt)
+        fallback["llm_trace"] = [
+            {
+                "stage": "llm_parse",
+                "provider": "openai_compatible",
+                "attempted": True,
+                "source": "keyword_fallback",
+                "reason": "llm_http_error",
+                "error": str(exc),
+                "elapsed_ms": round((time.perf_counter() - started) * 1000.0, 2),
+                "model": "gpt-4o-mini",
+                "api_url": api_url,
+            }
+        ]
+        return fallback
+    except Exception as exc:
+        fallback = _style_from_prompt(prompt)
+        fallback["llm_trace"] = [
+            {
+                "stage": "llm_parse",
+                "provider": "openai_compatible",
+                "attempted": True,
+                "source": "keyword_fallback",
+                "reason": "llm_exception",
+                "error": str(exc),
+                "elapsed_ms": round((time.perf_counter() - started) * 1000.0, 2),
+                "model": "gpt-4o-mini",
+                "api_url": api_url,
+            }
+        ]
+        return fallback
+
+
 def _run_virtual_test(payload: dict) -> dict:
     from audio_agent.hardware.backends.miniaudio_virtual import (
         MiniaudioVirtualBackend,
@@ -432,6 +650,7 @@ def _autotune_style_virtual(style_id: str, payload: dict) -> dict:
         return {"ok": False, "error": f"unknown style: {style_id}"}
 
     max_steps = _clamp_int(payload.get("max_steps", 6), 6, 1, 12)
+    min_step_ms = _clamp_int(payload.get("min_step_ms", 0), 0, 0, 2000)
     apply_backend = bool(payload.get("apply_backend", False))
     current_config = dict(preset.get("virtual_config", {}))
     current_config.update(
@@ -447,8 +666,11 @@ def _autotune_style_virtual(style_id: str, payload: dict) -> dict:
     history = []
     final_preview = None
     final_evaluation = None
+    stop_reason = "max_steps_reached"
+    started_at = time.perf_counter()
 
     for step in range(1, max_steps + 1):
+        step_started_at = time.perf_counter()
         preview_payload = {**current_config, **params}
         preview = _run_virtual_test(preview_payload)
         if not preview.get("ok"):
@@ -468,6 +690,11 @@ def _autotune_style_virtual(style_id: str, payload: dict) -> dict:
         final_preview = preview
         final_evaluation = evaluation
         if evaluation.get("fit") == "good":
+            stop_reason = "fit_good"
+            if min_step_ms > 0:
+                elapsed = (time.perf_counter() - step_started_at) * 1000.0
+                if elapsed < min_step_ms:
+                    time.sleep((min_step_ms - elapsed) / 1000.0)
             break
 
         current_amp = float(current_config.get("amplitude", 0.1))
@@ -479,6 +706,11 @@ def _autotune_style_virtual(style_id: str, payload: dict) -> dict:
             next_amp = max(0.01, min(1.0, current_amp * scale))
 
         if abs(next_amp - current_amp) < 0.002:
+            stop_reason = "amplitude_converged"
+            if min_step_ms > 0:
+                elapsed = (time.perf_counter() - step_started_at) * 1000.0
+                if elapsed < min_step_ms:
+                    time.sleep((min_step_ms - elapsed) / 1000.0)
             break
 
         _record_action(
@@ -491,6 +723,11 @@ def _autotune_style_virtual(style_id: str, payload: dict) -> dict:
             },
         )
         current_config["amplitude"] = round(next_amp, 4)
+
+        if min_step_ms > 0:
+            elapsed = (time.perf_counter() - step_started_at) * 1000.0
+            if elapsed < min_step_ms:
+                time.sleep((min_step_ms - elapsed) / 1000.0)
 
     if apply_backend:
         _rebuild_controller(mode="virtual", virtual_config=current_config)
@@ -512,6 +749,17 @@ def _autotune_style_virtual(style_id: str, payload: dict) -> dict:
         },
         "final_config": current_config,
         "history": history,
+        "agent_debug": {
+            "pipeline": "agent_virtual_iterative",
+            "max_steps": max_steps,
+            "actual_steps": len(history),
+            "min_step_ms": min_step_ms,
+            "stop_reason": stop_reason,
+            "total_elapsed_ms": round(
+                (time.perf_counter() - started_at) * 1000.0,
+                2,
+            ),
+        },
         "preview": final_preview,
         "evaluation": final_evaluation,
         "applied_to_backend": apply_backend,
@@ -1007,6 +1255,7 @@ def _autotune_real_mic(
         return {"ok": False, "error": f"unknown style: {style_id}"}
 
     max_steps = _clamp_int(payload.get("max_steps", 4), 4, 1, 8)
+    min_step_ms = _clamp_int(payload.get("min_step_ms", 0), 0, 0, 2000)
     apply_profile = bool(payload.get("apply_profile", True))
     profile = _normalize_mic_profile(
         payload.get("tuning_profile") or _state.get("mic_tuning_profile")
@@ -1016,8 +1265,11 @@ def _autotune_real_mic(
     final_eval = None
     final_raw = None
     final_projected = None
+    stop_reason = "max_steps_reached"
+    started_at = time.perf_counter()
 
     for step in range(1, max_steps + 1):
+        step_started_at = time.perf_counter()
         mic_result = measure_fn(payload)
         if not mic_result.get("ok"):
             return mic_result
@@ -1041,10 +1293,20 @@ def _autotune_real_mic(
         final_projected = projected
 
         if evaluation.get("fit") == "good":
+            stop_reason = "fit_good"
+            if min_step_ms > 0:
+                elapsed = (time.perf_counter() - step_started_at) * 1000.0
+                if elapsed < min_step_ms:
+                    time.sleep((min_step_ms - elapsed) / 1000.0)
             break
 
         next_profile = _step_mic_profile(profile, projected, style_id)
         if next_profile == profile:
+            stop_reason = "profile_converged"
+            if min_step_ms > 0:
+                elapsed = (time.perf_counter() - step_started_at) * 1000.0
+                if elapsed < min_step_ms:
+                    time.sleep((min_step_ms - elapsed) / 1000.0)
             break
 
         _record_action(
@@ -1057,6 +1319,11 @@ def _autotune_real_mic(
             },
         )
         profile = next_profile
+
+        if min_step_ms > 0:
+            elapsed = (time.perf_counter() - step_started_at) * 1000.0
+            if elapsed < min_step_ms:
+                time.sleep((min_step_ms - elapsed) / 1000.0)
 
     if apply_profile:
         _state["mic_tuning_profile"] = profile
@@ -1077,6 +1344,17 @@ def _autotune_real_mic(
         },
         "tuning_profile": profile,
         "history": history,
+        "agent_debug": {
+            "pipeline": "agent_real_mic_iterative",
+            "max_steps": max_steps,
+            "actual_steps": len(history),
+            "min_step_ms": min_step_ms,
+            "stop_reason": stop_reason,
+            "total_elapsed_ms": round(
+                (time.perf_counter() - started_at) * 1000.0,
+                2,
+            ),
+        },
         "raw_features": final_raw,
         "projected_features": final_projected,
         "evaluation": final_eval,
@@ -1391,22 +1669,84 @@ async def style_auto_tune(payload: dict | None = None):
 async def style_auto_tune_by_prompt(payload: dict | None = None):
     body = payload or {}
     prompt = str(body.get("prompt", "")).strip()
-    parsed = _style_from_prompt(prompt)
+    use_llm = bool(body.get("use_llm", True))
+
+    api_events.notify(
+        {
+            "type": "llm_schedule",
+            "route": "styles/auto_tune_by_prompt",
+            "stage": "start",
+            "use_llm": use_llm,
+            "prompt": prompt,
+        }
+    )
+
+    if use_llm:
+        parsed = _llm_parse_prompt(prompt)
+    else:
+        parsed = _style_from_prompt(prompt)
+        parsed["llm_trace"] = [
+            {
+                "stage": "llm_parse",
+                "provider": "openai_compatible",
+                "attempted": False,
+                "source": "keyword_only",
+                "reason": "use_llm_disabled",
+                "elapsed_ms": 0.0,
+                "model": "gpt-4o-mini",
+            }
+        ]
+
+    api_events.notify(
+        {
+            "type": "llm_schedule",
+            "route": "styles/auto_tune_by_prompt",
+            "stage": "parsed",
+            "parsed_style_id": parsed.get("style_id"),
+            "reason": parsed.get("reason"),
+            "llm_trace": parsed.get("llm_trace") or [],
+        }
+    )
 
     tune_payload = dict(body)
     tune_payload["style_id"] = parsed["style_id"]
+    # If LLM provided suggested tuning, merge into payload as defaults
+    suggested = parsed.get("suggested_tuning") or {}
+    if suggested and isinstance(suggested, dict):
+        for k, v in suggested.items():
+            if k not in tune_payload:
+                tune_payload[k] = v
     result = _autotune_style_virtual(parsed["style_id"], tune_payload)
     if not result.get("ok"):
+        api_events.notify(
+            {
+                "type": "llm_schedule",
+                "route": "styles/auto_tune_by_prompt",
+                "stage": "failed",
+                "error": result.get("error"),
+            }
+        )
         return result
 
     result["prompt"] = {
         "text": prompt,
-        "parsed_style_id": parsed["style_id"],
-        "confidence": parsed["confidence"],
-        "reason": parsed["reason"],
-        "matched": parsed["matched"],
-        "scores": parsed["scores"],
+        "parsed_style_id": parsed.get("style_id"),
+        "confidence": parsed.get("confidence"),
+        "reason": parsed.get("reason"),
+        "matched": parsed.get("matched"),
+        "scores": parsed.get("scores"),
+        "suggested_tuning": parsed.get("suggested_tuning"),
+        "llm_trace": parsed.get("llm_trace") or [],
     }
+    api_events.notify(
+        {
+            "type": "llm_schedule",
+            "route": "styles/auto_tune_by_prompt",
+            "stage": "completed",
+            "parsed_style_id": parsed.get("style_id"),
+            "fit": (result.get("evaluation") or {}).get("fit"),
+        }
+    )
     return result
 
 
@@ -1427,6 +1767,91 @@ async def hardware_mic_profile():
     }
 
 
+@app.post("/api/hardware/mic_profile")
+async def hardware_set_mic_profile(payload: dict | None = None):
+    """Set the current in-memory mic tuning profile (normalized).
+    Useful for applying LLM-suggested tuning from the frontend.
+    """
+    body = payload or {}
+    profile = body.get("profile") or {}
+    try:
+        normalized = _normalize_mic_profile(profile)
+        _state["mic_tuning_profile"] = normalized
+        _record_action("apply_mic_tuning_profile_manual", {"profile": normalized})
+        # Notify connected frontends about the applied action so UI can update
+        try:
+            await api_events.notify(
+                {
+                    "type": "action_executed",
+                    "action": {
+                        "name": "apply_mic_tuning_profile_manual",
+                        "params": {"profile": normalized},
+                    },
+                }
+            )
+        except Exception:
+            # best-effort notify; do not fail the API call if notify fails
+            pass
+        return {"ok": True, "profile": normalized}
+    except Exception as e:
+        return {"ok": False, "error": str(e)}
+
+
+@app.post("/api/hardware/mic_profile/preview")
+async def hardware_preview_mic_profile(payload: dict | None = None):
+    """Apply a mic profile temporarily (preview). Stores a backup so it can be reverted.
+    This is intended for auditioning LLM-suggested profiles without committing them.
+    """
+    body = payload or {}
+    profile = body.get("profile") or {}
+    try:
+        normalized = _normalize_mic_profile(profile)
+        # backup current profile (only keep one level of backup)
+        backup = _state.get("mic_tuning_profile", _default_mic_profile())
+        _state["_mic_profile_preview_backup"] = backup
+        # set the live profile to the preview so audio path can use it
+        _state["mic_tuning_profile"] = normalized
+        _state["_mic_profile_preview_active"] = True
+        _record_action("preview_mic_tuning_profile", {"profile": normalized})
+        try:
+            await api_events.notify(
+                {
+                    "type": "mic_profile_preview",
+                    "profile": normalized,
+                    "preview_active": True,
+                }
+            )
+        except Exception:
+            pass
+        return {"ok": True, "profile": normalized}
+    except Exception as e:
+        return {"ok": False, "error": str(e)}
+
+
+@app.post("/api/hardware/mic_profile/revert")
+async def hardware_revert_mic_profile_preview():
+    """Revert a previously previewed mic profile if present."""
+    try:
+        backup = _state.pop("_mic_profile_preview_backup", None)
+        if backup is None:
+            return {"ok": False, "error": "no active preview to revert"}
+        # restore backup as the live profile
+        _state["mic_tuning_profile"] = backup
+        _state.pop("_mic_profile_preview_active", None)
+        _record_action(
+            "revert_mic_tuning_profile_preview", {"restored_profile": backup}
+        )
+        try:
+            await api_events.notify(
+                {"type": "mic_profile_preview_reverted", "profile": backup}
+            )
+        except Exception:
+            pass
+        return {"ok": True, "profile": backup}
+    except Exception as e:
+        return {"ok": False, "error": str(e)}
+
+
 @app.post("/api/hardware/mic_auto_tune")
 async def hardware_mic_auto_tune(payload: dict | None = None):
     body = payload or {}
@@ -1441,16 +1866,77 @@ async def hardware_mic_auto_tune(payload: dict | None = None):
 async def hardware_mic_auto_tune_by_prompt(payload: dict | None = None):
     body = payload or {}
     prompt = str(body.get("prompt", "")).strip()
-    parsed = _style_from_prompt(prompt)
+    use_llm = bool(body.get("use_llm", True))
+
+    api_events.notify(
+        {
+            "type": "llm_schedule",
+            "route": "hardware/mic_auto_tune_by_prompt",
+            "stage": "start",
+            "use_llm": use_llm,
+            "prompt": prompt,
+        }
+    )
+
+    if use_llm:
+        parsed = _llm_parse_prompt(prompt)
+    else:
+        parsed = _style_from_prompt(prompt)
+        parsed["llm_trace"] = [
+            {
+                "stage": "llm_parse",
+                "provider": "openai_compatible",
+                "attempted": False,
+                "source": "keyword_only",
+                "reason": "use_llm_disabled",
+                "elapsed_ms": 0.0,
+                "model": "gpt-4o-mini",
+            }
+        ]
+
+    api_events.notify(
+        {
+            "type": "llm_schedule",
+            "route": "hardware/mic_auto_tune_by_prompt",
+            "stage": "parsed",
+            "parsed_style_id": parsed.get("style_id"),
+            "reason": parsed.get("reason"),
+            "llm_trace": parsed.get("llm_trace") or [],
+        }
+    )
 
     tune_payload = dict(body)
     tune_payload["style_id"] = parsed["style_id"]
+    # Merge suggested tuning into tuning_profile if present
+    suggested = parsed.get("suggested_tuning") or {}
+    if suggested and isinstance(suggested, dict):
+        tp = tune_payload.get("tuning_profile") or {}
+        for k, v in suggested.items():
+            if k not in tp:
+                tp[k] = v
+        tune_payload["tuning_profile"] = tp
     try:
         result = _autotune_real_mic(parsed["style_id"], tune_payload)
     except Exception as e:
+        api_events.notify(
+            {
+                "type": "llm_schedule",
+                "route": "hardware/mic_auto_tune_by_prompt",
+                "stage": "failed",
+                "error": str(e),
+            }
+        )
         return {"ok": False, "error": str(e)}
 
     if not result.get("ok"):
+        api_events.notify(
+            {
+                "type": "llm_schedule",
+                "route": "hardware/mic_auto_tune_by_prompt",
+                "stage": "failed",
+                "error": result.get("error"),
+            }
+        )
         return result
 
     result["prompt"] = {
@@ -1460,7 +1946,18 @@ async def hardware_mic_auto_tune_by_prompt(payload: dict | None = None):
         "reason": parsed["reason"],
         "matched": parsed["matched"],
         "scores": parsed["scores"],
+        "suggested_tuning": parsed.get("suggested_tuning"),
+        "llm_trace": parsed.get("llm_trace") or [],
     }
+    api_events.notify(
+        {
+            "type": "llm_schedule",
+            "route": "hardware/mic_auto_tune_by_prompt",
+            "stage": "completed",
+            "parsed_style_id": parsed.get("style_id"),
+            "fit": (result.get("evaluation") or {}).get("fit"),
+        }
+    )
     return result
 
 
@@ -1703,3 +2200,119 @@ async def ws_agent(websocket: WebSocket):
                 await asyncio.sleep(0.1)
     finally:
         await api_events.unregister(websocket)
+
+
+# --- Live small-model control (background loop) ---------------------------------
+async def _live_control_loop(style_id: str, interval_s: float, stop_flag: dict):
+    try:
+        while not stop_flag.get("stop"):
+            try:
+                # perform a short mic measurement
+                payload = {
+                    "device_id": "default",
+                    "loops": 2,
+                    "frames_per_block": 2048,
+                    "samplerate": 48000,
+                }
+                mic_result = _run_mic_test(payload)
+                if not mic_result.get("ok"):
+                    await api_events.notify(
+                        {"type": "evaluation", "error": mic_result.get("error")}
+                    )
+                    await asyncio.sleep(interval_s)
+                    continue
+
+                raw = _mic_features(mic_result)
+                profile = _state.get("mic_tuning_profile", _default_mic_profile())
+                projected = _project_mic_features(raw, profile)
+                evaluation = _evaluate_mic_projection(style_id, projected)
+
+                # notify frontend with metrics for radar
+                metrics = {
+                    "avg_rms_db": projected.get("avg_rms_db"),
+                    "dynamic_span_db": projected.get("dynamic_span_db"),
+                    "presence_delta_db": projected.get("presence_delta_db"),
+                    "warmth_delta_db": projected.get("warmth_delta_db"),
+                    "score": evaluation.get("score"),
+                    "fit": evaluation.get("fit"),
+                }
+                await api_events.notify({"type": "evaluation", "metrics": metrics})
+
+                # if evaluation suggests adjustments, apply one small step
+                if evaluation.get("fit") in ("warn", "bad"):
+                    next_profile = _step_mic_profile(profile, projected, style_id)
+                    if next_profile != profile:
+                        _state["mic_tuning_profile"] = next_profile
+                        _record_action(
+                            "live_auto_adjust_mic_profile",
+                            {
+                                "style_id": style_id,
+                                "old_profile": profile,
+                                "new_profile": next_profile,
+                            },
+                        )
+                        await api_events.notify(
+                            {
+                                "type": "action_executed",
+                                "action": {
+                                    "name": "live_auto_adjust_mic_profile",
+                                    "params": {"style_id": style_id},
+                                },
+                            }
+                        )
+
+            except Exception as exc:
+                try:
+                    await api_events.notify({"type": "evaluation", "error": str(exc)})
+                except Exception:
+                    pass
+            await asyncio.sleep(max(0.5, float(interval_s)))
+    finally:
+        # ensure flag cleared
+        stop_flag["stop"] = True
+
+
+@app.post("/api/hardware/live_control/start")
+async def live_control_start(payload: dict | None = None):
+    body = payload or {}
+    style_id = str(body.get("style_id", "natural_chat"))
+    interval = float(body.get("interval", 2.0))
+    if _state.get("live_control_task"):
+        return {"ok": False, "error": "live control already running"}
+
+    stop_flag = {"stop": False}
+    task = asyncio.create_task(_live_control_loop(style_id, interval, stop_flag))
+    _state["live_control_task"] = task
+    _state["live_control_flag"] = stop_flag
+    _state["live_control_style"] = style_id
+    _state["live_control_interval"] = interval
+    return {"ok": True, "started": True, "style_id": style_id, "interval": interval}
+
+
+@app.post("/api/hardware/live_control/stop")
+async def live_control_stop():
+    task = _state.get("live_control_task")
+    flag = _state.get("live_control_flag")
+    if not task or not flag:
+        return {"ok": True, "stopped": True, "message": "not running"}
+    flag["stop"] = True
+    try:
+        await asyncio.wait_for(task, timeout=5.0)
+    except Exception:
+        pass
+    _state.pop("live_control_task", None)
+    _state.pop("live_control_flag", None)
+    _state.pop("live_control_style", None)
+    _state.pop("live_control_interval", None)
+    return {"ok": True, "stopped": True}
+
+
+@app.get("/api/hardware/live_control")
+async def live_control_status():
+    running = bool(_state.get("live_control_task"))
+    return {
+        "ok": True,
+        "running": running,
+        "style_id": _state.get("live_control_style"),
+        "interval": _state.get("live_control_interval"),
+    }

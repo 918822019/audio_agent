@@ -4,6 +4,7 @@ from .policies import BasePolicy, SimplePolicy
 from .actions import ActionExecutor
 from .context import DecisionContext, RuleResult
 from audio_agent.hardware.abstraction import AudioHardwareInterface
+import numpy as np
 
 
 class DecisionEngine:
@@ -69,3 +70,18 @@ class DecisionEngine:
         for r in results:
             context.add_history({"action": getattr(r, "name", str(r)), "time": r})
         return results
+
+    def tune_audio(self, audio_data: np.ndarray, samplerate: int) -> np.ndarray:
+        """实例方法：对输入音频做基础调优。"""
+        return tune_audio(audio_data, samplerate)
+
+
+def tune_audio(audio_data: np.ndarray, samplerate: int) -> np.ndarray:
+    """模块级函数：供 API 直接导入调用。"""
+    _ = samplerate
+    gain = 10 ** (3.0 / 20.0)
+    out = np.asarray(audio_data, dtype=np.float64) * gain
+    peak = np.max(np.abs(out))
+    if peak > 0:
+        out = out / peak * 0.98
+    return out
