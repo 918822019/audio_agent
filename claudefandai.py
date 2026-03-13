@@ -26,7 +26,7 @@ ENABLE_DEBUG_PROXY_META = os.getenv("PROXY_DEBUG_META", "true").lower() in {"1",
 FORMAT_DEFAULT_MODEL_MAP: Dict[str, str] = {
     "claude": os.getenv("MODEL_DEFAULT_CLAUDE", "Kimi-K2.5"),
     "openai_chat": os.getenv("MODEL_DEFAULT_OPENAI_CHAT", "Qwen3.5-397B-A17B"),
-    "openai_responses": os.getenv("MODEL_DEFAULT_OPENAI_RESPONSES", "gpt-4o-mini"),
+    "openai_responses": os.getenv("MODEL_DEFAULT_OPENAI_RESPONSES", "gpt codex3"),
 }
 
 # ===== 模型 -> 反代地址映射 =====
@@ -35,6 +35,7 @@ MODEL_PROXY_MAP: Dict[str, str] = {
     "Qwen3.5-397B-A17B": os.getenv("OPENAI_API_BASE_QWEN", "https://modelservice.jdcloud.com/v1"),
     "gpt-4o-mini": os.getenv("OPENAI_API_BASE_GPT4O_MINI", "https://api.openai.com/v1"),
     "gpt-4o": os.getenv("OPENAI_API_BASE_GPT4O", "https://api.openai.com/v1"),
+    "gpt codex3": os.getenv("OPENAI_API_BASE_GPT_CODEX3", "http://ai-api.jdcloud.com/v1"),
 }
 
 # ===== 模型 -> API Key 映射（可选）=====
@@ -44,6 +45,7 @@ MODEL_API_KEY_MAP: Dict[str, str] = {
     "Qwen3.5-397B-A17B": os.getenv("OPENAI_API_KEY_QWEN", ""),
     "gpt-4o-mini": os.getenv("OPENAI_API_KEY_GPT4O_MINI", ""),
     "gpt-4o": os.getenv("OPENAI_API_KEY_GPT4O", ""),
+    "gpt codex3": os.getenv("OPENAI_API_KEY_GPT_CODEX3", ""),
 }
 
 GLOBAL_OPENAI_API_KEY = os.getenv("OPENAI_API_KEY", "")
