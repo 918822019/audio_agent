@@ -67,8 +67,6 @@ FORMAT_MODEL_ALLOWLIST: Dict[str, set[str]] = {
 }
 
 # ===== 格式能力矩阵（可选）=====
-# 若某模型不支持某格式，可自动降级到该格式默认模型
-# 环境变量示例：MODEL_DISABLE_RESPONSES="Kimi-K2.5,Qwen3.5-397B-A17B"
 MODEL_DISABLE_RESPONSES = set(filter(None, [x.strip() for x in os.getenv("MODEL_DISABLE_RESPONSES", "").split(",")]))
 MODEL_DISABLE_CLAUDE = set(filter(None, [x.strip() for x in os.getenv("MODEL_DISABLE_CLAUDE", "").split(",")]))
 
@@ -120,14 +118,12 @@ def resolve_model(format_name: str, body: Dict[str, Any]) -> str:
     if format_name == "claude" and model in MODEL_DISABLE_CLAUDE:
         model = normalize_model_name(FORMAT_DEFAULT_MODEL_MAP.get("claude", GLOBAL_DEFAULT_MODEL))
 
-    # 兜底：所有模型最终都默认走 GPT 5.3-codex
     if not model:
         model = GLOBAL_DEFAULT_MODEL
     return model
 
 
 def resolve_api_base(model: str) -> str:
-    # 需求：所有模型默认反代到 GPT 5.3-codex base
     return MODEL_PROXY_MAP.get(model, GPT53_CODEX_BASE)
 
 
@@ -163,71 +159,158 @@ def claude_messages_to_openai_messages(claude_data: Dict[str, Any]) -> list[Dict
     return out
 
 
-def build_upstream_request(format_name: str, body: Dict[str, Any], model: str) -> Tuple[str, Dict[str, Any], bool]:
-    # 统一要求：所有模型默认反代到 GPT 5.3-codex 且优先走 responses
-    if model == "GPT 5.3-codex":
-        payload = dict(body)
-        payload["model"] = model
-        payload.setdefault("stream", False)
-        return "/responses", payload, bool(payload.get("stream"))
+def openai_messages_to_responses_input(messages: list[Dict[str, Any]]) -> list[Dict[str, Any]]:
+    items: list[Dict[str, Any]] = []
+    for msg in messages:
+        if not isinstance(msg, dict):
+            continue
+        role = str(msg.get("role", "user"))
+        content = msg.get("content", "")
+        if isinstance(content, str):
+            items.append(
+                {
+                    "role": role,
+                    "content": [
+                        {
+                            "type": "input_text",
+                            "text": content,
+                        }
+                    ],
+                }
+            )
+        elif isinstance(content, list):
+            text_joined = []
+            for part in content:
+                if isinstance(part, dict):
+                    if part.get("type") in {"text", "input_text"}:
+                        text_joined.append(str(part.get("text", "")))
+                    elif "text" in part:
+                        text_joined.append(str(part.get("text", "")))
+                elif isinstance(part, str):
+                    text_joined.append(part)
+            items.append(
+                {
+                    "role": role,
+                    "content": [
+                        {
+                            "type": "input_text",
+                            "text": "".join(text_joined),
+                        }
+                    ],
+                }
+            )
+        else:
+            items.append(
+                {
+                    "role": role,
+                    "content": [
+                        {
+                            "type": "input_text",
+                            "text": str(content),
+                        }
+                    ],
+                }
+            )
+    return items
 
-    if format_name == "claude":
-        payload = {
-            "model": model,
-            "messages": claude_messages_to_openai_messages(body),
-            "temperature": body.get("temperature", 1.0),
-            "stream": body.get("stream", False),
-            "max_tokens": body.get("max_tokens", 4096),
-        }
-        if "top_p" in body:
-            payload["top_p"] = body.get("top_p")
-        if "stop_sequences" in body and isinstance(body.get("stop_sequences"), list):
-            payload["stop"] = body.get("stop_sequences")
-        return "/chat/completions", payload, bool(payload["stream"])
+
+def extract_text_from_responses_json(obj: Dict[str, Any]) -> str:
+    if not isinstance(obj, dict):
+        return ""
+    out_text = obj.get("output_text")
+    if isinstance(out_text, str) and out_text:
+        return out_text
+
+    output = obj.get("output")
+    if isinstance(output, list):
+        chunks: list[str] = []
+        for item in output:
+            if not isinstance(item, dict):
+                continue
+            content = item.get("content")
+            if isinstance(content, list):
+                for c in content:
+                    if isinstance(c, dict):
+                        t = c.get("text")
+                        if isinstance(t, str) and t:
+                            chunks.append(t)
+        if chunks:
+            return "".join(chunks)
+    return ""
+
+
+def build_upstream_request(format_name: str, body: Dict[str, Any], model: str) -> Tuple[str, Dict[str, Any], bool]:
+    # 强制统一转为 Responses API 上游请求
+    stream = bool(body.get("stream", False))
+    payload: Dict[str, Any] = {
+        "model": model,
+        "stream": stream,
+    }
+
+    if format_name == "openai_responses":
+        payload.update(dict(body))
+        payload["model"] = model
+        payload["stream"] = stream
+        payload.setdefault("input", body.get("input", ""))
+        return "/responses", payload, stream
 
     if format_name == "openai_chat":
-        payload = dict(body)
-        payload["model"] = model
-        payload.setdefault("stream", False)
-        return "/chat/completions", payload, bool(payload.get("stream"))
+        messages = body.get("messages", [])
+        if not isinstance(messages, list):
+            messages = []
+        payload["input"] = openai_messages_to_responses_input(messages)
+        if "temperature" in body:
+            payload["temperature"] = body.get("temperature")
+        if "max_tokens" in body:
+            payload["max_output_tokens"] = body.get("max_tokens")
+        if "top_p" in body:
+            payload["top_p"] = body.get("top_p")
+        return "/responses", payload, stream
 
-    payload = dict(body)
-    payload["model"] = model
-    payload.setdefault("stream", False)
-    return "/responses", payload, bool(payload.get("stream"))
+    # claude
+    messages = claude_messages_to_openai_messages(body)
+    payload["input"] = openai_messages_to_responses_input(messages)
+    if "temperature" in body:
+        payload["temperature"] = body.get("temperature")
+    if "max_tokens" in body:
+        payload["max_output_tokens"] = body.get("max_tokens")
+    if "top_p" in body:
+        payload["top_p"] = body.get("top_p")
+    return "/responses", payload, stream
 
 
-def transform_non_stream_response_for_client(format_name: str, upstream_json: Dict[str, Any]) -> Dict[str, Any]:
-    if format_name in {"openai_chat", "openai_responses"}:
+def transform_non_stream_response_for_client(format_name: str, upstream_json: Dict[str, Any], model: str) -> Dict[str, Any]:
+    if format_name == "openai_responses":
         return upstream_json
 
-    content_text = ""
-    stop_reason = "end_turn"
-    usage = upstream_json.get("usage", {})
+    text = extract_text_from_responses_json(upstream_json)
 
-    if "choices" in upstream_json:
-        try:
-            choice0 = upstream_json.get("choices", [{}])[0]
-            content_text = choice0.get("message", {}).get("content", "") or ""
-            finish_reason = choice0.get("finish_reason")
-            if finish_reason:
-                stop_reason = str(finish_reason)
-        except Exception:
-            content_text = ""
+    if format_name == "openai_chat":
+        return {
+            "id": upstream_json.get("id", f"chatcmpl_{uuid.uuid4().hex}"),
+            "object": "chat.completion",
+            "created": int(time.time()),
+            "model": model,
+            "choices": [
+                {
+                    "index": 0,
+                    "message": {"role": "assistant", "content": text},
+                    "finish_reason": "stop",
+                }
+            ],
+            "usage": upstream_json.get("usage", {}),
+            "_raw": upstream_json,
+        }
 
-    if not content_text and "output_text" in upstream_json:
-        maybe = upstream_json.get("output_text")
-        if isinstance(maybe, str):
-            content_text = maybe
-
+    # claude
     return {
         "id": upstream_json.get("id", f"msg_{uuid.uuid4().hex}"),
         "type": "message",
         "role": "assistant",
-        "model": upstream_json.get("model"),
-        "content": [{"type": "text", "text": content_text}],
-        "stop_reason": stop_reason,
-        "usage": usage,
+        "model": model,
+        "content": [{"type": "text", "text": text}],
+        "stop_reason": "end_turn",
+        "usage": upstream_json.get("usage", {}),
         "_raw": upstream_json,
     }
 
@@ -240,29 +323,49 @@ def transform_stream_line_for_client(format_name: str, line: str) -> Optional[st
     if not line.startswith("data: "):
         return None
 
-    if format_name in {"openai_chat", "openai_responses"}:
-        return f"{line}\n\n"
-
     try:
         payload = json.loads(line[6:])
     except Exception:
         return None
 
     delta_text = ""
-    if "choices" in payload:
-        delta_text = payload.get("choices", [{}])[0].get("delta", {}).get("content", "") or ""
-    elif payload.get("type") == "response.output_text.delta":
-        delta_text = payload.get("delta", "") or ""
+    if payload.get("type") in {"response.output_text.delta", "response.completed"}:
+        if payload.get("type") == "response.output_text.delta":
+            delta_text = str(payload.get("delta", "") or "")
+        elif payload.get("type") == "response.completed":
+            response_obj = payload.get("response", {})
+            if isinstance(response_obj, dict):
+                delta_text = extract_text_from_responses_json(response_obj)
 
-    if delta_text:
-        claude_event = {
-            "type": "content_block_delta",
-            "index": 0,
-            "delta": {"type": "text_delta", "text": delta_text},
+    if format_name == "openai_responses":
+        return f"{line}\n\n"
+
+    if format_name == "openai_chat":
+        if not delta_text:
+            return None
+        chat_delta = {
+            "id": f"chatcmpl_chunk_{uuid.uuid4().hex}",
+            "object": "chat.completion.chunk",
+            "created": int(time.time()),
+            "choices": [
+                {
+                    "index": 0,
+                    "delta": {"content": delta_text},
+                    "finish_reason": None,
+                }
+            ],
         }
-        return f"data: {json.dumps(claude_event, ensure_ascii=False)}\n\n"
+        return f"data: {json.dumps(chat_delta, ensure_ascii=False)}\n\n"
 
-    return None
+    # claude
+    if not delta_text:
+        return None
+    claude_event = {
+        "type": "content_block_delta",
+        "index": 0,
+        "delta": {"type": "text_delta", "text": delta_text},
+    }
+    return f"data: {json.dumps(claude_event, ensure_ascii=False)}\n\n"
 
 
 def final_stream_tail(format_name: str) -> str:
@@ -411,6 +514,7 @@ async def proxy_meta():
         "model_aliases": MODEL_ALIASES,
         "model_proxy_map": MODEL_PROXY_MAP,
         "fallback_proxy_base": GPT53_CODEX_BASE,
+        "forced_upstream_api": "/responses",
         "allowlist": {k: sorted(list(v)) for k, v in FORMAT_MODEL_ALLOWLIST.items()},
         "disable_matrix": {
             "responses": sorted(list(MODEL_DISABLE_RESPONSES)),
@@ -478,6 +582,7 @@ async def universal_proxy(request: Request):
             "proxy_upstream_path": upstream_path,
             "proxy_request_id": request_id,
             "proxy_global_default_model": GLOBAL_DEFAULT_MODEL,
+            "proxy_forced_responses": True,
         }
     )
     upstream_payload["metadata"] = metadata
@@ -520,10 +625,11 @@ async def universal_proxy(request: Request):
     proxy_info = build_proxy_meta(request_id, format_name, model, api_base, upstream_path, started_ms)
 
     if isinstance(upstream_result, dict):
-        transformed = transform_non_stream_response_for_client(format_name, upstream_result)
+        transformed = transform_non_stream_response_for_client(format_name, upstream_result, model=model)
         if ENABLE_DEBUG_PROXY_META:
             transformed.setdefault("_proxy", {})
             transformed["_proxy"].update(proxy_info)
+            transformed["_proxy"]["forced_responses"] = True
         return JSONResponse(status_code=status_code, content=transformed, headers={"x-request-id": request_id})
 
     content = {
@@ -532,6 +638,7 @@ async def universal_proxy(request: Request):
     }
     if ENABLE_DEBUG_PROXY_META:
         content["_proxy"] = proxy_info
+        content["_proxy"]["forced_responses"] = True
     return JSONResponse(status_code=status_code, content=content, headers={"x-request-id": request_id})
 
 
