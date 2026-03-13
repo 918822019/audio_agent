@@ -1,6 +1,7 @@
 import asyncio
 import time
 from typing import Any
+import logging
 
 import numpy as np
 from scipy.io import wavfile  # type: ignore[import-untyped]
@@ -21,6 +22,7 @@ from audio_agent.app import create_application
 from audio_agent.api import events as api_events
 
 app = FastAPI(title="Audio Agent API")
+logger = logging.getLogger("audio_agent.api.server")
 
 # 集成音频调优API
 from audio_agent.api import audio_tune
@@ -208,6 +210,9 @@ STYLE_PROMPT_HINTS: dict[str, dict[str, Any]] = {
             "温暖",
             "厚",
             "贴耳",
+            "御姐",
+            "御姐音",
+            "磁性",
             "陪伴",
             "低沉",
             "warm",
@@ -221,6 +226,7 @@ STYLE_PROMPT_HINTS: dict[str, dict[str, Any]] = {
             "电台",
             "主持",
             "播报",
+            "主播",
             "稳定",
             "专业",
             "radio",
@@ -295,12 +301,20 @@ def _style_from_prompt(prompt: str) -> dict:
     }
 
 
-def _llm_parse_prompt(prompt: str) -> dict:
+def _llm_parse_prompt(
+    prompt: str,
+    api_key_override: str | None = None,
+) -> dict:
     """Try to parse the user's prompt using an external LLM if configured.
     Returns a dict compatible with _style_from_prompt's output. Falls back to
     keyword matcher on any failure or when no API key is configured.
     """
-    api_key = os.environ.get("OPENAI_API_KEY") or os.environ.get("LLM_API_KEY")
+    model_name = os.environ.get("LLM_MODEL", "gpt-4o-mini")
+    api_key = (
+        str(api_key_override or "").strip()
+        or os.environ.get("OPENAI_API_KEY")
+        or os.environ.get("LLM_API_KEY")
+    )
     api_url = os.environ.get(
         "LLM_API_URL", "https://api.openai.com/v1/chat/completions"
     )
@@ -313,7 +327,7 @@ def _llm_parse_prompt(prompt: str) -> dict:
             "source": "keyword_fallback",
             "reason": "missing_api_key_or_empty_prompt",
             "elapsed_ms": 0.0,
-            "model": "gpt-4o-mini",
+            "model": model_name,
             "api_url": api_url,
         }
         fallback["llm_trace"] = [trace]
@@ -329,7 +343,7 @@ def _llm_parse_prompt(prompt: str) -> dict:
     user_msg = f"Prompt: {prompt}\n\nReturn the JSON object only."
 
     payload = {
-        "model": "gpt-4o-mini",
+        "model": model_name,
         "messages": [
             {"role": "system", "content": system_msg},
             {"role": "user", "content": user_msg},
@@ -381,7 +395,7 @@ def _llm_parse_prompt(prompt: str) -> dict:
                                 (time.perf_counter() - started) * 1000.0,
                                 2,
                             ),
-                            "model": "gpt-4o-mini",
+                            "model": model_name,
                             "api_url": api_url,
                         }
                     ]
@@ -411,7 +425,7 @@ def _llm_parse_prompt(prompt: str) -> dict:
                                         (time.perf_counter() - started) * 1000.0,
                                         2,
                                     ),
-                                    "model": "gpt-4o-mini",
+                                    "model": model_name,
                                     "api_url": api_url,
                                 }
                             ]
@@ -429,7 +443,7 @@ def _llm_parse_prompt(prompt: str) -> dict:
                                 (time.perf_counter() - started) * 1000.0,
                                 2,
                             ),
-                            "model": "gpt-4o-mini",
+                            "model": model_name,
                             "api_url": api_url,
                         }
                     ]
@@ -465,7 +479,7 @@ def _llm_parse_prompt(prompt: str) -> dict:
                         (time.perf_counter() - started) * 1000.0,
                         2,
                     ),
-                    "model": "gpt-4o-mini",
+                    "model": model_name,
                     "api_url": api_url,
                 }
             ],
@@ -481,7 +495,7 @@ def _llm_parse_prompt(prompt: str) -> dict:
                 "reason": "llm_http_error",
                 "error": str(exc),
                 "elapsed_ms": round((time.perf_counter() - started) * 1000.0, 2),
-                "model": "gpt-4o-mini",
+                "model": model_name,
                 "api_url": api_url,
             }
         ]
@@ -497,7 +511,7 @@ def _llm_parse_prompt(prompt: str) -> dict:
                 "reason": "llm_exception",
                 "error": str(exc),
                 "elapsed_ms": round((time.perf_counter() - started) * 1000.0, 2),
-                "model": "gpt-4o-mini",
+                "model": model_name,
                 "api_url": api_url,
             }
         ]
@@ -1670,6 +1684,13 @@ async def style_auto_tune_by_prompt(payload: dict | None = None):
     body = payload or {}
     prompt = str(body.get("prompt", "")).strip()
     use_llm = bool(body.get("use_llm", True))
+    request_api_key = str(body.get("llm_api_key", "")).strip()
+    logger.info(
+        "style_auto_tune_by_prompt_start use_llm=%s request_api_key=%s prompt=%s",
+        use_llm,
+        bool(request_api_key),
+        prompt,
+    )
 
     api_events.notify(
         {
@@ -1680,9 +1701,8 @@ async def style_auto_tune_by_prompt(payload: dict | None = None):
             "prompt": prompt,
         }
     )
-
     if use_llm:
-        parsed = _llm_parse_prompt(prompt)
+        parsed = _llm_parse_prompt(prompt, api_key_override=request_api_key)
     else:
         parsed = _style_from_prompt(prompt)
         parsed["llm_trace"] = [
@@ -1693,9 +1713,16 @@ async def style_auto_tune_by_prompt(payload: dict | None = None):
                 "source": "keyword_only",
                 "reason": "use_llm_disabled",
                 "elapsed_ms": 0.0,
-                "model": "gpt-4o-mini",
+                "model": os.environ.get("LLM_MODEL", "gpt-4o-mini"),
             }
         ]
+
+    logger.info(
+        "style_auto_tune_by_prompt_parsed style=%s reason=%s confidence=%s",
+        parsed.get("style_id"),
+        parsed.get("reason"),
+        parsed.get("confidence"),
+    )
 
     api_events.notify(
         {
@@ -1718,6 +1745,11 @@ async def style_auto_tune_by_prompt(payload: dict | None = None):
                 tune_payload[k] = v
     result = _autotune_style_virtual(parsed["style_id"], tune_payload)
     if not result.get("ok"):
+        logger.warning(
+            "style_auto_tune_by_prompt_failed style=%s error=%s",
+            parsed.get("style_id"),
+            result.get("error"),
+        )
         api_events.notify(
             {
                 "type": "llm_schedule",
@@ -1746,6 +1778,12 @@ async def style_auto_tune_by_prompt(payload: dict | None = None):
             "parsed_style_id": parsed.get("style_id"),
             "fit": (result.get("evaluation") or {}).get("fit"),
         }
+    )
+    logger.info(
+        "style_auto_tune_by_prompt_done style=%s fit=%s steps=%s",
+        parsed.get("style_id"),
+        (result.get("evaluation") or {}).get("fit"),
+        len(result.get("history") or []),
     )
     return result
 
@@ -1867,6 +1905,13 @@ async def hardware_mic_auto_tune_by_prompt(payload: dict | None = None):
     body = payload or {}
     prompt = str(body.get("prompt", "")).strip()
     use_llm = bool(body.get("use_llm", True))
+    request_api_key = str(body.get("llm_api_key", "")).strip()
+    logger.info(
+        "mic_auto_tune_by_prompt_start use_llm=%s request_api_key=%s prompt=%s",
+        use_llm,
+        bool(request_api_key),
+        prompt,
+    )
 
     api_events.notify(
         {
@@ -1877,9 +1922,8 @@ async def hardware_mic_auto_tune_by_prompt(payload: dict | None = None):
             "prompt": prompt,
         }
     )
-
     if use_llm:
-        parsed = _llm_parse_prompt(prompt)
+        parsed = _llm_parse_prompt(prompt, api_key_override=request_api_key)
     else:
         parsed = _style_from_prompt(prompt)
         parsed["llm_trace"] = [
@@ -1890,9 +1934,16 @@ async def hardware_mic_auto_tune_by_prompt(payload: dict | None = None):
                 "source": "keyword_only",
                 "reason": "use_llm_disabled",
                 "elapsed_ms": 0.0,
-                "model": "gpt-4o-mini",
+                "model": os.environ.get("LLM_MODEL", "gpt-4o-mini"),
             }
         ]
+
+    logger.info(
+        "mic_auto_tune_by_prompt_parsed style=%s reason=%s confidence=%s",
+        parsed.get("style_id"),
+        parsed.get("reason"),
+        parsed.get("confidence"),
+    )
 
     api_events.notify(
         {
@@ -1918,6 +1969,11 @@ async def hardware_mic_auto_tune_by_prompt(payload: dict | None = None):
     try:
         result = _autotune_real_mic(parsed["style_id"], tune_payload)
     except Exception as e:
+        logger.exception(
+            "mic_auto_tune_by_prompt_exception style=%s error=%s",
+            parsed.get("style_id"),
+            e,
+        )
         api_events.notify(
             {
                 "type": "llm_schedule",
@@ -1929,6 +1985,11 @@ async def hardware_mic_auto_tune_by_prompt(payload: dict | None = None):
         return {"ok": False, "error": str(e)}
 
     if not result.get("ok"):
+        logger.warning(
+            "mic_auto_tune_by_prompt_failed style=%s error=%s",
+            parsed.get("style_id"),
+            result.get("error"),
+        )
         api_events.notify(
             {
                 "type": "llm_schedule",
@@ -1957,6 +2018,12 @@ async def hardware_mic_auto_tune_by_prompt(payload: dict | None = None):
             "parsed_style_id": parsed.get("style_id"),
             "fit": (result.get("evaluation") or {}).get("fit"),
         }
+    )
+    logger.info(
+        "mic_auto_tune_by_prompt_done style=%s fit=%s steps=%s",
+        parsed.get("style_id"),
+        (result.get("evaluation") or {}).get("fit"),
+        len(result.get("history") or []),
     )
     return result
 

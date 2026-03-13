@@ -2,12 +2,18 @@
 (function(){
   const form = document.getElementById('audio-tune-form');
   const fileInput = document.getElementById('audio-file-input');
+  const promptInput = document.getElementById('audio-tune-prompt');
+  const useLlmInput = document.getElementById('audio-tune-use-llm');
+  const llmApiKeyInput = document.getElementById('llm-api-key');
   const progress = document.getElementById('audio-tune-progress');
   const result = document.getElementById('audio-tune-result');
 
   form.addEventListener('submit', function(e) {
     e.preventDefault();
     const file = fileInput.files[0];
+    const prompt = promptInput && promptInput.value ? promptInput.value.trim() : '';
+    const useLlm = !!(useLlmInput && useLlmInput.checked);
+    const llmApiKey = llmApiKeyInput && llmApiKeyInput.value ? llmApiKeyInput.value.trim() : '';
     if (!file) return;
     progress.style.display = 'block';
     result.innerHTML = '';
@@ -16,7 +22,10 @@
     formData.append('mode', 'agent');
     formData.append('max_steps', '6');
     formData.append('min_step_ms', '220');
-    if (window.devLog) window.devLog(`request_start /api/audio/tune file=${file.name}`);
+    formData.append('prompt', prompt);
+    formData.append('use_llm', useLlm ? 'true' : 'false');
+    formData.append('llm_api_key', llmApiKey);
+    if (window.devLog) window.devLog(`request_start /api/audio/tune file=${file.name} mode=agent use_llm=${useLlm} prompt_len=${prompt.length} key_provided=${llmApiKey.length>0}`);
     fetch('/api/audio/tune', {
       method: 'POST',
       body: formData
@@ -39,9 +48,20 @@
           const blob = new Blob([bytes], { type: 'audio/wav' });
           const url = URL.createObjectURL(blob);
 
+          let fallbackHtml = '';
           let profileHtml = '';
           let iterationHtml = '';
           let detailHtml = '';
+          let promptHtml = '';
+          let requestHtml = '';
+          if (payload.fallback) {
+            fallbackHtml = `<div style="margin:8px 0; padding:10px 14px; background:#fff3cd; border:1px solid #ffc107; border-radius:6px; color:#856404; font-size:13px;">⚠️ Agent 模式出错，已自动回退到 Direct 模式。原因：${payload.fallback_reason || '未知'}</div>`;
+          }
+          const reqMeta = payload.request || {};
+          requestHtml = `<div style="margin-top:6px; font-size:13px; color:#666;">请求参数：requested_mode=${reqMeta.requested_mode || 'n/a'}，resolved_mode=${reqMeta.resolved_mode || 'n/a'}，use_llm=${reqMeta.use_llm === true ? 'true' : 'false'}，key_provided=${reqMeta.request_api_key === true ? 'true' : 'false'}，prompt_len=${reqMeta.prompt_len != null ? reqMeta.prompt_len : 'n/a'}</div>`;
+          if (payload.prompt && payload.prompt.parsed_style_id) {
+            promptHtml = `<div style="margin-top:6px; font-size:13px; color:#444;">Prompt 解析风格：${payload.prompt.parsed_style_id}（reason=${payload.prompt.reason || 'n/a'}）</div>`;
+          }
           if (payload.tuning_profile) {
             profileHtml = `<div style="margin-top:8px; font-size:13px; color:#444;">调优参数：增益 ${payload.tuning_profile.gain_db} dB，压缩比 ${payload.tuning_profile.compressor_ratio}</div>`;
           }
@@ -64,8 +84,8 @@
             });
             detailHtml = `<pre style="margin-top:8px; font-size:12px; white-space:pre-wrap; background:#f7f8fa; padding:8px; border-radius:6px;">${detailRows.join('\n')}</pre>`;
           }
-          result.innerHTML = `<a href="${url}" download="tuned_${file.name.replace(/\.[^.]+$/, '.wav')}">下载调优后音频</a>${profileHtml}${iterationHtml}${detailHtml}`;
-          if (window.devLog) window.devLog(`audio_tune_ok steps=${Array.isArray(payload.history)?payload.history.length:0} fit=${payload.evaluation&&payload.evaluation.fit?payload.evaluation.fit:'unknown'}`);
+          result.innerHTML = `<a href="${url}" download="tuned_${file.name.replace(/\.[^.]+$/, '.wav')}">下载调优后音频</a>${fallbackHtml}${requestHtml}${promptHtml}${profileHtml}${iterationHtml}${detailHtml}`;
+          if (window.devLog) window.devLog(`audio_tune_ok resolved_mode=${reqMeta.resolved_mode || 'n/a'} prompt_reason=${payload.prompt&&payload.prompt.reason?payload.prompt.reason:'n/a'} steps=${Array.isArray(payload.history)?payload.history.length:0} fit=${payload.evaluation&&payload.evaluation.fit?payload.evaluation.fit:'unknown'}`);
         } else {
           result.innerHTML = `<span style="color:red">处理失败：${JSON.stringify(payload)}</span>`;
           if (window.devLog) window.devLog(`audio_tune_payload_error ${JSON.stringify(payload)}`);

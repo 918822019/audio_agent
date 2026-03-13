@@ -44,6 +44,7 @@
       <div id="tuning" class="card">
         <h2>大模型调优（预配置）</h2>
         <p class="help">在开播前，使用 Prompt 调用自动调优流程（可耗时），建议先使用虚拟预览，再对真实麦克风执行调优。</p>
+        <label>LLM API Key: <input id="llm-api-key" type="password" placeholder="在页面填写，不写入 .env" /></label>
         <label>Prompt: <input id="tune-prompt" placeholder="例如：温暖、磁性电台主播" /></label>
         <div style="display:flex; gap:8px; margin-top:6px">
           <button id="tune-virtual">虚拟预览并调优</button>
@@ -77,6 +78,8 @@
       <div id="audio-tune-section" class="card" style="margin-top:2em;">
         <h2>音频调优（上传音频，下载结果）</h2>
         <form id="audio-tune-form">
+          <label>Prompt: <input id="audio-tune-prompt" placeholder="例如：温暖、贴耳、电台主持感" /></label>
+          <label style="margin-left:8px;"><input type="checkbox" id="audio-tune-use-llm" checked /> 使用LLM解析Prompt</label>
           <input type="file" id="audio-file-input" accept="audio/*" required />
           <button type="submit">上传并调优</button>
         </form>
