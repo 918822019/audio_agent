@@ -1,8 +1,14 @@
 from __future__ import annotations
 
+import os
 from typing import Any, Callable
 
-from audio_agent.decision import ActionExecutor, DecisionEngine
+from audio_agent.decision import (
+    ActionExecutor,
+    ContextAwarePolicy,
+    DecisionEngine,
+    SimplePolicy,
+)
 
 from .models import ApplicationComponents, ApplicationSettings
 
@@ -31,6 +37,44 @@ class ApplicationFactory:
         except Exception:
             return {}
 
+    def _safe_int_env(self, name: str, default: int, min_value: int = 1) -> int:
+        raw = os.environ.get(name, "").strip()
+        if not raw:
+            return default
+        try:
+            val = int(raw)
+        except Exception:
+            return default
+        return max(min_value, val)
+
+    def _safe_float_env(self, name: str, default: float, min_value: float = 0.0) -> float:
+        raw = os.environ.get(name, "").strip()
+        if not raw:
+            return default
+        try:
+            val = float(raw)
+        except Exception:
+            return default
+        return max(min_value, val)
+
+    def _build_policy(self):
+        policy_name = os.environ.get("DECISION_POLICY", "simple").strip().lower()
+        max_actions = self._safe_int_env("DECISION_MAX_ACTIONS", default=3, min_value=1)
+
+        if policy_name in {"context_aware", "context-aware", "contextaware"}:
+            default_cooldown_seconds = self._safe_float_env(
+                "DECISION_DEFAULT_COOLDOWN_SECONDS",
+                default=0.0,
+                min_value=0.0,
+            )
+            return ContextAwarePolicy(
+                max_actions=max_actions,
+                default_cooldown_seconds=default_cooldown_seconds,
+            )
+
+        # 默认保持兼容
+        return SimplePolicy(max_actions=max_actions)
+
     def build_decision_engine(
         self,
         hardware: Any = None,
@@ -42,9 +86,11 @@ class ApplicationFactory:
             resolved_capabilities = self.load_hardware_capabilities()
 
         executor = ActionExecutor(notifier=action_notifier)
+        policy = self._build_policy()
         return DecisionEngine(
             hw_interface=hardware,
             executor=executor,
+            policy=policy,
             capabilities=resolved_capabilities,
         )
 
