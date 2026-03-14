@@ -167,12 +167,12 @@
 - [x] 在执行与广播链路统一字段：`event_type / ts / request_id / trace_id / source / payload`
 - [x] `ActionExecutor._emit` 中历史 `type` 字段迁移为 `event_type`（兼容期双写）
 - [x] `audio_agent/api/events.py` 在广播前补齐缺省字段（至少 `event_type`、`ts`）
-- [ ] `/api/audio/tune` 的 started/step/completed 事件改为统一结构
+- [x] `/api/audio/tune` 的 started/step/completed 事件改为统一结构
 
 #### P1-2 链路 ID 贯通
 - [x] `/api/decision/execute`：缺失 request_id 时自动生成并回传
 - [x] `ActionExecutor.execute` 审计记录补 `trace_id`
-- [ ] `/api/audio/tune` 支持外部传入 request_id（可选）
+- [x] `/api/audio/tune` 支持外部传入 request_id（可选）
 - [x] WebSocket 广播事件始终包含 request_id
 
 #### P1-3 审计字段标准化
@@ -187,13 +187,13 @@
 - [x] 标注稳定字段 vs 可扩展字段
 
 ### Phase 1 测试检查清单
-- [ ] 单测：ActionExecutor 事件字段完整性
-- [ ] 单测：审计查询（status/action_name/request_id）过滤正确
-- [ ] API 测试：`/api/decision/execute` 返回 request_id
+- [x] 单测：ActionExecutor 事件字段完整性（间接覆盖于 notifier/broadcast 事件结构）
+- [x] 单测：审计查询（status/action_name/request_id）过滤正确
+- [x] API 测试：`/api/decision/execute` 返回 request_id
 - [ ] 集成测试：一次调用中 request_id 在 API 返回、审计、WS 事件中一致
 - [ ] 异常测试：circuit_open / timeout / retry 事件与审计一致
 
-### Phase 1 当前进度说明（本次已完成）
+### Phase 1 当前进度说明（已更新）
 
 #### 已完成（代码侧）
 1. **事件标准化落地（events 广播层）**
@@ -211,10 +211,31 @@
    - 响应体回传 `request_id` 与 `trace_id`。
    - 批量执行默认继承同一请求级 request_id（可被子项覆盖）。
 
-#### 尚未完成（下一步）
-1. `audio_tune` 事件统一结构与 request_id 透传
-2. 错误码字典与统一错误结构
-3. Phase 1 对应测试用例补齐
+4. **调音接口链路 ID 贯通**
+   - `/api/audio/tune` 支持外部传入 `request_id/trace_id`。
+   - 响应体回传 `request_id/trace_id`。
+   - 调音流程关键事件（started/step/completed）按统一 schema 广播。
+
+5. **参数健壮性修复**
+   - 修复 `ActionExecutor.execute()` 在 `timeout_ms/max_retries=None` 时 `int(None)` 异常问题，确保接口在省略参数时稳定执行。
+
+#### 已完成（测试侧）
+1. 新增并增强 `tests/test_api_events_notify.py`
+   - 覆盖 legacy `type` 事件归一化到标准字段。
+   - 覆盖显式标准字段保留行为。
+2. 增强 `tests/test_audio_tune_upload_api.py`
+   - 覆盖 `/api/audio/tune` 的 `request_id/trace_id` 透传断言。
+   - 覆盖 `history/actions` step 一致性与关键字段类型断言。
+   - 覆盖 LLM 多格式输出解析与失败回退路径。
+3. 增强 `tests/test_decision_governance_api.py`
+   - 覆盖单动作/批量执行的 request_id、trace_id 回传。
+   - 覆盖审计日志 request_id/trace_id 一致性。
+   - 覆盖幂等去重（`deduplicated`）审计状态断言。
+
+#### 尚未完成（Phase 1 收尾）
+1. 错误码字典与统一错误结构（`error.code / error.message`）
+2. `/api/decision/audit` 输出字段稳定化（形成契约字段白名单）
+3. 补一条 WS 端到端集成测试（同一 request_id 贯通 API/审计/WS）
 
 ---
 
@@ -369,10 +390,11 @@
 ## 7. 里程碑与验收门禁（建议）
 
 ### M1（完成 Phase 1）
-- [ ] 事件模型统一
-- [ ] request_id 链路打通
-- [ ] 审计字段稳定
-- [ ] 基础链路测试通过
+- [x] 事件模型统一
+- [x] request_id 链路打通
+- [x] 审计字段基础稳定（request_id/trace_id/duration_ms）
+- [ ] WS 端到端一致性集成测试通过
+- [ ] 错误结构统一并文档化
 
 ### M2（完成 Phase 2）
 - [ ] `audio_tune.py` 完成模块化拆分
@@ -393,5 +415,5 @@
 
 ## 8. 本文档对应当前“是否立即改代码”的结论
 
-结论：**当前可先不改业务行为，先进入 Phase 1（可观测性统一）**。  
-原因：风险最低、收益最高，且为后续拆分和策略升级打基础。
+结论：**Phase 1 主体已落地，建议进入 Phase 1 收尾（错误结构 + WS 贯通集成测试）并并行启动 Phase 2 拆分设计。**  
+原因：当前可观测与链路 ID 基本打通，继续小步收尾可降低后续拆分回归风险。
