@@ -57,6 +57,68 @@
 
 ## 待完成（下一步）
 
+### Phase 2.6（开发者面板 AB 听感评测）🆕
+
+目标：在开发者面板新增“Prompt 驱动的前后音频对比评测”能力，把 `prompt + before_audio + after_audio` 发送到 Gemini 2.5 Pro，让模型判断哪一个更符合需求，并输出结构化结论。
+
+#### [P0] P2.6-1 新增后端评测接口（API）
+- [ ] 新增路由：`POST /api/audio/ab_judge`（或等价命名）
+- [ ] 入参：
+  - `prompt`（用户希望调整到的目标描述）
+  - `before_audio_base64`（调整前音频）
+  - `after_audio_base64`（调整后音频）
+  - 可选：`mime_type`、`request_id`、`trace_id`
+- [ ] 出参（稳定结构）：
+  - `ok`
+  - `winner`（`before` / `after` / `tie`）
+  - `confidence`（0~1）
+  - `reason`
+  - `scores`（例如 `{"before": 0.xx, "after": 0.xx}`）
+  - `request_id`、`trace_id`
+  - 失败时统一 `error.code/error.message`
+- [ ] 统一超时、重试、错误码映射（网络失败/模型响应格式异常）
+
+#### [P0] P2.6-2 Gemini 2.5 Pro 适配层
+- [ ] 新增（或扩展）LLM 适配代码：封装 Gemini 2.5 Pro 调用
+- [ ] 支持多模态消息体（文本 + 两段音频）
+- [ ] 固化系统提示词，要求返回严格 JSON（winner/confidence/reason/scores）
+- [ ] 非 JSON 返回时的回退解析与错误码（如 `ab_judge_parse_failed`）
+
+#### [P1] P2.6-3 开发者面板 UI
+- [ ] 在 `frontend/developer.html` 增加“AB 评测”区域
+- [ ] 新增表单项：
+  - Prompt 输入框
+  - 调整前音频文件上传
+  - 调整后音频文件上传
+  - 可选 API Key
+- [ ] 新增前端脚本逻辑：
+  - 转 base64 并调用后端评测接口
+  - 展示 winner / confidence / reason / scores
+  - 状态样式（ok/warn/error）和开发日志输出
+
+#### [P1] P2.6-4 事件与可观测性
+- [ ] 新增事件：
+  - `ab_judge_started`
+  - `ab_judge_completed`
+- [ ] payload 包含 request_id/trace_id、winner、confidence、错误码（如有）
+- [ ] 前端开发日志面板输出关键阶段（请求发起、响应、解析结果）
+
+#### [P1] P2.6-5 测试与回归
+- [ ] API 单测：
+  - 正常返回 winner=after
+  - tie 分支
+  - 上游 HTTP 错误
+  - 非 JSON/坏 JSON 回退
+- [ ] 前端逻辑最小测试（或集成断言）：
+  - 表单校验
+  - 响应渲染关键字段
+- [ ] 文档更新：
+  - `docs/audio_tune.md`（新增 AB 评测接口说明）
+  - `docs/error_codes.md`（新增评测错误码）
+  - `docs/event_schema.md`（新增评测事件）
+
+---
+
 ### Phase 2.5 调音 Agent 精度优化（进行中）
 
 #### [P2] P2.5-5 输入类型感知（speech/music/noise）
