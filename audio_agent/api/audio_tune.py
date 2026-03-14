@@ -4,9 +4,12 @@ from typing import Any, Callable, cast
 import numpy as np
 import time
 import json
+import re
 import urllib.request
 import urllib.error
 import logging
+import random
+import socket
 
 try:
     # 优先直接从模块导入函数，避免包级导出导致的属性缺失
@@ -121,6 +124,198 @@ def _parse_bool_form(value: Any, default: bool = True) -> bool:
     return default
 
 
+def _extract_first_json_object(text: str) -> str | None:
+    depth = 0
+    start = -1
+    in_string = False
+    escaped = False
+
+    for idx, ch in enumerate(text):
+        if in_string:
+            if escaped:
+                escaped = False
+                continue
+            if ch == "\\":
+                escaped = True
+                continue
+            if ch == '"':
+                in_string = False
+            continue
+
+        if ch == '"':
+            in_string = True
+            continue
+        if ch == "{":
+            if depth == 0:
+                start = idx
+            depth += 1
+            continue
+        if ch == "}":
+            if depth > 0:
+                depth -= 1
+                if depth == 0 and start >= 0:
+                    return text[start : idx + 1]
+    return None
+
+
+def _extract_last_json_object(text: str) -> str | None:
+    """从末尾反向搜索最后一个完整 JSON 对象，适用于先推理后输出 JSON 的思维链模型。"""
+    depth = 0
+    end = -1
+    in_string = False
+    escaped = False
+
+    for idx in range(len(text) - 1, -1, -1):
+        ch = text[idx]
+        # 简化逆扫描：不跟踪字符串内部（对于标准 JSON key/value 够用）
+        if ch == "}" and not in_string:
+            if depth == 0:
+                end = idx
+            depth += 1
+        elif ch == "{" and not in_string:
+            if depth > 0:
+                depth -= 1
+                if depth == 0 and end >= 0:
+                    candidate = text[idx : end + 1]
+                    try:
+                        parsed = json.loads(candidate)
+                        if isinstance(parsed, dict):
+                            return candidate
+                    except Exception:
+                        pass
+                    # reset and keep scanning
+                    end = -1
+    return None
+
+
+def _parse_llm_json_object(content: str) -> dict[str, Any]:
+    text = str(content or "").strip()
+    if not text:
+        raise ValueError("empty_llm_content")
+
+    candidates: list[str] = [text]
+
+    fenced = re.findall(
+        r"```(?:json)?\s*(.*?)```", text, flags=re.IGNORECASE | re.DOTALL
+    )
+    candidates.extend(seg.strip() for seg in fenced if seg and seg.strip())
+
+    for candidate in candidates:
+        try:
+            parsed = json.loads(candidate)
+            if isinstance(parsed, dict):
+                return parsed
+        except Exception:
+            pass
+
+        extracted = _extract_first_json_object(candidate)
+        if not extracted:
+            # 推理型模型可能在末尾输出 JSON，反向搜索
+            extracted = _extract_last_json_object(candidate)
+        if not extracted:
+            continue
+        try:
+            parsed = json.loads(extracted)
+            if isinstance(parsed, dict):
+                return parsed
+        except Exception:
+            continue
+
+    raise ValueError("llm_content_not_json_object")
+
+
+def _parse_llm_profile_from_text(content: str) -> dict[str, Any] | None:
+    text = str(content or "").strip()
+    if not text:
+        return None
+
+    alias_map = {
+        "gain_db": ["gain_db", "gain", "增益"],
+        "compressor_ratio": ["compressor_ratio", "ratio", "压缩比"],
+        "compressor_threshold_db": [
+            "compressor_threshold_db",
+            "threshold_db",
+            "threshold",
+            "压缩阈值",
+            "阈值",
+        ],
+        "eq_low_db": ["eq_low_db", "eq_low", "low_eq", "低频eq", "低频"],
+        "eq_presence_db": [
+            "eq_presence_db",
+            "presence",
+            "presence_eq",
+            "中高频",
+            "存在感",
+        ],
+    }
+
+    parsed: dict[str, Any] = {"thought": text[:400]}
+    matched_count = 0
+
+    for key, aliases in alias_map.items():
+        value: float | None = None
+        for alias in aliases:
+            pattern = (
+                rf"(?:^|[\s,;，；]){re.escape(alias)}\s*[:=：]\s*(-?\d+(?:\.\d+)?)"
+            )
+            match = re.search(pattern, text, flags=re.IGNORECASE)
+            if match:
+                try:
+                    value = float(match.group(1))
+                    break
+                except Exception:
+                    continue
+        if value is not None:
+            parsed[key] = value
+            matched_count += 1
+
+    if matched_count == 0:
+        return None
+    return parsed
+
+
+def _extract_llm_message_content(response_text: str) -> str:
+    text = str(response_text or "").strip()
+    if not text:
+        raise ValueError("empty_llm_http_body")
+
+    try:
+        raw = json.loads(text)
+    except Exception:
+        return text
+
+    if not isinstance(raw, dict):
+        return text
+
+    choices = raw.get("choices")
+    if isinstance(choices, list) and choices:
+        first = choices[0] if isinstance(choices[0], dict) else {}
+        message = first.get("message") if isinstance(first, dict) else None
+        if isinstance(message, dict):
+            content = message.get("content")
+            if isinstance(content, str) and content.strip():
+                return content
+            if isinstance(content, list):
+                parts = []
+                for item in content:
+                    if isinstance(item, dict):
+                        part = item.get("text")
+                        if isinstance(part, str):
+                            parts.append(part)
+                joined = "".join(parts).strip()
+                if joined:
+                    return joined
+        maybe_text = first.get("text") if isinstance(first, dict) else None
+        if isinstance(maybe_text, str) and maybe_text.strip():
+            return maybe_text
+
+    output_text = raw.get("output_text")
+    if isinstance(output_text, str) and output_text.strip():
+        return output_text
+
+    return json.dumps(raw, ensure_ascii=False)
+
+
 def _style_from_prompt(prompt: str) -> dict[str, Any]:
     text = str(prompt or "").strip().lower()
     if not text:
@@ -227,11 +422,9 @@ def _llm_parse_prompt(
             method="POST",
         )
         with urllib.request.urlopen(req, timeout=15) as resp:
-            raw = json.loads(resp.read().decode("utf-8"))
-        content = ((raw.get("choices") or [{}])[0].get("message") or {}).get(
-            "content"
-        ) or ""
-        parsed = json.loads(content) if content else {}
+            response_text = resp.read().decode("utf-8", errors="replace")
+        content = _extract_llm_message_content(response_text)
+        parsed = _parse_llm_json_object(content)
         style_id = str(parsed.get("style_id") or "natural_chat").strip()
         if style_id not in _STYLE_TARGET_CENTER_DB:
             style_id = "natural_chat"
@@ -443,6 +636,299 @@ def _step_agent_profile(
     return _normalize_agent_profile(next_profile)
 
 
+# ── 多工具 ReAct：工具注册表 ──────────────────────────────────────────
+AGENT_TOOLS: dict[str, dict[str, Any]] = {
+    "adjust_gain": {
+        "description": "仅调整增益（音量）。当响度偏差为主要问题时选择。",
+        "params": {"gain_db": "float [-30, 20]"},
+    },
+    "set_compressor": {
+        "description": "调整压缩参数。当动态范围过大或过小时选择。",
+        "params": {
+            "compressor_ratio": "float [1, 8]",
+            "compressor_threshold_db": "float [-40, -4]",
+        },
+    },
+    "apply_eq": {
+        "description": "调整均衡器。当频段能量不平衡时选择。",
+        "params": {
+            "eq_low_db": "float [-6, 6] 低频",
+            "eq_presence_db": "float [-6, 6] 中高频",
+        },
+    },
+    "adjust_all": {
+        "description": "同时调整所有参数。需要综合调整时选择。",
+        "params": {
+            "gain_db": "float [-30, 20]",
+            "compressor_ratio": "float [1, 8]",
+            "compressor_threshold_db": "float [-40, -4]",
+            "eq_low_db": "float [-6, 6]",
+            "eq_presence_db": "float [-6, 6]",
+        },
+    },
+    "finish": {
+        "description": "主动判断已达目标，停止迭代。",
+        "params": {"reason": "string"},
+    },
+}
+
+_TOOL_PROFILE_KEYS: dict[str, list[str]] = {
+    "adjust_gain": ["gain_db"],
+    "set_compressor": ["compressor_ratio", "compressor_threshold_db"],
+    "apply_eq": ["eq_low_db", "eq_presence_db"],
+    "adjust_all": [
+        "gain_db",
+        "compressor_ratio",
+        "compressor_threshold_db",
+        "eq_low_db",
+        "eq_presence_db",
+    ],
+    "finish": [],
+}
+
+
+def _execute_tool(
+    tool_name: str,
+    args: dict[str, Any],
+    profile: dict[str, float],
+) -> dict[str, float]:
+    """将工具参数合并到 profile 并返回归一化后的新 profile。"""
+    next_profile = dict(profile)
+    for key in _TOOL_PROFILE_KEYS.get(tool_name, []):
+        if key in args:
+            try:
+                next_profile[key] = float(args[key])
+            except (TypeError, ValueError):
+                pass
+    return _normalize_agent_profile(next_profile)
+
+
+def _llm_step_agent_profile(
+    profile: dict[str, float],
+    features: dict[str, Any],
+    target_center_db: float,
+    style_id: str,
+    history: list[dict[str, Any]],
+    api_key_override: str | None = None,
+) -> dict[str, Any]:
+    """调用 LLM 做多工具 ReAct 推理，返回下一步 profile 和思考过程。
+
+    Returns dict with keys:
+      - next_profile: dict[str, float]
+      - thought: str  (LLM 推理过程)
+      - tool_name: str (所选工具名)
+      - tool_args: dict (工具参数)
+      - llm_used: bool (是否成功使用了 LLM)
+      - elapsed_ms: float
+    """
+    _maybe_load_env_file()
+    model_name = os.environ.get("LLM_MODEL", "gpt-4o-mini")
+    api_key = (
+        str(api_key_override or "").strip()
+        or os.environ.get("OPENAI_API_KEY")
+        or os.environ.get("LLM_API_KEY")
+    )
+    api_url = os.environ.get(
+        "LLM_API_URL",
+        "https://api.openai.com/v1/chat/completions",
+    )
+    timeout = int(os.environ.get("LLM_TIMEOUT", "15"))
+    temperature = float(os.environ.get("LLM_TEMPERATURE", "0.2"))
+
+    if not api_key:
+        fallback = _step_agent_profile(profile, features, target_center_db)
+        return {
+            "next_profile": fallback,
+            "thought": "无 API Key，使用数值公式调参。",
+            "llm_used": False,
+            "elapsed_ms": 0.0,
+        }
+
+    # 构建历史摘要（最近 3 步）
+    recent = history[-3:] if len(history) > 3 else history
+    history_summary = []
+    for h in recent:
+        history_summary.append(
+            {
+                "step": h.get("step"),
+                "error_db": h.get("evaluation", {}).get("error_db"),
+                "fit": h.get("evaluation", {}).get("fit"),
+                "gain_db": h.get("profile", {}).get("gain_db"),
+                "compressor_ratio": h.get("profile", {}).get("compressor_ratio"),
+            }
+        )
+
+    # 构建 bands 摘要（过滤掉 -inf）
+    bands_info = {}
+    raw_bands = features.get("bands", {})
+    if isinstance(raw_bands, dict):
+        for k, v in raw_bands.items():
+            if v is not None and np.isfinite(float(v)):
+                bands_info[k] = round(float(v), 1)
+
+    tools_desc = "\n".join(
+        f'- {name}: {info["description"]}  参数: {json.dumps(info["params"], ensure_ascii=False)}'
+        for name, info in AGENT_TOOLS.items()
+    )
+    system_prompt = (
+        "你是一位专业音频调音师 AI Agent（多工具 ReAct 模式）。\n"
+        "根据当前音频特征，从以下工具中选择 **一个** 执行：\n\n"
+        f"{tools_desc}\n\n"
+        "【重要输出规则】\n"
+        "- 直接输出 JSON，不要在 JSON 前后添加任何说明文字\n"
+        "- thought 字段写在 JSON 内部，简洁（50字内）\n"
+        "- 不要使用 markdown 代码块、不要换行包裹\n\n"
+        "输出格式（只输出这一行 JSON）：\n"
+        '{"thought": "简短推理", "tool": "工具名", "args": {参数键值对}}'
+    )
+
+    user_content = (
+        f"目标风格: {style_id}\n"
+        f"目标响度: {target_center_db} dBFS\n\n"
+        f"当前音频特征:\n"
+        f"  avg_rms_db: {features.get('avg_rms_db')}\n"
+        f"  peak_db: {features.get('peak_db')}\n"
+        f"  dynamic_span_db: {features.get('dynamic_span_db')}\n"
+        f"  频段能量: {json.dumps(bands_info, ensure_ascii=False)}\n\n"
+        f"当前 profile:\n"
+        f"  {json.dumps(profile, ensure_ascii=False)}\n\n"
+        f"历史记录（最近几步）:\n"
+        f"  {json.dumps(history_summary, ensure_ascii=False)}\n\n"
+        f"请分析当前状态，给出下一步调参方案。"
+    )
+
+    max_tokens = int(os.environ.get("LLM_MAX_TOKENS", "1500"))
+    body = {
+        "model": model_name,
+        "messages": [
+            {"role": "system", "content": system_prompt},
+            {"role": "user", "content": user_content},
+        ],
+        "temperature": temperature,
+        "max_tokens": max_tokens,
+    }
+    headers = {
+        "Content-Type": "application/json",
+        "Authorization": f"Bearer {api_key}",
+    }
+
+    started = time.perf_counter()
+    response_text = ""
+    content = ""
+    # 重试参数（可通过环境变量配置）
+    max_retries = int(os.environ.get("LLM_MAX_RETRIES", "3"))
+    backoff_base = float(os.environ.get("LLM_RETRY_BACKOFF_BASE", "0.8"))
+    max_backoff = float(os.environ.get("LLM_RETRY_MAX_BACKOFF", "10.0"))
+    attempt = 0
+    try:
+        req = urllib.request.Request(
+            api_url,
+            data=json.dumps(body).encode("utf-8"),
+            headers=headers,
+            method="POST",
+        )
+        while True:
+            attempt += 1
+            try:
+                with urllib.request.urlopen(req, timeout=timeout) as resp:
+                    response_text = resp.read().decode("utf-8", errors="replace")
+                break
+            except urllib.error.HTTPError as he:
+                # Handle rate limiting (429) with exponential backoff + jitter
+                code = getattr(he, "code", None)
+                if code == 429 and attempt < max_retries:
+                    wait = min(backoff_base * (2 ** (attempt - 1)), max_backoff)
+                    wait += random.uniform(0, 0.5)
+                    logger.info("llm_rate_limited attempt=%d wait=%.2f", attempt, wait)
+                    time.sleep(wait)
+                    continue
+                # For other HTTP errors or exhausted retries, re-raise to outer handler
+                raise
+            except (urllib.error.URLError, socket.timeout) as neterr:
+                if attempt < max_retries:
+                    wait = min(backoff_base * (2 ** (attempt - 1)), max_backoff)
+                    wait += random.uniform(0, 0.5)
+                    logger.info(
+                        "llm_network_retry attempt=%d wait=%.2f err=%s",
+                        attempt,
+                        wait,
+                        neterr,
+                    )
+                    time.sleep(wait)
+                    continue
+                raise
+        content = _extract_llm_message_content(response_text)
+        parse_mode = "json"
+        try:
+            parsed = _parse_llm_json_object(content)
+        except Exception:
+            parsed = _parse_llm_profile_from_text(content)
+            parse_mode = "text_heuristic"
+            if not parsed:
+                raise ValueError("llm_content_not_json_object")
+        thought = str(parsed.get("thought") or "LLM 未返回推理过程")
+        # ── 多工具路由 ────────────────────────────────────────────
+        tool_name = str(parsed.get("tool") or "").strip()
+        tool_args = parsed.get("args") or {}
+        if not isinstance(tool_args, dict):
+            tool_args = {}
+        # 向下兼容：旧格式（无 tool 字段）有 profile key 时映射为 adjust_all
+        if tool_name not in AGENT_TOOLS:
+            old_keys = {
+                "gain_db",
+                "compressor_ratio",
+                "compressor_threshold_db",
+                "eq_low_db",
+                "eq_presence_db",
+            }
+            if old_keys & set(parsed.keys()):
+                tool_name = "adjust_all"
+                tool_args = {k: parsed[k] for k in old_keys if k in parsed}
+            else:
+                tool_name = "adjust_all"
+                tool_args = {}
+        next_profile = _execute_tool(tool_name, tool_args, profile)
+        elapsed_ms = round((time.perf_counter() - started) * 1000.0, 2)
+        logger.info(
+            "llm_step_success tool=%s parse_mode=%s thought_len=%d elapsed_ms=%.1f",
+            tool_name,
+            parse_mode,
+            len(thought),
+            elapsed_ms,
+        )
+        return {
+            "next_profile": next_profile,
+            "thought": thought,
+            "tool_name": tool_name,
+            "tool_args": tool_args,
+            "llm_used": True,
+            "elapsed_ms": elapsed_ms,
+        }
+    except Exception as exc:
+        elapsed_ms = round((time.perf_counter() - started) * 1000.0, 2)
+        preview_source = content if str(content or "").strip() else response_text
+        preview = re.sub(r"\s+", " ", str(preview_source or "")).strip()[:280]
+        if not preview:
+            preview = "<empty>"
+        logger.warning(
+            "llm_step_failed error=%s elapsed_ms=%.1f fallback=numeric llm_preview=%s",
+            exc,
+            elapsed_ms,
+            preview,
+        )
+        fallback = _step_agent_profile(profile, features, target_center_db)
+        return {
+            "next_profile": fallback,
+            "thought": (
+                f"LLM 调用失败（{exc}），回退到数值公式。" f" 原始返回预览：{preview}"
+            ),
+            "tool_name": "numeric",
+            "tool_args": {},
+            "llm_used": False,
+            "elapsed_ms": elapsed_ms,
+        }
+
+
 def _write_wav_file(path: str, audio: np.ndarray, samplerate: int) -> None:
     data = np.asarray(audio, dtype=np.float64)
     data = np.clip(data, -1.0, 1.0)
@@ -552,6 +1038,8 @@ def audio_tune_endpoint(
                     features = _extract_audio_features(applied, samplerate)
                     evaluation = _evaluate_agent_step(features, target_center)
                     action_name = "evaluate"
+                    step_thought = ""
+                    step_llm_used = False
 
                     history.append(
                         {
@@ -559,6 +1047,8 @@ def audio_tune_endpoint(
                             "profile": dict(profile),
                             "features": features,
                             "evaluation": evaluation,
+                            "thought": "",
+                            "llm_used": False,
                             "step_elapsed_ms": 0.0,
                         }
                     )
@@ -576,6 +1066,7 @@ def audio_tune_endpoint(
                     final_evaluation = evaluation
                     if evaluation.get("fit") == "good":
                         action_name = "stop_fit_good"
+                        step_thought = "当前拟合已达标，停止迭代。"
                         actions.append(
                             {
                                 "step": step,
@@ -592,6 +1083,7 @@ def audio_tune_endpoint(
                                 time.perf_counter() - step_started_at
                             ) * 1000.0
                         history[-1]["step_elapsed_ms"] = round(step_elapsed_ms, 2)
+                        history[-1]["thought"] = step_thought
                         if api_events is not None:
                             api_events.notify(
                                 {
@@ -600,6 +1092,7 @@ def audio_tune_endpoint(
                                     "action": action_name,
                                     "fit": evaluation.get("fit"),
                                     "error_db": evaluation.get("error_db"),
+                                    "thought": step_thought,
                                     "step_elapsed_ms": round(step_elapsed_ms, 2),
                                 }
                             )
@@ -610,11 +1103,80 @@ def audio_tune_endpoint(
                         )
                         break
 
-                    next_profile = _step_agent_profile(
-                        profile,
-                        features,
-                        target_center,
-                    )
+                    # ReAct: 调用 LLM 或数值公式决策下一步
+                    if use_llm_flag:
+                        llm_result = _llm_step_agent_profile(
+                            profile,
+                            features,
+                            target_center,
+                            style_id,
+                            history,
+                            api_key_override=request_api_key,
+                        )
+                        next_profile = llm_result["next_profile"]
+                        step_thought = llm_result["thought"]
+                        step_llm_used = llm_result["llm_used"]
+                        llm_tool_name = llm_result.get("tool_name", "adjust_all")
+                        llm_tool_args = llm_result.get("tool_args", {})
+                    else:
+                        next_profile = _step_agent_profile(
+                            profile,
+                            features,
+                            target_center,
+                        )
+                        step_thought = (
+                            f"数值公式调参：error_db={evaluation.get('error_db')}"
+                        )
+                        llm_tool_name = "numeric"
+                        llm_tool_args = {}
+
+                    history[-1]["thought"] = step_thought
+                    history[-1]["llm_used"] = step_llm_used
+
+                    # LLM 主动调用 finish 工具 → 提前终止
+                    if use_llm_flag and llm_tool_name == "finish":
+                        action_name = "stop_llm_finish"
+                        actions.append(
+                            {
+                                "step": step,
+                                "action": action_name,
+                                "tool": llm_tool_name,
+                                "reason": str(
+                                    llm_tool_args.get("reason", "LLM 主动判断达标")
+                                ),
+                                "thought": step_thought,
+                                "llm_used": step_llm_used,
+                            }
+                        )
+                        step_elapsed_ms = (
+                            time.perf_counter() - step_started_at
+                        ) * 1000.0
+                        if step_min_ms > 0 and step_elapsed_ms < step_min_ms:
+                            time.sleep((step_min_ms - step_elapsed_ms) / 1000.0)
+                            step_elapsed_ms = (
+                                time.perf_counter() - step_started_at
+                            ) * 1000.0
+                        history[-1]["step_elapsed_ms"] = round(step_elapsed_ms, 2)
+                        history[-1]["thought"] = step_thought
+                        if api_events is not None:
+                            api_events.notify(
+                                {
+                                    "type": "upload_tune_step",
+                                    "step": step,
+                                    "action": action_name,
+                                    "fit": evaluation.get("fit"),
+                                    "error_db": evaluation.get("error_db"),
+                                    "thought": step_thought,
+                                    "step_elapsed_ms": round(step_elapsed_ms, 2),
+                                }
+                            )
+                        logger.info(
+                            "audio_tune_agent_stop reason=llm_finish step=%s error_db=%s",
+                            step,
+                            evaluation.get("error_db"),
+                        )
+                        break
+
                     if next_profile == profile:
                         action_name = "stop_no_profile_change"
                         error_db = evaluation.get("error_db")
@@ -628,6 +1190,8 @@ def audio_tune_endpoint(
                                 "step": step,
                                 "action": action_name,
                                 "reason": "profile_converged",
+                                "thought": step_thought,
+                                "llm_used": step_llm_used,
                             }
                         )
                         step_elapsed_ms = (
@@ -647,6 +1211,7 @@ def audio_tune_endpoint(
                                     "action": action_name,
                                     "fit": evaluation.get("fit"),
                                     "error_db": evaluation.get("error_db"),
+                                    "thought": step_thought,
                                     "step_elapsed_ms": round(step_elapsed_ms, 2),
                                 }
                             )
@@ -658,14 +1223,18 @@ def audio_tune_endpoint(
                         )
                         break
 
-                    action_name = "update_profile"
+                    action_name = llm_tool_name if use_llm_flag else "numeric_update"
                     actions.append(
                         {
                             "step": step,
                             "action": action_name,
+                            "tool": llm_tool_name,
+                            "tool_args": llm_tool_args,
                             "from": dict(profile),
                             "to": dict(next_profile),
                             "error_db": evaluation.get("error_db"),
+                            "thought": step_thought,
+                            "llm_used": step_llm_used,
                         }
                     )
                     profile = next_profile
@@ -686,6 +1255,8 @@ def audio_tune_endpoint(
                                 "action": action_name,
                                 "fit": evaluation.get("fit"),
                                 "error_db": evaluation.get("error_db"),
+                                "thought": step_thought,
+                                "llm_used": step_llm_used,
                                 "step_elapsed_ms": round(step_elapsed_ms, 2),
                             }
                         )
