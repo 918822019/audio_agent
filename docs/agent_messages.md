@@ -181,7 +181,7 @@ flowchart TB
   决策引擎["决策引擎"]
   执行器["动作执行器"]
   事件广播["事件广播 (notify)"]
-  硬件["硬件后端\\n(真实 / 虚拟)"]
+  硬件["硬件后端\n(真实 / 虚拟)"]
   分析["分析 / 指标采集"]
 
   前端 -->|HTTP 调用 /api/...| API服务器
@@ -203,5 +203,35 @@ flowchart TB
 
   classDef comp fill:#f8fafc,stroke:#cbd5e1;
   class 前端,API服务器,WebSocket节点,控制器,决策引擎,执行器,事件广播,硬件,分析 comp;
+```
 
+## 决策 Agent 与调音 Agent 的关系图
+
+下面这张图专门用于区分“决策 Agent”与“调音 Agent”的职责边界：
+
+```mermaid
+flowchart LR
+  UI["前端/调用方"] --> API["API 编排层"]
+
+  subgraph TuneAgent["调音 Agent（业务优化闭环）"]
+    T1["提取特征\n(rms/peak/bands)"]
+    T2["评估偏差\n(目标风格/目标响度)"]
+    T3["生成调参动作\n(LLM 或 数值策略)"]
+    T4["更新 profile 并迭代"]
+    T1 --> T2 --> T3 --> T4 --> T1
+  end
+
+  subgraph DecisionAgent["决策 Agent（执行治理中枢）"]
+    D1["RuleSet 产出候选动作"]
+    D2["Policy 选择动作"]
+    D3["ActionExecutor 执行动作"]
+    D4["治理能力\n幂等/重试/超时/熔断"]
+    D5["审计与事件\nrequest_id/trace_id/ws"]
+    D1 --> D2 --> D3 --> D4 --> D5
+  end
+
+  API --> TuneAgent
+  API --> DecisionAgent
+  TuneAgent -->|需要执行动作时| DecisionAgent
+  DecisionAgent -->|执行结果/事件| API
 ```
