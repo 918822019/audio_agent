@@ -42,6 +42,12 @@
 - `evaluation`：最终评估
 - `audio_base64`：调优后 wav 数据（Base64）
 
+顶层新增字段（Phase 2.5-1 / 2.5-3）：
+
+- `best_score`：全流程最优综合评分（越低越好）
+- `best_step`：达到最优评分的步号
+- `stop_reason`：停止原因（如 `fit_reached`、`early_stop_no_improve`、`early_stop_good_stable`、`llm_finish`、`profile_limit_reached`）
+
 错误时（顶层异常）：
 
 ```json
@@ -84,39 +90,67 @@
 
 ---
 
-## 5. Phase 2-3（异常治理）当前落地点
+## 5. Phase 2.5 关键能力落地（当前）
 
-### 5.1 LLM 异常分类（机器可读）
+### 5.1 Phase 2.5-1：多目标综合评分（已落地）
 
-`llm_adapter.llm_step_agent_profile` 已输出 `error_code`（在 fallback 分支）：
+在 `orchestrator` 中引入 `combined_score`（越低越好），并贯穿：
+
+- 每步 `history[*].combined_score`
+- 每步 `actions[*].combined_score`
+- 结果 `best_score`、`best_step`
+
+主惩罚项：
+
+- 响度误差项
+- 动态范围惩罚项（过大时）
+- 峰值惩罚项（接近/超过 0dBFS 风险）
+
+### 5.2 Phase 2.5-2：自适应步长与振荡抑制（已落地）
+
+在 `profile_optimizer.step_agent_profile` 中实现：
+
+- 按误差区间动态缩放步长
+- 小误差场景自动缩步
+- 基于历史检测 gain 方向振荡并抑制（缩步）
+
+### 5.3 Phase 2.5-3：最佳步回滚与早停（已落地）
+
+在 `orchestrator` 中实现：
+
+- 连续无改进早停：`early_stop_no_improve`
+- 达标且稳定波动早停：`early_stop_good_stable`
+- 结束时 `rollback_to_best`，输出最佳 checkpoint 对应 profile
+
+### 5.4 Phase 2.5-4：LLM 与数值层协同约束（已落地）
+
+在 `tools.py` + `llm_adapter.py` 中实现：
+
+- 工具名校验：非法工具名回退数值调参（`llm_invalid_tool_name`）
+- 参数键白名单过滤：非法参数键剔除（`llm_invalid_tool_args`）
+- 参数最终归一化：统一走 `normalize_agent_profile`
+
+---
+
+## 6. LLM 异常治理（机器可读）
+
+`llm_adapter.llm_step_agent_profile` 已输出 `error_code`，并透传到：
+
+- `actions[*].error_code`
+- `upload_tune_step` 事件 payload 的 `error_code`
+
+常见值：
 
 - `llm_missing_api_key`
 - `llm_http_error`
 - `llm_parse_failed`
 - `llm_exception`
-
-这些字段已透传到：
-
-- `actions[*].error_code`
-- `upload_tune_step` 事件 payload 的 `error_code`
-
-### 5.2 回退原因文案（人类可读 + 机器可读并存）
-
-- 人类可读：`thought` 保留详细原因与返回预览文本
-- 机器可读：`error_code` 用于前端条件渲染、告警聚合、测试断言
-
-### 5.3 错误结构统一
-
-端点顶层异常统一为：
-
-- `error.code`
-- `error.message`
-
-与 `/api/decision/*` 保持一致。
+- `llm_invalid_tool_name`
+- `llm_invalid_tool_args`
 
 ---
 
-## 6. 事件说明（与 WS 联动）
+## 7. 事件说明（与 WS 联动）
 
 该接口会通过 `api_events.notify` 广播标准事件：
 
@@ -132,26 +166,38 @@
 - `source`
 - `payload`
 
-其中 step 事件 payload 可包含：
+其中 `upload_tune_step` payload 常见字段：
 
 - `step`
 - `action`
 - `fit`
 - `error_db`
+- `combined_score`
 - `thought`
 - `llm_used`
 - `step_elapsed_ms`
-- `error_code`（当 LLM fallback 时出现）
+- `error_code`（LLM fallback 或参数校验异常时出现）
+
+`upload_tune_completed` payload 常见字段：
+
+- `steps`
+- `fit`
+- `best_score`
+- `best_step`
+- `stop_reason`
+- `total_elapsed_ms`
 
 ---
 
-## 7. 前端接入建议
+## 8. 前端接入建议
 
 前端建议优先读取：
 
-1. `actions[].error_code`（机器分支）
-2. `history[].thought`（人类说明）
-3. `evaluation.fit`（最终状态）
+1. `evaluation.fit`（最终状态）
+2. `best_score` / `best_step`（全局最优表现）
+3. `stop_reason`（停止语义）
+4. `actions[].error_code`（机器分支）
+5. `history[].thought`（人类说明）
 
 典型策略：
 
@@ -159,10 +205,12 @@
   - 显示“已自动回退数值调参”
 - 若 `error_code == "llm_missing_api_key"`：
   - 提示补充 API Key（可继续运行）
+- 若 `stop_reason in {"early_stop_no_improve","early_stop_good_stable"}`：
+  - 提示“已提前停止并选择最佳步结果”
 
 ---
 
-## 8. 本地测试
+## 9. 本地测试
 
 启动服务：
 
@@ -175,13 +223,6 @@ uvicorn audio_agent.api.server:app --host 127.0.0.1 --port 9000
 ```bash
 PYTHONPATH=$PWD pytest -q \
 tests/test_audio_tune_upload_api.py \
-tests/test_ws_request_id_trace_integration.py
+tests/test_tune_orchestrator.py \
+tests/test_tune_llm_adapter.py
 ```
-
----
-
-## 9. 后续建议（Phase 2 收尾）
-
-- 增加 `llm_adapter` 模块级单测（HTTP/解析/限流重试）
-- 将 `error_code` 在 `docs/error_codes.md` 的 tune 小节保持同步
-- 保持事件 payload 的向后兼容（新增字段不破坏既有消费方）

@@ -1,4 +1,4 @@
-# Event Schema（Phase 1/Phase 2/Phase 3）
+# Event Schema（Phase 1/Phase 2/Phase 2.5/Phase 3）
 
 本文档定义统一事件结构，用于：
 
@@ -140,13 +140,14 @@ payload 示例：
   "action": "adjust_gain",
   "fit": "warn",
   "error_db": 2.3,
+  "combined_score": 3.14,
   "thought": "响度偏低，提升增益",
   "llm_used": true,
   "step_elapsed_ms": 220.4
 }
 ```
 
-Phase 2-3 扩展字段（可选）：
+Phase 2 / 2.5 扩展字段（可选）：
 
 ```json
 {
@@ -156,9 +157,15 @@ Phase 2-3 扩展字段（可选）：
 
 说明：
 
-- `error_code` 仅在该步发生 LLM 回退时出现；
+- `error_code` 仅在该步发生 LLM 回退或工具/参数校验异常时出现；
 - 机器可读，便于前端与监控聚合；
-- 常见取值：`llm_missing_api_key`、`llm_http_error`、`llm_parse_failed`、`llm_exception`。
+- 常见取值：
+  - `llm_missing_api_key`
+  - `llm_http_error`
+  - `llm_parse_failed`
+  - `llm_exception`
+  - `llm_invalid_tool_name`
+  - `llm_invalid_tool_args`
 
 ### 2.8 upload_tune_completed
 触发时机：`/api/audio/tune` 完成（包含正常完成与 fallback 结束）。
@@ -169,6 +176,9 @@ payload 示例：
 {
   "steps": 4,
   "fit": "good",
+  "best_score": 1.28,
+  "best_step": 3,
+  "stop_reason": "fit_reached",
   "total_elapsed_ms": 1080.6
 }
 ```
@@ -191,7 +201,7 @@ fallback 示例：
 ### 3.1 与 Phase 3-1（ContextAwarePolicy）的关系
 
 - `ContextAwarePolicy`（cooldown / capabilities 过滤 / 冲突消解）属于**决策内部筛选逻辑升级**；
-- 本阶段**未新增事件类型**，也**未改变事件 schema**；
+- 本阶段**未新增事件类型**，也**未改变事件 schema 主结构**；
 - 因此 WebSocket/API 事件消费方无需做协议迁移。
 
 ### 3.2 与 Phase 3-3（history 语义统一）的关系

@@ -1,4 +1,4 @@
-# Error Codes（Phase 1/Phase 2）
+# Error Codes（Phase 1/Phase 2/Phase 2.5）
 
 本文档定义 API 统一错误结构中的 `error.code` 枚举，便于：
 
@@ -80,6 +80,10 @@
   - 场景：LLM 返回内容无法解析为可执行参数，自动回退数值调参
 - `llm_exception`
   - 场景：LLM 调用其他异常，自动回退数值调参
+- `llm_invalid_tool_name`
+  - 场景：LLM 返回非法工具名，触发工具名校验后回退数值调参
+- `llm_invalid_tool_args`
+  - 场景：LLM 返回包含非法参数键，触发参数白名单过滤（非法键被剔除）
 
 ---
 
@@ -106,7 +110,7 @@
 
 ## 5. 版本约定
 
-- 本文档对应 Phase 1 完成 + Phase 2-3 异常治理完成版本
+- 本文档对应 Phase 1 完成 + Phase 2.5-4 完成版本
 - 新增错误码时，需同步更新：
   1) 本文档  
   2) 接口契约测试（至少 1 条）
