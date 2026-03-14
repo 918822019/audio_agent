@@ -10,7 +10,8 @@ def test_executor_circuit_recovery_after_open_window():
         default_max_retries=0,
     )
 
-    def _always_fail(_action, _timeout_ms):
+    def _always_fail(_action, timeout_ms):
+        _ = timeout_ms
         raise RuntimeError("forced_fail_for_open_circuit")
 
     ex._execute_once = _always_fail  # type: ignore[attr-defined]
@@ -44,7 +45,8 @@ def test_executor_circuit_recovery_after_open_window():
     assert state_after_window["is_open"] is False
 
     # 切换为成功执行，验证恢复后可正常执行
-    def _success(action, _timeout_ms):
+    def _success(action, timeout_ms):
+        _ = timeout_ms
         from audio_agent.decision.actions import Action
         return Action(action.get("name", "ok"), action.get("params", {}))
 
