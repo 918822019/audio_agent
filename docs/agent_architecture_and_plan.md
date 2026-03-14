@@ -162,6 +162,37 @@
 - 能通过 request_id 串起一次完整调用链（API -> decision -> action -> ws event）。
 - 错误场景可定位（限流、LLM 解析失败、熔断触发）。
 
+### 实施清单（可直接转 Issue）
+#### P1-1 统一事件模型
+- [ ] 在执行与广播链路统一字段：`event_type / ts / request_id / trace_id / source / payload`
+- [ ] `ActionExecutor._emit` 中历史 `type` 字段迁移为 `event_type`（兼容期可双写）
+- [ ] `audio_agent/api/events.py` 在广播前补齐缺省字段（至少 `event_type`、`ts`）
+- [ ] `/api/audio/tune` 的 started/step/completed 事件改为统一结构
+
+#### P1-2 链路 ID 贯通
+- [ ] `/api/decision/execute`：缺失 request_id 时自动生成并回传
+- [ ] `ActionExecutor.execute` 审计记录补 `trace_id`
+- [ ] `/api/audio/tune` 支持外部传入 request_id（可选）
+- [ ] WebSocket 广播事件始终包含 request_id
+
+#### P1-3 审计字段标准化
+- [ ] 统一状态枚举：`started / succeeded / failed / rejected / deduplicated / retrying`
+- [ ] 统一错误结构：`error.code / error.message`
+- [ ] 审计项补充 `duration_ms`
+- [ ] `/api/decision/audit` 输出字段稳定化（便于前端和测试断言）
+
+#### P1-4 文档与契约
+- [ ] 新增事件字典文档（字段定义、枚举、示例）
+- [ ] 新增错误码文档（circuit_open、llm_parse_failed 等）
+- [ ] 标注稳定字段 vs 可扩展字段
+
+### Phase 1 测试检查清单
+- [ ] 单测：ActionExecutor 事件字段完整性
+- [ ] 单测：审计查询（status/action_name/request_id）过滤正确
+- [ ] API 测试：`/api/decision/execute` 返回 request_id
+- [ ] 集成测试：一次调用中 request_id 在 API 返回、审计、WS 事件中一致
+- [ ] 异常测试：circuit_open / timeout / retry 事件与审计一致
+
 ---
 
 ## Phase 2：拆分 `audio_tune` Agent（中风险，核心治理）
@@ -185,6 +216,32 @@
   - finish 工具提前结束
   - max_steps 与 min_step_ms 行为
 
+### 实施清单（可直接转 Issue）
+#### P2-1 模块落地
+- [ ] 抽离 `contracts.py`：请求/响应结构、默认值、常量
+- [ ] 抽离 `llm_adapter.py`：LLM 调用、解析、重试、回退
+- [ ] 抽离 `tools.py`：工具注册与路由执行
+- [ ] 抽离 `profile_optimizer.py`：数值策略与 profile normalize
+- [ ] 抽离 `orchestrator.py`：迭代流程、停止条件、fallback 编排
+
+#### P2-2 路由瘦身与兼容
+- [ ] `audio_tune.py` 仅保留 HTTP 参数解析与 orchestrator 调用
+- [ ] 保持返回字段兼容：`history/actions/tuning_profile/audio_base64`
+- [ ] 保持 direct fallback 行为不变
+
+#### P2-3 异常治理
+- [ ] 统一 LLM 异常分类（HTTP/超时/解析失败/限流）
+- [ ] 统一 agent 失败回退原因文案（机器可读 + 人类可读）
+- [ ] 增强日志字段，便于回归排查
+
+### Phase 2 测试检查清单
+- [ ] 单测：LLM adapter 对 fenced JSON / direct JSON / text kv 的解析
+- [ ] 单测：LLM 失败时 numeric fallback 生效
+- [ ] 单测：finish 工具触发提前停止
+- [ ] 单测：max_steps/min_step_ms 行为正确
+- [ ] 契约测试：`/api/audio/tune` 返回字段与旧版本兼容
+- [ ] 回归测试：agent 异常后 direct fallback 不变
+
 ---
 
 ## Phase 3：策略层升级（中高风险，能力增强）
@@ -203,6 +260,30 @@
 ### 验收标准
 - 同样输入下决策更稳定（减少抖动动作）。
 - 不支持能力的动作不再入选。
+
+### 实施清单（可直接转 Issue）
+#### P3-1 新策略实现
+- [ ] 实现 `ContextAwarePolicy`（保留 `SimplePolicy` 作为默认）
+- [ ] 引入 cooldown 检查（基于 context.history）
+- [ ] 引入 capabilities 过滤（基于 `context.hw_info.mcp_capabilities`）
+- [ ] 动作冲突消解（同类动作去重、优先级裁决）
+
+#### P3-2 配置化与灰度
+- [ ] 在 `ApplicationFactory` 增加策略选择开关
+- [ ] 支持按配置切换 `SimplePolicy/ContextAwarePolicy`
+- [ ] 提供灰度策略：默认旧策略，新策略按环境变量启用
+
+#### P3-3 语义修正
+- [ ] 修正 `DecisionEngine.process` 中 history 的时间字段语义（记录 timestamp）
+- [ ] history entry 增加 request_id/status/latency_ms（可选）
+- [ ] 保证审计、事件、history 三处语义一致
+
+### Phase 3 测试检查清单
+- [ ] 单测：cooldown 生效，短时间重复动作被抑制
+- [ ] 单测：capabilities 不支持的动作被过滤
+- [ ] 单测：冲突动作只保留最终动作
+- [ ] 回归：默认配置下行为与旧版一致
+- [ ] 灰度：切换策略后输出稳定、无异常放大
 
 ---
 
@@ -226,6 +307,31 @@
 - 核心路径测试通过率稳定。
 - 重构后接口与行为不回退。
 
+### 实施清单（可直接转 Issue）
+#### P4-1 决策链路护栏
+- [ ] 幂等命中测试（deduplicated）
+- [ ] 熔断开启/恢复测试
+- [ ] 超时与重试边界测试
+- [ ] 审计查询过滤与分页测试
+
+#### P4-2 调音链路护栏
+- [ ] prompt 解析多分支测试（关键词/LLM）
+- [ ] LLM 非 JSON 回退测试
+- [ ] agent 异常 -> direct fallback 测试
+- [ ] action/history 结构稳定性测试
+
+#### P4-3 API 契约与非功能
+- [ ] `/api/decision/*` 契约字段稳定测试
+- [ ] `/api/audio/tune` 契约字段稳定测试
+- [ ] 关键路径耗时基线（性能回归监控）
+- [ ] 异常注入（429、网络抖动、timeout）韧性测试
+
+### Phase 4 测试检查清单
+- [ ] 每次改动触发最小回归套件
+- [ ] 每个阶段结束前执行全量回归
+- [ ] 回归失败必须给出根因与修复链接
+- [ ] 保持测试覆盖率不下降（关键模块建议逐步提升）
+
 ---
 
 ## 6. 建议执行顺序与人天预估（可按团队规模调整）
@@ -237,7 +343,32 @@
 
 ---
 
-## 7. 本文档对应当前“是否立即改代码”的结论
+## 7. 里程碑与验收门禁（建议）
+
+### M1（完成 Phase 1）
+- [ ] 事件模型统一
+- [ ] request_id 链路打通
+- [ ] 审计字段稳定
+- [ ] 基础链路测试通过
+
+### M2（完成 Phase 2）
+- [ ] `audio_tune.py` 完成模块化拆分
+- [ ] API 契约兼容通过
+- [ ] LLM 回退链路稳定
+
+### M3（完成 Phase 3）
+- [ ] ContextAwarePolicy 可灰度启用
+- [ ] 能力过滤和 cooldown 生效
+- [ ] 默认策略回归通过
+
+### M4（持续 Phase 4）
+- [ ] 回归护栏常态化
+- [ ] 发布前执行全量测试
+- [ ] 故障可追踪、可复现、可定位
+
+---
+
+## 8. 本文档对应当前“是否立即改代码”的结论
 
 结论：**当前可先不改业务行为，先进入 Phase 1（可观测性统一）**。  
 原因：风险最低、收益最高，且为后续拆分和策略升级打基础。
