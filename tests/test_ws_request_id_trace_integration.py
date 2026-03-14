@@ -1,5 +1,6 @@
-import json
 import io
+import json
+import time
 import wave
 
 import numpy as np
@@ -38,6 +39,20 @@ def _assert_std_event_shape(evt: dict):
     assert isinstance(evt.get("payload"), dict)
 
 
+def _recv_events_until(ws, *, timeout_sec: float = 2.0, max_events: int = 32):
+    events = []
+    deadline = time.time() + timeout_sec
+    while time.time() < deadline and len(events) < max_events:
+        try:
+            msg = ws.receive_json(timeout=0.15)
+        except Exception:
+            continue
+        if isinstance(msg, dict):
+            _assert_std_event_shape(msg)
+            events.append(msg)
+    return events
+
+
 def test_ws_request_id_consistency_with_decision_execute():
     client = TestClient(server_mod.app)
     request_id = "req-ws-decision-001"
@@ -59,11 +74,7 @@ def test_ws_request_id_consistency_with_decision_execute():
         assert body.get("request_id") == request_id
         assert body.get("trace_id") == trace_id
 
-        got = []
-        for _ in range(3):
-            evt = ws.receive_json()
-            _assert_std_event_shape(evt)
-            got.append(evt)
+        got = _recv_events_until(ws, timeout_sec=2.0, max_events=24)
 
         matched = [
             e
@@ -99,13 +110,15 @@ def test_ws_request_id_consistency_with_audio_tune_events():
         assert body.get("request_id") == request_id
         assert body.get("trace_id") == trace_id
 
-        tune_events = []
-        for _ in range(8):
-            evt = ws.receive_json()
-            _assert_std_event_shape(evt)
-            if evt.get("request_id") == request_id and evt.get("trace_id") == trace_id:
-                if str(evt.get("event_type", "")).startswith("upload_tune_"):
-                    tune_events.append(evt)
+        got = _recv_events_until(ws, timeout_sec=3.0, max_events=48)
+
+        tune_events = [
+            evt
+            for evt in got
+            if evt.get("request_id") == request_id
+            and evt.get("trace_id") == trace_id
+            and str(evt.get("event_type", "")).startswith("upload_tune_")
+        ]
 
         event_types = {e["event_type"] for e in tune_events}
         assert "upload_tune_started" in event_types

@@ -1,3 +1,4 @@
+import time
 import uuid
 from fastapi.testclient import TestClient
 
@@ -14,10 +15,23 @@ def _assert_std_event_shape(evt: dict):
     assert isinstance(evt.get("payload"), dict)
 
 
-def _recv_matching_events(ws, request_id: str, trace_id: str, max_reads: int = 24):
+def _recv_matching_events(
+    ws,
+    request_id: str,
+    trace_id: str,
+    *,
+    timeout_sec: float = 2.5,
+    max_events: int = 64,
+):
     matched = []
-    for _ in range(max_reads):
-        evt = ws.receive_json()
+    deadline = time.time() + timeout_sec
+    while time.time() < deadline and len(matched) < max_events:
+        try:
+            evt = ws.receive_json(timeout=0.15)
+        except Exception:
+            continue
+        if not isinstance(evt, dict):
+            continue
         _assert_std_event_shape(evt)
         if evt.get("request_id") == request_id and evt.get("trace_id") == trace_id:
             matched.append(evt)
@@ -68,7 +82,13 @@ def test_phase1_retry_timeout_audit_ws_consistency(monkeypatch):
         assert isinstance(body.get("error"), dict)
         assert _extract_error_code(body) == "decision_execute_failed"
 
-        got = _recv_matching_events(ws, request_id, trace_id, max_reads=16)
+        got = _recv_matching_events(
+            ws,
+            request_id=request_id,
+            trace_id=trace_id,
+            timeout_sec=2.5,
+            max_events=32,
+        )
 
         event_types = [e["event_type"] for e in got]
         assert "action_started" in event_types
@@ -131,11 +151,13 @@ def test_phase1_circuit_open_rejected_and_audit_consistency(monkeypatch):
         assert b1.get("request_id") == req1
         assert isinstance(b1.get("error"), dict)
 
+        trace1 = b1.get("trace_id") or req1
         events_req1 = _recv_matching_events(
             ws,
             request_id=req1,
-            trace_id=b1.get("trace_id") or req1,
-            max_reads=16,
+            trace_id=trace1,
+            timeout_sec=2.5,
+            max_events=32,
         )
         event_types_1 = [e.get("event_type") for e in events_req1]
         assert "action_failed" in event_types_1
@@ -211,7 +233,13 @@ def test_phase1_retry_event_payload_and_audit_attempts_consistent(monkeypatch):
         assert isinstance(body.get("error"), dict)
         assert _extract_error_code(body) == "decision_execute_failed"
 
-        got = _recv_matching_events(ws, request_id, trace_id, max_reads=24)
+        got = _recv_matching_events(
+            ws,
+            request_id=request_id,
+            trace_id=trace_id,
+            timeout_sec=3.0,
+            max_events=48,
+        )
         retry_events = [e for e in got if e.get("event_type") == "action_retrying"]
         failed_events = [e for e in got if e.get("event_type") == "action_failed"]
 
