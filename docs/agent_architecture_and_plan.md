@@ -66,6 +66,23 @@
   - `action`
 - 执行失败分支同样写入 history，保证成功/失败语义一致
 
+### Phase 4（测试与回归护栏）
+
+状态：**进行中（核心执行链路补强已推进）**
+
+已完成：
+
+- [x] decision 执行链路：幂等命中（`tests/test_decision_actions_executor_extra.py`）
+- [x] decision 执行链路：熔断打开（`tests/test_decision_actions_executor_extra.py`）
+- [x] decision 执行链路：重试边界（`tests/test_phase1_exception_consistency.py`）
+- [x] decision 执行链路：熔断窗口结束后恢复（`tests/test_decision_circuit_recovery.py`）
+- [x] API/审计一致性：request_id 贯通与异常一致性（现有 Phase1/Phase3/WS 集成测试）
+
+待完成：
+
+- [ ] `audio_tune` 集成：非 JSON 回退的更多边界断言（可选补强）
+- [ ] API 契约：关键字段稳定性快照/回归护栏（可选补强）
+
 ### Phase 2.5（调音 Agent 精度优化）
 
 状态：**计划中**
@@ -466,6 +483,16 @@
 - 核心路径测试通过率稳定。
 - 重构后接口与行为不回退。
 
+### Phase 4 测试检查清单（当前进度）
+
+- [x] 幂等命中：`tests/test_decision_actions_executor_extra.py::test_executor_idempotency_deduplicates_and_audit_status`
+- [x] 熔断打开：`tests/test_decision_actions_executor_extra.py::test_executor_circuit_open_rejects`
+- [x] 重试边界：`tests/test_phase1_exception_consistency.py::test_phase1_retry_event_payload_and_audit_attempts_consistent_without_ws`
+- [x] 熔断恢复：`tests/test_decision_circuit_recovery.py::test_executor_circuit_recovery_after_open_window`
+- [x] request_id/trace_id 一致性：`tests/test_ws_request_id_trace_integration.py`
+- [ ] audio_tune 非 JSON 回退补强（可选）
+- [ ] API 契约字段快照（可选）
+
 ---
 
 ## 6. 建议执行顺序与人天预估（可按团队规模调整）
@@ -514,7 +541,7 @@
 
 ### M4（持续 Phase 4）
 
-- [ ] 回归护栏常态化
+- [~] 回归护栏常态化（核心执行链路已补强，仍需 tune/API 契约补强）
 - [ ] 发布前执行全量测试
 - [ ] 故障可追踪、可复现、可定位
 
@@ -522,6 +549,6 @@
 
 ## 8. 本文档对应当前“是否立即改代码”的结论
 
-结论：**Phase 1 已完成；Phase 2-3（异常治理）已完成，Phase 2 进入最终收尾（主要剩余 llm_adapter 模块级单测）；Phase 3（P3-1/2/3）与对应核心测试已完成。**  
-下一步建议：推进 Phase 2 收尾测试与 Phase 2.5 精度优化。  
-原因：策略能力、灰度开关、history 语义统一与核心策略测试均已落地，当前主要增量价值在调音精度与离线评测护栏。
+结论：**Phase 1 已完成；Phase 2-3（异常治理）已完成，Phase 2 进入最终收尾（主要剩余 llm_adapter 模块级单测）；Phase 3（P3-1/2/3）与对应核心测试已完成；Phase 4 已完成核心执行链路测试增强并进入持续补强阶段。**  
+下一步建议：优先补齐 Phase 2 的 adapter 模块测试，再补 Phase 4 的 tune/API 契约快照护栏。  
+原因：当前主链路稳定性已显著提升，剩余工作集中在测试覆盖面的“边界与契约”层面。
