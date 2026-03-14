@@ -69,14 +69,19 @@ async def register(ws: WebSocket) -> None:
     async with _lock:
         _connections.add(ws)
     try:
+        # 每次注册都刷新为当前活动 loop，避免引用到旧 loop
         _loop = asyncio.get_running_loop()
     except Exception:
         pass
 
 
 async def unregister(ws: WebSocket) -> None:
+    global _loop
     async with _lock:
         _connections.discard(ws)
+        # 当无连接时清空 loop，避免后续 notify 投递到陈旧 loop
+        if not _connections:
+            _loop = None
 
 
 async def broadcast(event: Any) -> None:
@@ -107,13 +112,12 @@ def notify(event: Any) -> None:
             try:
                 fut.result(timeout=0.5)
             except Exception:
-                # 超时/发送异常不影响主流程
                 pass
             return
         except Exception:
             pass
 
-    # 当前线程有运行 loop 时退化为 create_task（不阻塞）
+    # 当前线程有运行 loop 时退化为 create_task
     try:
         loop = asyncio.get_running_loop()
         task = loop.create_task(broadcast(event))
@@ -125,6 +129,13 @@ def notify(event: Any) -> None:
                 pass
 
         task.add_done_callback(_swallow_task_error)
+
+        # 微让步，尽量让广播在当前调用链内有机会执行，减少测试竞态
+        if not task.done():
+            try:
+                loop.call_soon_threadsafe(lambda: None)
+            except Exception:
+                pass
         return
     except Exception:
         pass
