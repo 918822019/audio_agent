@@ -24,6 +24,13 @@ def _recv_matching_events(ws, request_id: str, trace_id: str, max_reads: int = 2
     return matched
 
 
+def _extract_error_code(resp_json: dict) -> str | None:
+    err = resp_json.get("error")
+    if isinstance(err, dict):
+        return err.get("code")
+    return None
+
+
 def test_phase1_retry_timeout_audit_ws_consistency(monkeypatch):
     client = TestClient(server_mod.app)
 
@@ -59,7 +66,7 @@ def test_phase1_retry_timeout_audit_ws_consistency(monkeypatch):
         assert body.get("request_id") == request_id
         assert body.get("trace_id") == trace_id
         assert isinstance(body.get("error"), dict)
-        assert body["error"].get("code") == "decision_execute_failed"
+        assert _extract_error_code(body) == "decision_execute_failed"
 
         got = _recv_matching_events(ws, request_id, trace_id, max_reads=16)
 
@@ -148,6 +155,7 @@ def test_phase1_circuit_open_rejected_and_audit_consistency(monkeypatch):
         assert b2.get("ok") is False
         assert b2.get("request_id") == req2
         assert isinstance(b2.get("error"), dict)
+        assert _extract_error_code(b2) == "decision_execute_failed"
         assert "circuit_open" in (b2["error"].get("message") or "")
 
     r_audit = client.get("/api/decision/audit", params={"request_id": req2, "limit": 20})
@@ -201,6 +209,7 @@ def test_phase1_retry_event_payload_and_audit_attempts_consistent(monkeypatch):
         assert body.get("request_id") == request_id
         assert body.get("trace_id") == trace_id
         assert isinstance(body.get("error"), dict)
+        assert _extract_error_code(body) == "decision_execute_failed"
 
         got = _recv_matching_events(ws, request_id, trace_id, max_reads=24)
         retry_events = [e for e in got if e.get("event_type") == "action_retrying"]
@@ -226,7 +235,6 @@ def test_phase1_retry_event_payload_and_audit_attempts_consistent(monkeypatch):
     logs = audit_body.get("logs", [])
     failed_logs = [x for x in logs if x.get("status") == "failed"]
     assert len(failed_logs) >= 1
-    # execute 最终 attempts 应等于 max_retries + 1
     assert failed_logs[0].get("attempts") == max_retries + 1
 
     monkeypatch.setattr(executor, "_execute_once", original_execute_once)
