@@ -234,6 +234,77 @@ def _write_wav_file(path: str, audio: np.ndarray, samplerate: int) -> None:
     wavfile.write(path, samplerate, int16_data)
 
 
+def _auto_judge_tuned_audio(
+    *,
+    prompt_text: str,
+    original_audio: np.ndarray,
+    tuned_audio: np.ndarray,
+    samplerate: int,
+    request_api_key: str,
+) -> dict[str, Any]:
+    if not str(prompt_text or "").strip():
+        return {
+            "enabled": False,
+            "ok": False,
+            "error_code": "ab_judge_prompt_empty",
+            "message": "prompt 为空，跳过自动评价",
+        }
+
+    try:
+        def _wav_base64(arr: np.ndarray) -> str:
+            with tempfile.NamedTemporaryFile(delete=False, suffix=".wav") as tmp:
+                tmp_path = tmp.name
+            try:
+                _write_wav_file(tmp_path, np.asarray(arr, dtype=np.float64), int(samplerate))
+                with open(tmp_path, "rb") as f:
+                    return base64.b64encode(f.read()).decode("ascii")
+            finally:
+                try:
+                    os.remove(tmp_path)
+                except Exception:
+                    pass
+
+        before_b64 = _wav_base64(original_audio)
+        after_b64 = _wav_base64(tuned_audio)
+
+        judged = llm_adapter.llm_ab_judge_audio_pair(
+            prompt=prompt_text,
+            before_audio_base64=before_b64,
+            after_audio_base64=after_b64,
+            mime_type="audio/wav",
+            api_key_override=request_api_key or None,
+        )
+        return {
+            "enabled": True,
+            "ok": True,
+            "winner": judged.get("winner"),
+            "confidence": judged.get("confidence"),
+            "reason": judged.get("reason"),
+            "scores": judged.get("scores"),
+            "elapsed_ms": judged.get("elapsed_ms"),
+            "model": judged.get("model"),
+            "api_url": judged.get("api_url"),
+        }
+    except Exception as e:
+        msg = str(e)
+        if msg.startswith("ab_judge_missing_api_key"):
+            code = "ab_judge_missing_api_key"
+        elif msg.startswith("ab_judge_http_error"):
+            code = "ab_judge_http_error"
+        elif msg.startswith("ab_judge_network_error"):
+            code = "ab_judge_network_error"
+        elif msg.startswith("ab_judge_parse_failed"):
+            code = "ab_judge_parse_failed"
+        else:
+            code = "ab_judge_failed"
+        return {
+            "enabled": True,
+            "ok": False,
+            "error_code": code,
+            "message": msg,
+        }
+
+
 @router.post("/audio/tune", summary="上传音频并调优，返回调优后音频")
 def audio_tune_endpoint(
     file: UploadFile = File(...),
@@ -329,6 +400,21 @@ def audio_tune_endpoint(
                 total_elapsed_ms = run_result["total_elapsed_ms"]
                 agent_debug = run_result.get("agent_debug", {})
 
+                auto_judge = _auto_judge_tuned_audio(
+                    prompt_text=prompt_text,
+                    original_audio=np.asarray(audio_data, dtype=np.float64),
+                    tuned_audio=np.asarray(applied, dtype=np.float64),
+                    samplerate=int(samplerate),
+                    request_api_key=request_api_key,
+                )
+
+                _emit_tune_event(
+                    event_type="ab_judge_completed",
+                    request_id=req_id,
+                    trace_id=trc_id,
+                    payload=auto_judge,
+                )
+
                 with tempfile.NamedTemporaryFile(delete=False, suffix=".wav") as tmp_out:
                     _write_wav_file(tmp_out.name, applied, samplerate)
                     tmp_out_path = tmp_out.name
@@ -388,6 +474,7 @@ def audio_tune_endpoint(
                     "tuning_profile": tuning_profile,
                     "features": final_features,
                     "evaluation": final_evaluation,
+                    "auto_judge": auto_judge,
                     "audio_base64": base64.b64encode(result).decode("ascii"),
                 }
             except Exception as agent_exc:
