@@ -324,6 +324,7 @@ def audio_tune_endpoint(
                 final_evaluation = run_result["final_evaluation"]
                 best_score = run_result.get("best_score")
                 best_step = run_result.get("best_step")
+                stop_reason = run_result.get("stop_reason")
                 steps = run_result["steps"]
                 step_min_ms = run_result["step_min_ms"]
                 total_elapsed_ms = run_result["total_elapsed_ms"]
@@ -356,6 +357,7 @@ def audio_tune_endpoint(
                     "total_elapsed_ms": round(float(total_elapsed_ms), 2),
                     "best_score": round(float(best_score), 4) if isinstance(best_score, (int, float)) else None,
                     "best_step": int(best_step) if isinstance(best_step, int) else None,
+                    "stop_reason": str(stop_reason) if isinstance(stop_reason, str) else None,
                     "prompt": {
                         "text": prompt_text,
                         "parsed_style_id": style_id,

@@ -26,23 +26,26 @@
 对应提交：
 - `9e7aac5` — `feat: 增加多目标综合评分并在调优结果返回最佳分数与步数`
 
+### Phase 2.5-2（自适应步长与振荡抑制）✅
+- [x] 数值调参步长按误差区间自适应
+- [x] 增加 gain 振荡检测并缩步
+- [x] 补充相关单元测试
+
+对应提交：
+- `97a137f` — `feat: 实现调参自适应步长与振荡抑制并补充相关测试`
+
+### Phase 2.5-3（最佳步回滚与早停）✅
+- [x] 编排层维护最佳 checkpoint（`best_step` / `best_score` / `best_profile`）
+- [x] 支持连续无改进早停（`early_stop_no_improve`）
+- [x] 支持达标后稳定波动早停（`early_stop_good_stable`）
+- [x] 结束时自动回滚到最佳步（`rollback_to_best` action）
+- [x] API 返回新增 `stop_reason`，便于前端展示与回归统计
+
 ---
 
 ## 待完成（下一步）
 
 ### Phase 2.5 调音 Agent 精度优化（进行中）
-
-#### [P1] P2.5-3 最佳步回滚与早停（Best Checkpoint）
-- [ ] 回滚逻辑：维护 `best_step_state`，最终输出过程最优 profile，而非最后一步
-- [ ] 早停条件：
-  1. `fit == good` 且连续两轮 score 波动率 < 1%
-  2. 检测参数边界死循环时提前停止
-- [ ] 接口返回明确 stop reason（如 early_stop / rollback_to_best）
-
-#### [P2] P2.5-2 自适应步长与振荡抑制
-- [ ] 按误差区间动态调整步长（大误差大步，小误差小步）
-- [ ] 检测参数正负反复振荡并抑制
-- [ ] 观察收敛曲线，减少锯齿与来回拉扯
 
 #### [P2] P2.5-4 LLM 与数值层协同约束（Sanitizer）
 - [ ] LLM 参数越界强制钳制（严格走 AGENT_LIMITS）
@@ -64,4 +67,3 @@
   1. score 不回退
   2. 平均收敛步数不显著上升
   3. 非 JSON 回退成功率达标
-

@@ -30,8 +30,8 @@ def test_orchestrator_stops_on_fit_good_immediately():
         _ = features, target
         return {"fit": "good", "error_db": 0.0, "message": "ok"}
 
-    def numeric_step_fn(profile, features, target):
-        _ = features, target
+    def numeric_step_fn(profile, features, target, history=None):
+        _ = features, target, history
         out = dict(profile)
         out["gain_db"] = float(out.get("gain_db", 0.0)) + 1.0
         return out
@@ -62,8 +62,9 @@ def test_orchestrator_stops_on_fit_good_immediately():
     )
 
     assert len(out["history"]) == 1
-    assert out["actions"][-1]["action"] == "stop_fit_good"
+    assert out["actions"][-1]["action"] in {"stop_fit_good", "stop_early_good_stable"}
     assert out["final_evaluation"]["fit"] == "good"
+    assert out["stop_reason"] in {"fit_reached", "early_stop_good_stable"}
     assert any(e.get("event_type") == "upload_tune_started" for e in events)
     assert any(e.get("event_type") == "upload_tune_step" for e in events)
     assert any(e.get("event_type") == "upload_tune_completed" for e in events)
@@ -87,8 +88,8 @@ def test_orchestrator_max_steps_is_clamped_to_12_and_runs():
         _ = features, target
         return {"fit": "bad", "error_db": 10.0, "message": "still bad"}
 
-    def numeric_step_fn(profile, features, target):
-        _ = features, target
+    def numeric_step_fn(profile, features, target, history=None):
+        _ = features, target, history
         out = dict(profile)
         out["gain_db"] = float(out.get("gain_db", 0.0)) + 0.5
         return out
@@ -115,7 +116,7 @@ def test_orchestrator_max_steps_is_clamped_to_12_and_runs():
     )
 
     assert out["steps"] == 12
-    assert len(out["history"]) == 12
+    assert len(out["history"]) <= 12
 
 
 def test_orchestrator_respects_min_step_ms():
@@ -134,8 +135,8 @@ def test_orchestrator_respects_min_step_ms():
         _ = features, target
         return {"fit": "bad", "error_db": 6.0, "message": "need tune"}
 
-    def numeric_step_fn(profile, features, target):
-        _ = features, target
+    def numeric_step_fn(profile, features, target, history=None):
+        _ = features, target, history
         out = dict(profile)
         out["gain_db"] = float(out.get("gain_db", 0.0)) + 1.0
         return out
@@ -165,7 +166,7 @@ def test_orchestrator_respects_min_step_ms():
 
     assert len(out["history"]) == 1
     assert out["history"][0]["step_elapsed_ms"] >= 120.0
-    assert elapsed_ms >= 100.0  # 给测试环境一点容差
+    assert elapsed_ms >= 100.0
 
 
 def test_orchestrator_propagates_error_code_from_llm_step():
@@ -212,7 +213,7 @@ def test_orchestrator_propagates_error_code_from_llm_step():
         apply_profile_fn=apply_profile_fn,
         extract_features_fn=extract_features_fn,
         evaluate_step_fn=evaluate_step_fn,
-        numeric_step_fn=lambda p, f, t: p,
+        numeric_step_fn=lambda p, f, t, history=None: p,
         llm_step_fn=llm_step_fn,
         default_profile_fn=lambda: {"gain_db": 0.0},
         emit_event_fn=emit_fn,
@@ -223,3 +224,62 @@ def test_orchestrator_propagates_error_code_from_llm_step():
     step_events = [e for e in events if e.get("event_type") == "upload_tune_step"]
     assert len(step_events) >= 1
     assert step_events[0].get("payload", {}).get("error_code") == "llm_parse_failed"
+
+
+def test_orchestrator_rollback_to_best_when_late_steps_degrade():
+    audio = np.zeros(640, dtype=np.float64)
+    samplerate = 16000
+
+    state = {"i": 0}
+    sequence = [
+        {"avg_rms_db": -57.0, "peak_db": -20.0, "dynamic_span_db": 10.0},  # err=10
+        {"avg_rms_db": -50.0, "peak_db": -20.0, "dynamic_span_db": 10.0},  # err=3 (best)
+        {"avg_rms_db": -60.0, "peak_db": -20.0, "dynamic_span_db": 10.0},  # err=13
+        {"avg_rms_db": -61.0, "peak_db": -20.0, "dynamic_span_db": 10.0},  # err=14
+        {"avg_rms_db": -62.0, "peak_db": -20.0, "dynamic_span_db": 10.0},  # err=15 -> early stop
+    ]
+
+    def apply_profile_fn(x, profile):
+        _ = profile
+        return np.asarray(x, dtype=np.float64)
+
+    def extract_features_fn(applied, sr):
+        _ = applied, sr
+        idx = min(state["i"], len(sequence) - 1)
+        return dict(sequence[idx])
+
+    def evaluate_step_fn(features, target):
+        err = float(target) - float(features["avg_rms_db"])
+        return {"fit": "warn", "error_db": err, "message": "iter"}
+
+    def numeric_step_fn(profile, features, target, history=None):
+        _ = features, target, history
+        out = dict(profile)
+        out["gain_db"] = float(out.get("gain_db", 0.0)) + 1.0
+        state["i"] += 1
+        return out
+
+    out = orchestrator.run_agent_tuning(
+        audio_data=audio,
+        samplerate=samplerate,
+        style_id="natural_chat",
+        target_center=-47.0,
+        max_steps=10,
+        min_step_ms=0,
+        use_llm=False,
+        request_api_key="",
+        request_id="rid-5",
+        trace_id="tid-5",
+        filename="demo.wav",
+        apply_profile_fn=apply_profile_fn,
+        extract_features_fn=extract_features_fn,
+        evaluate_step_fn=evaluate_step_fn,
+        numeric_step_fn=numeric_step_fn,
+        llm_step_fn=lambda **kwargs: {"next_profile": kwargs["profile"], "thought": "", "llm_used": False},
+        default_profile_fn=lambda: {"gain_db": 0.0},
+        emit_event_fn=lambda **kwargs: None,
+    )
+
+    assert out["best_step"] == 2
+    assert out["stop_reason"] in {"early_stop_no_improve", "max_steps_reached"}
+    assert any(a.get("action") == "rollback_to_best" for a in out["actions"])

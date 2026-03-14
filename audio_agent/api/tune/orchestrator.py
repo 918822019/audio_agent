@@ -61,6 +61,13 @@ def _compute_combined_score(
     return float(score)
 
 
+def _relative_improve(prev_best: float, current: float) -> float:
+    if not np.isfinite(prev_best):
+        return 1.0
+    denom = max(abs(prev_best), 1e-9)
+    return (prev_best - current) / denom
+
+
 def run_agent_tuning(
     *,
     audio_data: np.ndarray,
@@ -95,6 +102,14 @@ def run_agent_tuning(
 
     best_score = float("inf")
     best_step = 0
+    best_profile = dict(profile)
+    best_features: dict[str, Any] | None = None
+    best_evaluation: dict[str, Any] | None = None
+    best_applied = applied.copy()
+
+    no_improve_count = 0
+    good_small_fluct_count = 0
+    stop_reason = "max_steps_reached"
 
     emit_event_fn(
         event_type="upload_tune_started",
@@ -123,9 +138,28 @@ def run_agent_tuning(
         step_thought = ""
         step_llm_used = False
 
-        if combined_score < best_score:
+        prev_best = best_score
+        improved = combined_score < best_score
+        improve_ratio = _relative_improve(prev_best, combined_score)
+
+        if improved:
             best_score = combined_score
             best_step = step
+            best_profile = dict(profile)
+            best_features = features
+            best_evaluation = evaluation
+            best_applied = applied.copy()
+            no_improve_count = 0
+        else:
+            no_improve_count += 1
+
+        if evaluation.get("fit") == "good":
+            if abs(improve_ratio) < 0.01:
+                good_small_fluct_count += 1
+            else:
+                good_small_fluct_count = 0
+        else:
+            good_small_fluct_count = 0
 
         history.append(
             {
@@ -137,6 +171,8 @@ def run_agent_tuning(
                 "thought": "",
                 "llm_used": False,
                 "step_elapsed_ms": 0.0,
+                "best_score_so_far": round(float(best_score), 4),
+                "best_step_so_far": int(best_step),
             }
         )
 
@@ -144,13 +180,54 @@ def run_agent_tuning(
         final_evaluation = evaluation
 
         if evaluation.get("fit") == "good":
-            action_name = "stop_fit_good"
-            step_thought = "当前拟合已达标，停止迭代。"
+            if good_small_fluct_count >= 1:
+                action_name = "stop_early_good_stable"
+                stop_reason = "early_stop_good_stable"
+                step_thought = "拟合已达标且分数波动很小，提前停止。"
+            else:
+                action_name = "stop_fit_good"
+                stop_reason = "fit_reached"
+                step_thought = "当前拟合已达标，停止迭代。"
+
             actions.append(
                 {
                     "step": step,
                     "action": action_name,
-                    "reason": "fit_reached",
+                    "reason": stop_reason,
+                    "combined_score": round(float(combined_score), 4),
+                }
+            )
+            step_elapsed_ms = (time.perf_counter() - step_started_at) * 1000.0
+            if step_min_ms > 0 and step_elapsed_ms < step_min_ms:
+                time.sleep((step_min_ms - step_elapsed_ms) / 1000.0)
+                step_elapsed_ms = (time.perf_counter() - step_started_at) * 1000.0
+            history[-1]["step_elapsed_ms"] = round(step_elapsed_ms, 2)
+            history[-1]["thought"] = step_thought
+            emit_event_fn(
+                event_type="upload_tune_step",
+                request_id=request_id,
+                trace_id=trace_id,
+                payload={
+                    "step": step,
+                    "action": action_name,
+                    "fit": evaluation.get("fit"),
+                    "error_db": evaluation.get("error_db"),
+                    "combined_score": round(float(combined_score), 4),
+                    "thought": step_thought,
+                    "step_elapsed_ms": round(step_elapsed_ms, 2),
+                },
+            )
+            break
+
+        if no_improve_count >= 3:
+            action_name = "stop_early_no_improve"
+            stop_reason = "early_stop_no_improve"
+            step_thought = "连续多轮无明显改进，提前停止并回滚最佳步。"
+            actions.append(
+                {
+                    "step": step,
+                    "action": action_name,
+                    "reason": stop_reason,
                     "combined_score": round(float(combined_score), 4),
                 }
             )
@@ -203,6 +280,7 @@ def run_agent_tuning(
 
         if use_llm and llm_tool_name == "finish":
             action_name = "stop_llm_finish"
+            stop_reason = "llm_finish"
             actions.append(
                 {
                     "step": step,
@@ -239,14 +317,16 @@ def run_agent_tuning(
 
         if next_profile == profile:
             action_name = "stop_no_profile_change"
+            stop_reason = "profile_converged"
             error_db = evaluation.get("error_db")
             if isinstance(error_db, (int, float)) and abs(float(error_db)) > 2.0:
                 action_name = "stop_profile_limit_reached"
+                stop_reason = "profile_limit_reached"
             actions.append(
                 {
                     "step": step,
                     "action": action_name,
-                    "reason": "profile_converged",
+                    "reason": stop_reason,
                     "thought": step_thought,
                     "llm_used": step_llm_used,
                     "error_code": llm_error_code,
@@ -316,6 +396,23 @@ def run_agent_tuning(
             },
         )
 
+    if best_step > 0 and best_step != len(history):
+        actions.append(
+            {
+                "step": len(history),
+                "action": "rollback_to_best",
+                "reason": "best_checkpoint_selected",
+                "best_step": int(best_step),
+                "best_score": round(float(best_score), 4) if np.isfinite(best_score) else None,
+            }
+        )
+        profile = dict(best_profile)
+        applied = best_applied
+        if best_features is not None:
+            final_features = best_features
+        if best_evaluation is not None:
+            final_evaluation = best_evaluation
+
     total_elapsed_ms = (time.perf_counter() - started_at) * 1000.0
     emit_event_fn(
         event_type="upload_tune_completed",
@@ -325,6 +422,8 @@ def run_agent_tuning(
             "steps": len(history),
             "fit": final_evaluation.get("fit") if final_evaluation else None,
             "best_score": round(float(best_score), 4) if np.isfinite(best_score) else None,
+            "best_step": int(best_step),
+            "stop_reason": stop_reason,
             "total_elapsed_ms": round(total_elapsed_ms, 2),
         },
     )
@@ -340,5 +439,6 @@ def run_agent_tuning(
         "best_step": int(best_step),
         "steps": steps,
         "step_min_ms": step_min_ms,
+        "stop_reason": stop_reason,
         "total_elapsed_ms": total_elapsed_ms,
     }
