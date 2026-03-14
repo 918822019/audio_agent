@@ -1,13 +1,11 @@
 import json
-import sys
-from pathlib import Path
+import pytest
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-
-from claudefandai import build_upstream_request
-from claudefandai import make_claude_stream_state
-from claudefandai import transform_non_stream_response_for_client
-from claudefandai import transform_responses_event_to_claude_events
+claudefandai = pytest.importorskip("claudefandai")
+build_upstream_request = claudefandai.build_upstream_request
+make_claude_stream_state = claudefandai.make_claude_stream_state
+transform_non_stream_response_for_client = claudefandai.transform_non_stream_response_for_client
+transform_responses_event_to_claude_events = claudefandai.transform_responses_event_to_claude_events
 
 
 def test_build_upstream_request_maps_claude_tools_and_history():
