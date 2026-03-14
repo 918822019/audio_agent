@@ -191,7 +191,7 @@
 - [x] 单测：审计查询（status/action_name/request_id）过滤正确
 - [x] API 测试：`/api/decision/execute` 返回 request_id
 - [x] 集成测试：一次调用中 request_id 在 API 返回、审计、WS 事件中一致（新增 `tests/test_ws_request_id_trace_integration.py`）
-- [ ] 异常测试：circuit_open / timeout / retry 事件与审计一致
+- [x] 异常测试：circuit_open / timeout / retry 事件与审计一致（新增 `tests/test_phase1_exception_consistency.py`）
 
 ### Phase 1 当前进度说明（已更新）
 
@@ -238,9 +238,13 @@
    - 覆盖错误结构稳定断言与审计字段白名单断言。
 4. 新增 `tests/test_ws_request_id_trace_integration.py`
    - 断言同一 request_id/trace_id 在 API 返回与 WS 事件中一致（decision 与 audio_tune 两条链路）。
+5. 新增 `tests/test_phase1_exception_consistency.py`
+   - 覆盖超时重试场景下 `action_retrying/action_failed` 事件与审计 `failed` 对齐。
+   - 覆盖熔断开启场景下 `decision_circuit_open` 事件与后续 `rejected` 审计对齐。
+   - 覆盖重试次数与事件 payload `attempt/max_retries` 的一致性断言。
 
 #### 尚未完成（Phase 1 收尾）
-1. 异常场景端到端一致性测试（`circuit_open / timeout / retry` 事件与审计对齐）
+1. 无阻塞项，Phase 1 已完成；建议进入 Phase 2（拆分 `audio_tune`）。
 
 ---
 
@@ -400,6 +404,7 @@
 - [x] 审计字段基础稳定（request_id/trace_id/duration_ms）
 - [x] 统一错误结构核心落地（error.code/error.message）
 - [x] WS 端到端一致性集成测试通过（基础链路）
+- [x] 异常场景一致性测试通过（retry/timeout/circuit）
 
 ### M2（完成 Phase 2）
 - [ ] `audio_tune.py` 完成模块化拆分
@@ -420,5 +425,5 @@
 
 ## 8. 本文档对应当前“是否立即改代码”的结论
 
-结论：**Phase 1 主体已完成，建议最后补齐异常场景一致性测试后进入 Phase 2。**  
-原因：事件模型、链路 ID、审计字段、错误结构与 WS 基础贯通测试均已到位，已具备拆分重构前提。
+结论：**Phase 1 已完成，建议进入 Phase 2（拆分 `audio_tune`）。**  
+原因：事件模型、链路 ID、审计字段、错误结构、WS 一致性与异常场景一致性测试均已覆盖。

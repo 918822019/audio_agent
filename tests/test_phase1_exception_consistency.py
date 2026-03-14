@@ -14,6 +14,16 @@ def _assert_std_event_shape(evt: dict):
     assert isinstance(evt.get("payload"), dict)
 
 
+def _recv_matching_events(ws, request_id: str, trace_id: str, max_reads: int = 24):
+    matched = []
+    for _ in range(max_reads):
+        evt = ws.receive_json()
+        _assert_std_event_shape(evt)
+        if evt.get("request_id") == request_id and evt.get("trace_id") == trace_id:
+            matched.append(evt)
+    return matched
+
+
 def test_phase1_retry_timeout_audit_ws_consistency(monkeypatch):
     client = TestClient(server_mod.app)
 
@@ -21,7 +31,6 @@ def test_phase1_retry_timeout_audit_ws_consistency(monkeypatch):
     executor = getattr(getattr(decision, "decision", None), "executor", None)
     assert executor is not None
 
-    # 让执行器本次强制超时失败（保留原方法以便恢复）
     original_execute_once = executor._execute_once
 
     def _always_timeout(_action, timeout_ms):
@@ -33,7 +42,6 @@ def test_phase1_retry_timeout_audit_ws_consistency(monkeypatch):
     trace_id = f"trace-timeout-{uuid.uuid4().hex[:8]}"
 
     with client.websocket_connect("/ws/agent") as ws:
-        # 触发一次带重试的失败
         r = client.post(
             "/api/decision/execute",
             json={
@@ -53,19 +61,13 @@ def test_phase1_retry_timeout_audit_ws_consistency(monkeypatch):
         assert isinstance(body.get("error"), dict)
         assert body["error"].get("code") == "decision_execute_failed"
 
-        got = []
-        for _ in range(6):
-            evt = ws.receive_json()
-            _assert_std_event_shape(evt)
-            if evt.get("request_id") == request_id and evt.get("trace_id") == trace_id:
-                got.append(evt)
+        got = _recv_matching_events(ws, request_id, trace_id, max_reads=16)
 
         event_types = [e["event_type"] for e in got]
         assert "action_started" in event_types
         assert "action_retrying" in event_types
         assert "action_failed" in event_types
 
-    # 审计一致性：应有 failed，且 request_id 对齐
     r_audit = client.get("/api/decision/audit", params={"request_id": request_id, "limit": 20})
     assert r_audit.status_code == 200
     audit_body = r_audit.json()
@@ -81,7 +83,6 @@ def test_phase1_retry_timeout_audit_ws_consistency(monkeypatch):
     assert isinstance(it.get("max_retries"), int)
     assert isinstance(it.get("duration_ms"), (int, float))
 
-    # 恢复，避免影响其他测试
     monkeypatch.setattr(executor, "_execute_once", original_execute_once)
 
 
@@ -92,7 +93,6 @@ def test_phase1_circuit_open_rejected_and_audit_consistency(monkeypatch):
     executor = getattr(getattr(decision, "decision", None), "executor", None)
     assert executor is not None
 
-    # 暂存并修改熔断阈值，快速触发
     old_threshold = executor._circuit_fail_threshold
     old_open_seconds = executor._circuit_open_seconds
     old_execute_once = executor._execute_once
@@ -109,7 +109,6 @@ def test_phase1_circuit_open_rejected_and_audit_consistency(monkeypatch):
     req2 = f"req-circuit-reject-{uuid.uuid4().hex[:8]}"
 
     with client.websocket_connect("/ws/agent") as ws:
-        # 第一次：触发失败并打开熔断
         r1 = client.post(
             "/api/decision/execute",
             json={
@@ -125,17 +124,16 @@ def test_phase1_circuit_open_rejected_and_audit_consistency(monkeypatch):
         assert b1.get("request_id") == req1
         assert isinstance(b1.get("error"), dict)
 
-        events = []
-        for _ in range(6):
-            evt = ws.receive_json()
-            _assert_std_event_shape(evt)
-            events.append(evt)
+        events_req1 = _recv_matching_events(
+            ws,
+            request_id=req1,
+            trace_id=b1.get("trace_id") or req1,
+            max_reads=16,
+        )
+        event_types_1 = [e.get("event_type") for e in events_req1]
+        assert "action_failed" in event_types_1
+        assert "decision_circuit_open" in event_types_1
 
-        event_types = [e.get("event_type") for e in events if e.get("request_id") == req1]
-        assert "action_failed" in event_types
-        assert "decision_circuit_open" in event_types
-
-        # 第二次：直接被熔断拒绝
         r2 = client.post(
             "/api/decision/execute",
             json={
@@ -152,7 +150,6 @@ def test_phase1_circuit_open_rejected_and_audit_consistency(monkeypatch):
         assert isinstance(b2.get("error"), dict)
         assert "circuit_open" in (b2["error"].get("message") or "")
 
-    # 审计：req2 应为 rejected
     r_audit = client.get("/api/decision/audit", params={"request_id": req2, "limit": 20})
     assert r_audit.status_code == 200
     d = r_audit.json()
@@ -163,7 +160,73 @@ def test_phase1_circuit_open_rejected_and_audit_consistency(monkeypatch):
     assert len(rejected) >= 1
     assert all(x.get("request_id") == req2 for x in rejected)
 
-    # 恢复
     executor._circuit_fail_threshold = old_threshold
     executor._circuit_open_seconds = old_open_seconds
     monkeypatch.setattr(executor, "_execute_once", old_execute_once)
+
+
+def test_phase1_retry_event_payload_and_audit_attempts_consistent(monkeypatch):
+    client = TestClient(server_mod.app)
+
+    decision = getattr(server_mod, "controller", None)
+    executor = getattr(getattr(decision, "decision", None), "executor", None)
+    assert executor is not None
+
+    original_execute_once = executor._execute_once
+
+    def _always_fail(_action, timeout_ms):
+        raise RuntimeError(f"forced_retry_fail_timeout_{timeout_ms}")
+
+    monkeypatch.setattr(executor, "_execute_once", _always_fail)
+
+    request_id = f"req-retry-{uuid.uuid4().hex[:8]}"
+    trace_id = f"trace-retry-{uuid.uuid4().hex[:8]}"
+    max_retries = 2
+
+    with client.websocket_connect("/ws/agent") as ws:
+        r = client.post(
+            "/api/decision/execute",
+            json={
+                "request_id": request_id,
+                "trace_id": trace_id,
+                "name": "retry_action",
+                "params": {"k": "v"},
+                "timeout_ms": 111,
+                "max_retries": max_retries,
+            },
+        )
+        assert r.status_code == 200
+        body = r.json()
+        assert body.get("ok") is False
+        assert body.get("request_id") == request_id
+        assert body.get("trace_id") == trace_id
+        assert isinstance(body.get("error"), dict)
+
+        got = _recv_matching_events(ws, request_id, trace_id, max_reads=24)
+        retry_events = [e for e in got if e.get("event_type") == "action_retrying"]
+        failed_events = [e for e in got if e.get("event_type") == "action_failed"]
+
+        assert len(retry_events) == max_retries
+        assert len(failed_events) == 1
+
+        for i, evt in enumerate(retry_events, start=1):
+            payload = evt.get("payload", {})
+            assert payload.get("attempt") == i
+            assert payload.get("max_retries") == max_retries
+            assert isinstance(payload.get("error"), str) and payload["error"]
+
+        last_failed_payload = failed_events[-1].get("payload", {})
+        assert last_failed_payload.get("attempt") == max_retries + 1
+        assert last_failed_payload.get("max_retries") == max_retries
+
+    r_audit = client.get("/api/decision/audit", params={"request_id": request_id, "limit": 20})
+    assert r_audit.status_code == 200
+    audit_body = r_audit.json()
+    assert audit_body.get("ok") is True
+    logs = audit_body.get("logs", [])
+    failed_logs = [x for x in logs if x.get("status") == "failed"]
+    assert len(failed_logs) >= 1
+    # execute 最终 attempts 应等于 max_retries + 1
+    assert failed_logs[0].get("attempts") == max_retries + 1
+
+    monkeypatch.setattr(executor, "_execute_once", original_execute_once)
