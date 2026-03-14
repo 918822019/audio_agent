@@ -259,6 +259,7 @@
 - `audio_agent/api/tune/profile_optimizer.py`
 - `audio_agent/api/tune/tools.py`
 - `audio_agent/api/tune/contracts.py`
+- `audio_agent/api/tune/prompt_parser.py`
 
 `audio_tune.py` 保留为轻路由层，仅做参数接收与响应拼装。
 
@@ -271,16 +272,17 @@
 
 ### 实施清单（可直接转 Issue）
 #### P2-1 模块落地
-- [ ] 抽离 `contracts.py`：请求/响应结构、默认值、常量
-- [ ] 抽离 `llm_adapter.py`：LLM 调用、解析、重试、回退
-- [ ] 抽离 `tools.py`：工具注册与路由执行
-- [ ] 抽离 `profile_optimizer.py`：数值策略与 profile normalize
-- [ ] 抽离 `orchestrator.py`：迭代流程、停止条件、fallback 编排
+- [x] 抽离 `contracts.py`：请求/响应结构、默认值、常量
+- [x] 抽离 `llm_adapter.py`：LLM 调用、解析、重试、回退
+- [x] 抽离 `tools.py`：工具注册与路由执行
+- [x] 抽离 `profile_optimizer.py`：数值策略与 profile normalize
+- [x] 抽离 `orchestrator.py`：迭代流程、停止条件、fallback 编排
+- [x] 抽离 `prompt_parser.py`：关键词风格解析与空输入回退
 
 #### P2-2 路由瘦身与兼容
-- [ ] `audio_tune.py` 仅保留 HTTP 参数解析与 orchestrator 调用
-- [ ] 保持返回字段兼容：`history/actions/tuning_profile/audio_base64`
-- [ ] 保持 direct fallback 行为不变
+- [~] `audio_tune.py` 仅保留 HTTP 参数解析与 orchestrator 调用（已完成主体，仍有少量包装函数可继续下沉）
+- [x] 保持返回字段兼容：`history/actions/tuning_profile/audio_base64`
+- [x] 保持 direct fallback 行为不变
 
 #### P2-3 异常治理
 - [ ] 统一 LLM 异常分类（HTTP/超时/解析失败/限流）
@@ -288,12 +290,40 @@
 - [ ] 增强日志字段，便于回归排查
 
 ### Phase 2 测试检查清单
-- [ ] 单测：LLM adapter 对 fenced JSON / direct JSON / text kv 的解析
-- [ ] 单测：LLM 失败时 numeric fallback 生效
-- [ ] 单测：finish 工具触发提前停止
-- [ ] 单测：max_steps/min_step_ms 行为正确
-- [ ] 契约测试：`/api/audio/tune` 返回字段与旧版本兼容
-- [ ] 回归测试：agent 异常后 direct fallback 不变
+- [~] 单测：LLM adapter 对 fenced JSON / direct JSON / text kv 的解析（当前主要由 `tests/test_audio_tune_upload_api.py` 间接覆盖，建议补模块级单测）
+- [x] 单测：LLM 失败时 numeric fallback 生效
+- [x] 单测：finish 工具触发提前停止
+- [x] 单测：max_steps/min_step_ms 行为正确（集成路径已覆盖）
+- [x] 契约测试：`/api/audio/tune` 返回字段与旧版本兼容
+- [x] 回归测试：agent 异常后 direct fallback 不变
+- [x] 单测：`prompt_parser` 关键词解析与空 prompt 回退（`tests/test_tune_prompt_parser.py`）
+
+### Phase 2 当前进度说明（已更新）
+
+#### 已完成（代码侧）
+1. **工具层独立**
+   - 新增 `audio_agent/api/tune/tools.py`。
+   - 将 `AGENT_TOOLS` 与工具执行逻辑从 `audio_tune.py` 拆出。
+   - `audio_tune.py` / `llm_adapter` 通过注入方式复用工具定义与执行函数。
+
+2. **Prompt 解析层独立**
+   - 新增 `audio_agent/api/tune/prompt_parser.py`。
+   - 将 `_style_from_prompt` 逻辑下沉，统一关键词匹配与 fallback 行为。
+   - `audio_tune.py` 改为调用 `prompt_parser.style_from_prompt`。
+
+3. **路由层进一步瘦身**
+   - `audio_tune.py` 保留路由、参数解析、编排调用与结果组装。
+   - 迭代执行主流程继续由 `orchestrator.run_agent_tuning` 负责。
+
+#### 已完成（测试侧）
+1. 新增 `tests/test_tune_prompt_parser.py`
+   - 覆盖空 prompt fallback（`empty_prompt_fallback`）。
+   - 覆盖关键词命中（`radio_host`）。
+   - 覆盖无关键词回退/弱匹配兼容断言。
+
+#### 尚未完成（Phase 2 收尾）
+1. `llm_adapter` 模块级单测仍待补齐（当前以接口集成为主）。
+2. `audio_tune.py` 中少量仅透传包装函数可继续删除或下沉，进一步贴近“纯路由层”。
 
 ---
 
@@ -494,9 +524,9 @@
 - [x] 异常场景一致性测试通过（retry/timeout/circuit）
 
 ### M2（完成 Phase 2）
-- [ ] `audio_tune.py` 完成模块化拆分
-- [ ] API 契约兼容通过
-- [ ] LLM 回退链路稳定
+- [~] `audio_tune.py` 完成模块化拆分（已完成主体，待进一步去包装函数）
+- [x] API 契约兼容通过
+- [x] LLM 回退链路稳定
 
 ### M2.5（完成 Phase 2.5）
 - [ ] 多目标评分上线并可配置权重
@@ -518,5 +548,5 @@
 
 ## 8. 本文档对应当前“是否立即改代码”的结论
 
-结论：**Phase 1 已完成，建议进入 Phase 2（拆分 `audio_tune`），并在 Phase 2 收尾后立即进入 Phase 2.5（精度优化）。**  
-原因：事件模型、链路 ID、审计字段、错误结构、WS 一致性与异常场景一致性测试均已覆盖，具备进入结构拆分与精度提升阶段的条件。
+结论：**Phase 1 已完成；Phase 2 已进入收尾阶段（主体完成，待清理少量路由包装与补模块级单测）；可并行启动 Phase 2.5 设计与基线评测准备。**  
+原因：工具、prompt 解析、orchestrator、llm/profile/contracts 已完成模块化拆分并落地回归；当前剩余工作主要是工程收口与测试颗粒度提升，不影响进入下一阶段的方案设计。
