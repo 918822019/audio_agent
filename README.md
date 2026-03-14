@@ -1,38 +1,79 @@
-# Reverse Proxy 独立目录说明
+# audio_agent
 
-本目录用于存放“与 audio_agent 业务代码无直接关系”的反向代理配置与脚本，
-避免与主项目源码混放在根目录。
+一个用于音频分析、硬件调试、决策执行与自动调优的项目，包含：
 
-## 建议放入的文件（示例）
+- 硬件抽象层（多后端）
+- 信号分析层（FFT/动态范围/延迟/指标）
+- 决策引擎（规则/策略/执行治理）
+- API 服务与前端控制台
+- 文档与示例脚本
+- 辅助代理与实验脚本（fandai 等）
 
-- Nginx 配置：
-  - `nginx.conf`
-  - `conf.d/*.conf`
-- Caddy 配置：
-  - `Caddyfile`
-- Traefik 配置：
-  - `traefik.yml`
-  - `dynamic/*.yml`
-- 反代容器编排：
-  - `docker-compose.proxy.yml`
-- TLS / 证书脚本（如有）：
-  - `scripts/*.sh`
+---
 
-## 建议目录结构
+## 快速开始
 
-infra/reverse_proxy/
-- README.md
-- nginx/
-  - nginx.conf
-  - conf.d/
-- caddy/
-  - Caddyfile
-- traefik/
-  - traefik.yml
-- scripts/
+安装依赖：
 
-## 迁移建议
+```bash
+pip install -r requirements.txt
+```
 
-1. 先将当前根目录中的反代文件复制到本目录并验证可用。
-2. 验证通过后再删除根目录中的重复文件，避免中断服务。
-3. 在项目主 README 中补充“反代配置位置”说明，减少协作歧义。
+启动后端：
+
+```bash
+uvicorn audio_agent.api.server:app --host 127.0.0.1 --port 9000
+```
+
+访问前端：
+
+- http://127.0.0.1:9000/
+
+---
+
+## 根目录结构（已归类）
+
+详细见：`docs/project_structure.md`
+
+核心目录：
+
+- `audio_agent/`：主业务代码（analysis / decision / hardware / api / app / mcp）
+- `frontend/`：前端页面与脚本
+- `tests/`：测试用例
+- `examples/`：示例脚本
+- `docs/`：MkDocs 文档
+- `docs_sphinx/`：Sphinx 文档
+
+辅助与工具：
+
+- `fandai/`：代理与模型接入相关脚本（独立工具性质）
+- `.github/`：CI 工作流
+- `.idea/`、`.vscode/`：IDE 配置
+
+根级脚本文件：
+
+- `analyze.py`：音频对比调用脚本（独立脚本）
+- `test.py`：接口试验脚本（独立脚本）
+
+---
+
+## 文档入口
+
+- 快速开始：`docs/getting-started.md`
+- 架构说明：`docs/agent_architecture.md`
+- 分析层：`docs/analysis.md`
+- 硬件层：`docs/hardware.md`
+- 决策层：`docs/decision.md`
+- 事件模型：`docs/event_schema.md`
+- 错误码：`docs/error_codes.md`
+- 项目结构归类：`docs/project_structure.md`
+
+---
+
+## 说明
+
+本次仅做“归类与说明整理”，不移动现有文件路径，避免影响：
+
+- import 路径
+- 测试与 CI
+- 外部脚本调用
