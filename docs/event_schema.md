@@ -1,4 +1,4 @@
-# Event Schema（Phase 1/Phase 2）
+# Event Schema（Phase 1/Phase 2/Phase 3）
 
 本文档定义统一事件结构，用于：
 
@@ -186,11 +186,20 @@ fallback 示例：
 
 ---
 
-## 3. 与 Phase 3-1（ContextAwarePolicy）的关系
+## 3. 与 Phase 3 的关系
+
+### 3.1 与 Phase 3-1（ContextAwarePolicy）的关系
 
 - `ContextAwarePolicy`（cooldown / capabilities 过滤 / 冲突消解）属于**决策内部筛选逻辑升级**；
 - 本阶段**未新增事件类型**，也**未改变事件 schema**；
 - 因此 WebSocket/API 事件消费方无需做协议迁移。
+
+### 3.2 与 Phase 3-3（history 语义统一）的关系
+
+- Phase 3-3 将 `DecisionEngine` 的 `context.history` 统一为结构化记录（`timestamp/request_id/trace_id/status/latency_ms/action`）；
+- 这属于**内部执行历史语义收敛**，用于与审计日志对齐；
+- 本阶段同样**未新增事件类型**，也**未修改标准事件字段**；
+- 因此现有事件消费者无需改造。
 
 建议（后续可选增强）：
 
@@ -223,18 +232,18 @@ fallback 示例：
 
 ---
 
-## 6. 与审计日志的映射建议
+## 6. 与审计日志/执行历史的映射建议
 
-建议在审计日志中至少保留：
+建议在审计日志和执行历史中至少保留：
 
 - `request_id`
 - `trace_id`
 - `status`
 - `action`
-- `duration_ms`
+- `duration_ms`（或 history 中的 `latency_ms`）
 - `error`（失败时）
 
-从而实现 “API 返回 -> 审计 -> WS 事件” 三链路按 request_id 关联。
+从而实现 “API 返回 -> 审计 -> history -> WS 事件” 多链路按 request_id 对齐。
 
 ---
 

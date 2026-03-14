@@ -38,7 +38,7 @@
 
 ### Phase 3（策略层升级）
 
-状态：**进行中（P3-1 / P3-2 已完成）**
+状态：**已完成（P3-1 / P3-2 / P3-3）**
 
 已完成（P3-1）：
 
@@ -55,9 +55,16 @@
 - 支持策略参数环境变量：`DECISION_MAX_ACTIONS`、`DECISION_DEFAULT_COOLDOWN_SECONDS`
 - 默认保持 `SimplePolicy`，实现灰度兼容
 
-待完成（P3-3）：
+已完成（P3-3）：
 
-- [ ] 统一 history 时间字段语义（`timestamp`）并增强结构一致性
+- `DecisionEngine.process` 统一写入 history 结构化字段：
+  - `timestamp`（标准时间字段）
+  - `time`（兼容字段）
+  - `request_id` / `trace_id`
+  - `status`（`succeeded` / `failed`）
+  - `latency_ms`
+  - `action`
+- 执行失败分支同样写入 history，保证成功/失败语义一致
 
 ### Phase 2.5（调音 Agent 精度优化）
 
@@ -192,8 +199,8 @@
 ## 4. 当前主要风险点（架构层）
 
 1. `audio_tune.py` 单文件职责过重（编排 + LLM + 工具路由 + profile优化混在一起）。
-2. policy 目前较“静态”，历史与能力约束利用仍可增强（P3-1/P3-2 已完成，P3-3 待收尾）。
-3. 部分观测字段语义可继续统一（例如决策历史的时间字段可结构化）。
+2. policy 目前较“静态”，历史与能力约束利用仍可增强（P3 已完成首轮升级，后续可继续优化策略细粒度行为）。
+3. 部分观测字段语义可继续统一（例如 history 与审计的字段映射仍可进一步标准化）。
 4. API 与 decision 的事件模型还可进一步标准化（便于前端和日志系统消费）。
 
 ---
@@ -421,9 +428,9 @@
 
 #### P3-3 语义修正
 
-- [ ] 修正 `DecisionEngine.process` 中 history 的时间字段语义（记录 timestamp）
-- [ ] history entry 增加 request_id/status/latency_ms（可选）
-- [ ] 保证审计、事件、history 三处语义一致
+- [x] 修正 `DecisionEngine.process` 中 history 的时间字段语义（记录 `timestamp`）
+- [x] history entry 增加 `request_id/status/latency_ms`
+- [x] 保持兼容字段 `time`，并保证失败分支也记录 history
 
 ### Phase 3 测试检查清单
 
@@ -432,6 +439,7 @@
 - [ ] 单测：冲突动作只保留最终动作
 - [x] 回归：默认配置下行为与旧版一致（默认策略未切换）
 - [x] 灰度：策略切换能力与工厂配置测试已覆盖（`tests/test_application_factory_policy_switch.py`）
+- [x] history 结构化语义测试已覆盖（`tests/test_decision_engine_history_semantics.py`）
 
 ---
 
@@ -501,7 +509,7 @@
 - [x] 能力过滤和 cooldown 逻辑已落地
 - [x] 默认策略回归通过（默认仍为 SimplePolicy）
 - [x] 策略灰度与配置化切换完成（环境变量切换）
-- [ ] history 语义统一（P3-3）待完成
+- [x] history 语义统一（P3-3）完成并有测试覆盖
 
 ### M4（持续 Phase 4）
 
@@ -513,5 +521,6 @@
 
 ## 8. 本文档对应当前“是否立即改代码”的结论
 
-结论：**Phase 1 已完成；Phase 2-3（异常治理）已完成，Phase 2 进入最终收尾（主要剩余 llm_adapter 模块级单测）；Phase 3-1/3-2 已完成，下一步建议推进 P3-3（history 语义统一）。**  
-原因：策略能力与灰度开关已具备，默认策略兼容性仍保持；当前主要增量风险集中在 history 语义与观测字段一致性收敛。
+结论：**Phase 1 已完成；Phase 2-3（异常治理）已完成，Phase 2 进入最终收尾（主要剩余 llm_adapter 模块级单测）；Phase 3（P3-1/2/3）已完成。**  
+下一步建议：推进 Phase 2 收尾测试与 Phase 2.5 精度优化。  
+原因：策略能力、灰度开关与 history 语义统一均已落地，当前主要增量价值在调音精度与离线评测护栏。

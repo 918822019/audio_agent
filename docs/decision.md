@@ -62,6 +62,57 @@
 ## `engine.py`
 
 - `DecisionEngine`：组合规则、策略、执行器，并对外提供统一入口
+- 在 Phase 3-3 中，`DecisionEngine.process` 已统一写入结构化 history 记录
+
+### DecisionContext.history 结构化字段（Phase 3-3）
+
+每次动作执行后，`DecisionEngine.process` 会向 `context.history` 追加一条记录。推荐消费以下字段：
+
+- `timestamp`：标准时间戳（秒，float）
+- `time`：兼容时间字段（与 `timestamp` 同值，保留给旧逻辑）
+- `request_id`：请求级 ID（来自 `exec_options.request_id`）
+- `trace_id`：链路级 ID（来自 `exec_options.trace_id`，默认回退 request_id）
+- `status`：执行状态，当前为：
+  - `succeeded`
+  - `failed`
+- `latency_ms`：本次执行耗时（毫秒）
+- `action`：动作摘要（成功时为执行结果 name/params；失败时保留原始 payload）
+
+示例（成功）：
+
+```json
+{
+  "timestamp": 1710000000.123,
+  "time": 1710000000.123,
+  "request_id": "rid-1",
+  "trace_id": "tid-1",
+  "status": "succeeded",
+  "latency_ms": 3.42,
+  "action": {
+    "name": "reduce_gain",
+    "params": {"db": -2}
+  }
+}
+```
+
+示例（失败）：
+
+```json
+{
+  "timestamp": 1710000001.456,
+  "time": 1710000001.456,
+  "request_id": "rid-f",
+  "trace_id": "tid-f",
+  "status": "failed",
+  "latency_ms": 1.08,
+  "action": {
+    "name": "do_fail",
+    "params": {}
+  }
+}
+```
+
+> 说明：失败分支也会落 history，便于和审计日志、事件流做统一排障。
 
 ## 最小示例
 
