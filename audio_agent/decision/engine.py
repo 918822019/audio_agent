@@ -5,6 +5,7 @@ from .actions import ActionExecutor
 from .context import DecisionContext, RuleResult
 from audio_agent.hardware.abstraction import AudioHardwareInterface
 import numpy as np
+import time
 
 
 class DecisionEngine:
@@ -55,13 +56,47 @@ class DecisionEngine:
         if isinstance(context.config, dict):
             exec_options = context.config.get("exec_options", {}) or {}
 
+        request_id = str(exec_options.get("request_id") or "")
+        trace_id = str(exec_options.get("trace_id") or request_id)
+
         results = []
         for a in selected:
             payload = a.action if isinstance(a, RuleResult) else a
-            results.append(self.executor.execute(payload, options=exec_options))
+            started = time.perf_counter()
+            ts_now = time.time()
+            try:
+                res = self.executor.execute(payload, options=exec_options)
+                latency_ms = (time.perf_counter() - started) * 1000.0
+                context.add_history(
+                    {
+                        "timestamp": ts_now,
+                        "time": ts_now,  # backward-compatible
+                        "request_id": request_id,
+                        "trace_id": trace_id,
+                        "status": "succeeded",
+                        "latency_ms": round(float(latency_ms), 2),
+                        "action": {
+                            "name": getattr(res, "name", None),
+                            "params": getattr(res, "params", None),
+                        },
+                    }
+                )
+                results.append(res)
+            except Exception:
+                latency_ms = (time.perf_counter() - started) * 1000.0
+                context.add_history(
+                    {
+                        "timestamp": ts_now,
+                        "time": ts_now,  # backward-compatible
+                        "request_id": request_id,
+                        "trace_id": trace_id,
+                        "status": "failed",
+                        "latency_ms": round(float(latency_ms), 2),
+                        "action": payload if isinstance(payload, dict) else {"name": str(payload)},
+                    }
+                )
+                raise
 
-        for r in results:
-            context.add_history({"action": getattr(r, "name", str(r)), "time": r})
         return results
 
     def tune_audio(self, audio_data: np.ndarray, samplerate: int) -> np.ndarray:
