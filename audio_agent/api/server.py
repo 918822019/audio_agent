@@ -23,6 +23,7 @@ from audio_agent.analysis.dynamics import peak_db, rms_db
 from audio_agent.analysis.metrics import band_levels_db
 from audio_agent.app import create_application
 from audio_agent.api import events as api_events
+from audio_agent.api.tune import llm_adapter
 
 app = FastAPI(title="Audio Agent API")
 logger = logging.getLogger("audio_agent.api.server")
@@ -992,6 +993,118 @@ async def styles_auto_tune_by_prompt(payload: dict | None = None):
             "llm_trace": parsed.get("llm_trace") or [],
         }
     return res
+
+
+@app.post("/api/audio/ab_judge")
+async def audio_ab_judge(payload: dict | None = None):
+    body = payload or {}
+    request_id = str(body.get("request_id") or uuid.uuid4().hex)
+    trace_id = str(body.get("trace_id") or request_id)
+
+    prompt = str(body.get("prompt") or "").strip()
+    before_audio_base64 = str(body.get("before_audio_base64") or "").strip()
+    after_audio_base64 = str(body.get("after_audio_base64") or "").strip()
+    mime_type = str(body.get("mime_type") or "audio/wav").strip()
+    llm_api_key = str(body.get("llm_api_key") or "").strip()
+
+    if not prompt:
+        return _err(
+            "ab_judge_invalid_request",
+            "prompt is required",
+            request_id=request_id,
+            trace_id=trace_id,
+        )
+    if not before_audio_base64 or not after_audio_base64:
+        return _err(
+            "ab_judge_invalid_request",
+            "before_audio_base64 and after_audio_base64 are required",
+            request_id=request_id,
+            trace_id=trace_id,
+        )
+
+    api_events.notify(
+        {
+            "event_type": "ab_judge_started",
+            "request_id": request_id,
+            "trace_id": trace_id,
+            "source": "api.server",
+            "payload": {
+                "mime_type": mime_type,
+                "prompt_len": len(prompt),
+            },
+        }
+    )
+
+    try:
+        judge = llm_adapter.llm_ab_judge_audio_pair(
+            prompt=prompt,
+            before_audio_base64=before_audio_base64,
+            after_audio_base64=after_audio_base64,
+            mime_type=mime_type,
+            api_key_override=llm_api_key or None,
+        )
+
+        winner = str(judge.get("winner") or "tie")
+        confidence = float(judge.get("confidence") or 0.0)
+        reason = str(judge.get("reason") or "")
+        scores = judge.get("scores") or {"before": 0.0, "after": 0.0}
+        elapsed_ms = float(judge.get("elapsed_ms") or 0.0)
+
+        api_events.notify(
+            {
+                "event_type": "ab_judge_completed",
+                "request_id": request_id,
+                "trace_id": trace_id,
+                "source": "api.server",
+                "payload": {
+                    "ok": True,
+                    "winner": winner,
+                    "confidence": confidence,
+                    "elapsed_ms": elapsed_ms,
+                },
+            }
+        )
+
+        return {
+            "ok": True,
+            "request_id": request_id,
+            "trace_id": trace_id,
+            "winner": winner,
+            "confidence": confidence,
+            "reason": reason,
+            "scores": scores,
+            "elapsed_ms": elapsed_ms,
+            "model": judge.get("model"),
+            "api_url": judge.get("api_url"),
+        }
+    except Exception as e:
+        message = str(e)
+        if message.startswith("ab_judge_missing_api_key"):
+            code = "ab_judge_missing_api_key"
+        elif message.startswith("ab_judge_http_error"):
+            code = "ab_judge_http_error"
+        elif message.startswith("ab_judge_network_error"):
+            code = "ab_judge_network_error"
+        elif message.startswith("ab_judge_parse_failed"):
+            code = "ab_judge_parse_failed"
+        else:
+            code = "ab_judge_failed"
+
+        api_events.notify(
+            {
+                "event_type": "ab_judge_completed",
+                "request_id": request_id,
+                "trace_id": trace_id,
+                "source": "api.server",
+                "payload": {
+                    "ok": False,
+                    "error_code": code,
+                    "error": message,
+                },
+            }
+        )
+
+        return _err(code, message, request_id=request_id, trace_id=trace_id)
 
 
 def _evaluate_mic_projection(style_id: str, projected: dict) -> dict:

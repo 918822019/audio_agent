@@ -103,6 +103,32 @@
         <pre id="tune-result"></pre>
       </div>
 
+      <div id="ab-judge" class="card">
+        <h2 class="card-title"><span class="icon">🧪</span><span class="text">AB 听感评测（Gemini 2.5 Pro）</span></h2>
+        <p class="help">上传“调整前/调整后”两段音频，结合 Prompt 让模型判定哪个更符合目标。</p>
+        <hr class="card-divider" />
+        <form id="ab-judge-form">
+          <label>目标 Prompt:
+            <input id="ab-prompt" placeholder="例如：更有御姐气场、低沉稳重、贴耳有掌控力" />
+          </label>
+          <div class="form-row">
+            <label style="flex:1;">调整前音频:
+              <input type="file" id="ab-before-file" accept="audio/*" />
+            </label>
+            <label style="flex:1;">调整后音频:
+              <input type="file" id="ab-after-file" accept="audio/*" />
+            </label>
+          </div>
+          <div class="form-row">
+            <input id="ab-mime-type" class="form-input" value="audio/wav" placeholder="mime_type，例如 audio/wav" />
+            <input id="ab-llm-api-key" class="form-input" type="password" placeholder="可选：评测 API Key（优先于环境变量）" />
+            <button type="submit" id="ab-judge-submit" class="primary-btn">开始 AB 评测</button>
+          </div>
+        </form>
+        <div id="ab-judge-progress" style="display:none;margin-top:8px;">评测中...</div>
+        <div id="ab-judge-result" class="result-card" style="margin-top:8px;"></div>
+      </div>
+
       <div id="live-control" class="card">
         <h2 class="card-title"><span class="icon">📡</span><span class="text">直播小模型实时控制</span></h2>
         <p class="help">启动后端后台循环，周期性采样并进行小步自适应调整（不会替换完整配置）。</p>
@@ -164,6 +190,7 @@
     <script src="/static/audio_tune.js"></script>
     <script src="/static/live_control.js"></script>
     <script src="/static/control_radar.js"></script>
+    <script src="/static/ab_judge.js"></script>
 
     <div id="suggestion-editor" style="display:none;position:fixed;left:50%;top:50%;transform:translate(-50%,-50%);background:#fff;border:1px solid #ccc;padding:12px;z-index:999;max-width:90%;width:720px;box-shadow:0 6px 24px rgba(0,0,0,0.2)">
       <h3>编辑并应用建议的调优配置</h3>
