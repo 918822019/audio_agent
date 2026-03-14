@@ -53,6 +53,14 @@ def _normalize_event(event: Any) -> dict:
         "source": str(source),
         "payload": payload,
     }
+
+    # 兼容旧测试/前端：在顶层补充常见字段（不破坏标准结构）
+    if "action" not in normalized and isinstance(payload.get("action"), dict):
+        normalized["action"] = payload.get("action")
+    for key in ("metrics", "evaluation", "projection", "result", "route", "stage", "fit", "reason", "error"):
+        if key in payload and key not in normalized:
+            normalized[key] = payload[key]
+
     return normalized
 
 
@@ -105,9 +113,17 @@ def notify(event: Any) -> None:
         except Exception:
             pass
 
+    # 关键修复：无运行循环时，启动临时线程事件循环，确保通知可达
+    def _run_in_thread():
+        try:
+            asyncio.run(broadcast(event))
+        except Exception:
+            pass
+
     try:
-        loop = asyncio.get_event_loop()
-        if loop.is_running():
-            loop.create_task(broadcast(event))
+        import threading
+
+        t = threading.Thread(target=_run_in_thread, daemon=True)
+        t.start()
     except Exception:
         pass
