@@ -2,9 +2,9 @@
 
 ## Phase 2（收尾）
 
-- [P0] [ ] llm_adapter 模块级单测：覆盖 fenced JSON / direct JSON / text KV / 非 JSON 回退
-- [P1] [ ] orchestrator 边界单测：停止条件、max_steps、min_step_ms、错误透传
-- [P1] [ ] profile_optimizer 边界单测：步长边界、越界保护、normalize 行为
+- [P0] [x] llm_adapter 模块级单测：覆盖 fenced JSON / direct JSON / text KV / 非 JSON 回退
+- [P1] [x] orchestrator 边界单测：停止条件、max_steps、min_step_ms、错误透传
+- [P1] [x] profile_optimizer 边界单测：步长边界、越界保护、normalize 行为
 
 ## Phase 2.5（调音 Agent 精度优化）
 

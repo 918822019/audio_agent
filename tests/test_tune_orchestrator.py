@@ -1,0 +1,225 @@
+import time
+import numpy as np
+
+from audio_agent.api.tune import orchestrator
+
+
+def _mk_emit_recorder():
+    events = []
+
+    def _emit_event_fn(**kwargs):
+        events.append(kwargs)
+
+    return events, _emit_event_fn
+
+
+def test_orchestrator_stops_on_fit_good_immediately():
+    audio = np.zeros(800, dtype=np.float64)
+    samplerate = 16000
+
+    events, emit_fn = _mk_emit_recorder()
+
+    def apply_profile_fn(x, profile):
+        return np.asarray(x, dtype=np.float64)
+
+    def extract_features_fn(applied, sr):
+        _ = applied, sr
+        return {"avg_rms_db": -47.0, "peak_db": -20.0, "dynamic_span_db": 10.0, "bands": {}}
+
+    def evaluate_step_fn(features, target):
+        _ = features, target
+        return {"fit": "good", "error_db": 0.0, "message": "ok"}
+
+    def numeric_step_fn(profile, features, target):
+        _ = features, target
+        out = dict(profile)
+        out["gain_db"] = float(out.get("gain_db", 0.0)) + 1.0
+        return out
+
+    def llm_step_fn(**kwargs):
+        _ = kwargs
+        raise AssertionError("fit 已 good，不应调用 llm_step_fn")
+
+    out = orchestrator.run_agent_tuning(
+        audio_data=audio,
+        samplerate=samplerate,
+        style_id="natural_chat",
+        target_center=-47.0,
+        max_steps=5,
+        min_step_ms=0,
+        use_llm=False,
+        request_api_key="",
+        request_id="rid-1",
+        trace_id="tid-1",
+        filename="demo.wav",
+        apply_profile_fn=apply_profile_fn,
+        extract_features_fn=extract_features_fn,
+        evaluate_step_fn=evaluate_step_fn,
+        numeric_step_fn=numeric_step_fn,
+        llm_step_fn=llm_step_fn,
+        default_profile_fn=lambda: {"gain_db": 0.0},
+        emit_event_fn=emit_fn,
+    )
+
+    assert len(out["history"]) == 1
+    assert out["actions"][-1]["action"] == "stop_fit_good"
+    assert out["final_evaluation"]["fit"] == "good"
+    assert any(e.get("event_type") == "upload_tune_started" for e in events)
+    assert any(e.get("event_type") == "upload_tune_step" for e in events)
+    assert any(e.get("event_type") == "upload_tune_completed" for e in events)
+
+
+def test_orchestrator_max_steps_is_clamped_to_12_and_runs():
+    audio = np.ones(400, dtype=np.float64) * 0.01
+    samplerate = 16000
+
+    events, emit_fn = _mk_emit_recorder()
+
+    def apply_profile_fn(x, profile):
+        gain = float(profile.get("gain_db", 0.0))
+        return np.asarray(x, dtype=np.float64) * (1.0 + gain * 0.0)
+
+    def extract_features_fn(applied, sr):
+        _ = applied, sr
+        return {"avg_rms_db": -60.0, "peak_db": -30.0, "dynamic_span_db": 12.0, "bands": {}}
+
+    def evaluate_step_fn(features, target):
+        _ = features, target
+        return {"fit": "bad", "error_db": 10.0, "message": "still bad"}
+
+    def numeric_step_fn(profile, features, target):
+        _ = features, target
+        out = dict(profile)
+        out["gain_db"] = float(out.get("gain_db", 0.0)) + 0.5
+        return out
+
+    out = orchestrator.run_agent_tuning(
+        audio_data=audio,
+        samplerate=samplerate,
+        style_id="natural_chat",
+        target_center=-47.0,
+        max_steps=99,  # 应被 clamp 到 12
+        min_step_ms=0,
+        use_llm=False,
+        request_api_key="",
+        request_id="rid-2",
+        trace_id="tid-2",
+        filename="demo.wav",
+        apply_profile_fn=apply_profile_fn,
+        extract_features_fn=extract_features_fn,
+        evaluate_step_fn=evaluate_step_fn,
+        numeric_step_fn=numeric_step_fn,
+        llm_step_fn=lambda **kwargs: {"next_profile": kwargs["profile"], "thought": "", "llm_used": False},
+        default_profile_fn=lambda: {"gain_db": 0.0},
+        emit_event_fn=emit_fn,
+    )
+
+    assert out["steps"] == 12
+    assert len(out["history"]) == 12
+
+
+def test_orchestrator_respects_min_step_ms():
+    audio = np.zeros(320, dtype=np.float64)
+    samplerate = 16000
+
+    def apply_profile_fn(x, profile):
+        _ = profile
+        return np.asarray(x, dtype=np.float64)
+
+    def extract_features_fn(applied, sr):
+        _ = applied, sr
+        return {"avg_rms_db": -55.0, "peak_db": -25.0, "dynamic_span_db": 10.0, "bands": {}}
+
+    def evaluate_step_fn(features, target):
+        _ = features, target
+        return {"fit": "bad", "error_db": 6.0, "message": "need tune"}
+
+    def numeric_step_fn(profile, features, target):
+        _ = features, target
+        out = dict(profile)
+        out["gain_db"] = float(out.get("gain_db", 0.0)) + 1.0
+        return out
+
+    started = time.perf_counter()
+    out = orchestrator.run_agent_tuning(
+        audio_data=audio,
+        samplerate=samplerate,
+        style_id="natural_chat",
+        target_center=-47.0,
+        max_steps=1,
+        min_step_ms=120,
+        use_llm=False,
+        request_api_key="",
+        request_id="rid-3",
+        trace_id="tid-3",
+        filename="demo.wav",
+        apply_profile_fn=apply_profile_fn,
+        extract_features_fn=extract_features_fn,
+        evaluate_step_fn=evaluate_step_fn,
+        numeric_step_fn=numeric_step_fn,
+        llm_step_fn=lambda **kwargs: {"next_profile": kwargs["profile"], "thought": "", "llm_used": False},
+        default_profile_fn=lambda: {"gain_db": 0.0},
+        emit_event_fn=lambda **kwargs: None,
+    )
+    elapsed_ms = (time.perf_counter() - started) * 1000.0
+
+    assert len(out["history"]) == 1
+    assert out["history"][0]["step_elapsed_ms"] >= 120.0
+    assert elapsed_ms >= 100.0  # 给测试环境一点容差
+
+
+def test_orchestrator_propagates_error_code_from_llm_step():
+    audio = np.zeros(640, dtype=np.float64)
+    samplerate = 16000
+    events, emit_fn = _mk_emit_recorder()
+
+    def apply_profile_fn(x, profile):
+        _ = profile
+        return np.asarray(x, dtype=np.float64)
+
+    def extract_features_fn(applied, sr):
+        _ = applied, sr
+        return {"avg_rms_db": -58.0, "peak_db": -26.0, "dynamic_span_db": 11.0, "bands": {}}
+
+    def evaluate_step_fn(features, target):
+        _ = features, target
+        return {"fit": "warn", "error_db": 3.0, "message": "warn"}
+
+    def llm_step_fn(**kwargs):
+        profile = dict(kwargs["profile"])
+        profile["gain_db"] = float(profile.get("gain_db", 0.0)) + 1.0
+        return {
+            "next_profile": profile,
+            "thought": "fallback numeric",
+            "llm_used": False,
+            "tool_name": "numeric",
+            "tool_args": {},
+            "error_code": "llm_parse_failed",
+        }
+
+    out = orchestrator.run_agent_tuning(
+        audio_data=audio,
+        samplerate=samplerate,
+        style_id="natural_chat",
+        target_center=-47.0,
+        max_steps=1,
+        min_step_ms=0,
+        use_llm=True,
+        request_api_key="dummy",
+        request_id="rid-4",
+        trace_id="tid-4",
+        filename="demo.wav",
+        apply_profile_fn=apply_profile_fn,
+        extract_features_fn=extract_features_fn,
+        evaluate_step_fn=evaluate_step_fn,
+        numeric_step_fn=lambda p, f, t: p,
+        llm_step_fn=llm_step_fn,
+        default_profile_fn=lambda: {"gain_db": 0.0},
+        emit_event_fn=emit_fn,
+    )
+
+    assert len(out["actions"]) >= 1
+    assert out["actions"][0].get("error_code") == "llm_parse_failed"
+    step_events = [e for e in events if e.get("event_type") == "upload_tune_step"]
+    assert len(step_events) >= 1
+    assert step_events[0].get("payload", {}).get("error_code") == "llm_parse_failed"
