@@ -544,3 +544,24 @@ def test_audio_tune_agent_old_format_compat_no_tool_field(monkeypatch):
     action_entry = next((a for a in payload.get("actions", []) if a["step"] == 1), None)
     if action_entry:
         assert action_entry.get("tool") == "adjust_all"
+
+
+def test_audio_tune_request_id_and_trace_id_passthrough():
+    wav_bytes = _make_test_wav_bytes()
+
+    response = client.post(
+        "/api/audio/tune",
+        files={"file": ("demo.wav", wav_bytes, "audio/wav")},
+        data={
+            "mode": "agent",
+            "max_steps": "2",
+            "request_id": "req-audio-001",
+            "trace_id": "trace-audio-001",
+        },
+    )
+
+    assert response.status_code == 200
+    payload = response.json()
+    assert payload["ok"] is True
+    assert payload.get("request_id") == "req-audio-001"
+    assert payload.get("trace_id") == "trace-audio-001"
