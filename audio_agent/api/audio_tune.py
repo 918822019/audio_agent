@@ -10,14 +10,13 @@ import urllib.error
 import logging
 import random
 import socket
+import uuid
 
 try:
-    # 优先直接从模块导入函数，避免包级导出导致的属性缺失
     from audio_agent.decision.engine import tune_audio as _imported_tune_audio
 
     tune_audio_fn: Callable[[np.ndarray, int], np.ndarray] | None = _imported_tune_audio
 except Exception:
-    # 回退到包导入（兼容旧用法）
     from audio_agent.decision import engine
 
     tune_audio_fn = cast(
@@ -90,6 +89,30 @@ _STYLE_PROMPT_HINTS: dict[str, dict[str, Any]] = {
 }
 
 
+def _emit_tune_event(
+    *,
+    event_type: str,
+    request_id: str,
+    trace_id: str,
+    payload: dict[str, Any],
+    source: str = "api.audio_tune",
+) -> None:
+    if api_events is None:
+        return
+    try:
+        api_events.notify(
+            {
+                "event_type": event_type,
+                "request_id": request_id,
+                "trace_id": trace_id,
+                "source": source,
+                "payload": payload,
+            }
+        )
+    except Exception:
+        pass
+
+
 def _maybe_load_env_file() -> None:
     if os.environ.get("LLM_API_KEY") or os.environ.get("OPENAI_API_KEY"):
         return
@@ -159,7 +182,6 @@ def _extract_first_json_object(text: str) -> str | None:
 
 
 def _extract_last_json_object(text: str) -> str | None:
-    """从末尾反向搜索最后一个完整 JSON 对象，适用于先推理后输出 JSON 的思维链模型。"""
     depth = 0
     end = -1
     in_string = False
@@ -167,7 +189,6 @@ def _extract_last_json_object(text: str) -> str | None:
 
     for idx in range(len(text) - 1, -1, -1):
         ch = text[idx]
-        # 简化逆扫描：不跟踪字符串内部（对于标准 JSON key/value 够用）
         if ch == "}" and not in_string:
             if depth == 0:
                 end = idx
@@ -183,7 +204,6 @@ def _extract_last_json_object(text: str) -> str | None:
                             return candidate
                     except Exception:
                         pass
-                    # reset and keep scanning
                     end = -1
     return None
 
@@ -210,7 +230,6 @@ def _parse_llm_json_object(content: str) -> dict[str, Any]:
 
         extracted = _extract_first_json_object(candidate)
         if not extracted:
-            # 推理型模型可能在末尾输出 JSON，反向搜索
             extracted = _extract_last_json_object(candidate)
         if not extracted:
             continue
@@ -636,7 +655,6 @@ def _step_agent_profile(
     return _normalize_agent_profile(next_profile)
 
 
-# ── 多工具 ReAct：工具注册表 ──────────────────────────────────────────
 AGENT_TOOLS: dict[str, dict[str, Any]] = {
     "adjust_gain": {
         "description": "仅调整增益（音量）。当响度偏差为主要问题时选择。",
@@ -692,7 +710,6 @@ def _execute_tool(
     args: dict[str, Any],
     profile: dict[str, float],
 ) -> dict[str, float]:
-    """将工具参数合并到 profile 并返回归一化后的新 profile。"""
     next_profile = dict(profile)
     for key in _TOOL_PROFILE_KEYS.get(tool_name, []):
         if key in args:
@@ -711,16 +728,6 @@ def _llm_step_agent_profile(
     history: list[dict[str, Any]],
     api_key_override: str | None = None,
 ) -> dict[str, Any]:
-    """调用 LLM 做多工具 ReAct 推理，返回下一步 profile 和思考过程。
-
-    Returns dict with keys:
-      - next_profile: dict[str, float]
-      - thought: str  (LLM 推理过程)
-      - tool_name: str (所选工具名)
-      - tool_args: dict (工具参数)
-      - llm_used: bool (是否成功使用了 LLM)
-      - elapsed_ms: float
-    """
     _maybe_load_env_file()
     model_name = os.environ.get("LLM_MODEL", "gpt-4o-mini")
     api_key = (
@@ -744,7 +751,6 @@ def _llm_step_agent_profile(
             "elapsed_ms": 0.0,
         }
 
-    # 构建历史摘要（最近 3 步）
     recent = history[-3:] if len(history) > 3 else history
     history_summary = []
     for h in recent:
@@ -758,7 +764,6 @@ def _llm_step_agent_profile(
             }
         )
 
-    # 构建 bands 摘要（过滤掉 -inf）
     bands_info = {}
     raw_bands = features.get("bands", {})
     if isinstance(raw_bands, dict):
@@ -815,7 +820,6 @@ def _llm_step_agent_profile(
     started = time.perf_counter()
     response_text = ""
     content = ""
-    # 重试参数（可通过环境变量配置）
     max_retries = int(os.environ.get("LLM_MAX_RETRIES", "3"))
     backoff_base = float(os.environ.get("LLM_RETRY_BACKOFF_BASE", "0.8"))
     max_backoff = float(os.environ.get("LLM_RETRY_MAX_BACKOFF", "10.0"))
@@ -834,7 +838,6 @@ def _llm_step_agent_profile(
                     response_text = resp.read().decode("utf-8", errors="replace")
                 break
             except urllib.error.HTTPError as he:
-                # Handle rate limiting (429) with exponential backoff + jitter
                 code = getattr(he, "code", None)
                 if code == 429 and attempt < max_retries:
                     wait = min(backoff_base * (2 ** (attempt - 1)), max_backoff)
@@ -842,7 +845,6 @@ def _llm_step_agent_profile(
                     logger.info("llm_rate_limited attempt=%d wait=%.2f", attempt, wait)
                     time.sleep(wait)
                     continue
-                # For other HTTP errors or exhausted retries, re-raise to outer handler
                 raise
             except (urllib.error.URLError, socket.timeout) as neterr:
                 if attempt < max_retries:
@@ -867,12 +869,10 @@ def _llm_step_agent_profile(
             if not parsed:
                 raise ValueError("llm_content_not_json_object")
         thought = str(parsed.get("thought") or "LLM 未返回推理过程")
-        # ── 多工具路由 ────────────────────────────────────────────
         tool_name = str(parsed.get("tool") or "").strip()
         tool_args = parsed.get("args") or {}
         if not isinstance(tool_args, dict):
             tool_args = {}
-        # 向下兼容：旧格式（无 tool 字段）有 profile key 时映射为 adjust_all
         if tool_name not in AGENT_TOOLS:
             old_keys = {
                 "gain_db",
@@ -950,8 +950,12 @@ def audio_tune_endpoint(
     prompt: str = Form(""),
     use_llm: str = Form("true"),
     llm_api_key: str = Form(""),
+    request_id: str = Form(""),
+    trace_id: str = Form(""),
 ):
-    # 保存临时文件
+    req_id = str(request_id or uuid.uuid4().hex)
+    trc_id = str(trace_id or req_id)
+
     filename = file.filename or "upload.wav"
     suffix = os.path.splitext(filename)[-1]
     with tempfile.NamedTemporaryFile(delete=False, suffix=suffix) as tmp_in:
@@ -974,7 +978,9 @@ def audio_tune_endpoint(
                 requested_mode,
             )
         logger.info(
-            "audio_tune_request requested_mode=%s resolved_mode=%s file=%s samplerate=%s samples=%s",
+            "audio_tune_request request_id=%s trace_id=%s requested_mode=%s resolved_mode=%s file=%s samplerate=%s samples=%s",
+            req_id,
+            trc_id,
             requested_mode,
             resolved_mode,
             filename,
@@ -982,7 +988,6 @@ def audio_tune_endpoint(
             int(np.asarray(audio_data).size),
         )
 
-        # 如果请求 agent 模式，使用迭代流程根据音频特征自动调参
         if resolved_mode == "agent":
             try:
                 steps = max(1, min(12, int(max_steps)))
@@ -1001,7 +1006,8 @@ def audio_tune_endpoint(
                 style_id = str(parsed.get("style_id") or "natural_chat")
                 target_center = float(_STYLE_TARGET_CENTER_DB.get(style_id, -47.0))
                 logger.info(
-                    "audio_tune_agent_prompt style=%s reason=%s confidence=%s use_llm=%s prompt_len=%s prompt=%s",
+                    "audio_tune_agent_prompt request_id=%s style=%s reason=%s confidence=%s use_llm=%s prompt_len=%s prompt=%s",
+                    req_id,
                     style_id,
                     parsed.get("reason"),
                     parsed.get("confidence"),
@@ -1020,17 +1026,18 @@ def audio_tune_endpoint(
                 )
                 started_at = time.perf_counter()
 
-                if api_events is not None:
-                    api_events.notify(
-                        {
-                            "type": "upload_tune_started",
-                            "mode": "agent",
-                            "filename": filename,
-                            "max_steps": steps,
-                            "samplerate": int(samplerate),
-                            "samples": int(np.asarray(audio_data).size),
-                        }
-                    )
+                _emit_tune_event(
+                    event_type="upload_tune_started",
+                    request_id=req_id,
+                    trace_id=trc_id,
+                    payload={
+                        "mode": "agent",
+                        "filename": filename,
+                        "max_steps": steps,
+                        "samplerate": int(samplerate),
+                        "samples": int(np.asarray(audio_data).size),
+                    },
+                )
 
                 for step in range(1, steps + 1):
                     step_started_at = time.perf_counter()
@@ -1053,7 +1060,8 @@ def audio_tune_endpoint(
                         }
                     )
                     logger.info(
-                        "audio_tune_agent_step step=%s fit=%s error_db=%s gain_db=%.2f ratio=%.2f threshold_db=%.2f",
+                        "audio_tune_agent_step request_id=%s step=%s fit=%s error_db=%s gain_db=%.2f ratio=%.2f threshold_db=%.2f",
+                        req_id,
                         step,
                         evaluation.get("fit"),
                         evaluation.get("error_db"),
@@ -1084,26 +1092,27 @@ def audio_tune_endpoint(
                             ) * 1000.0
                         history[-1]["step_elapsed_ms"] = round(step_elapsed_ms, 2)
                         history[-1]["thought"] = step_thought
-                        if api_events is not None:
-                            api_events.notify(
-                                {
-                                    "type": "upload_tune_step",
-                                    "step": step,
-                                    "action": action_name,
-                                    "fit": evaluation.get("fit"),
-                                    "error_db": evaluation.get("error_db"),
-                                    "thought": step_thought,
-                                    "step_elapsed_ms": round(step_elapsed_ms, 2),
-                                }
-                            )
+                        _emit_tune_event(
+                            event_type="upload_tune_step",
+                            request_id=req_id,
+                            trace_id=trc_id,
+                            payload={
+                                "step": step,
+                                "action": action_name,
+                                "fit": evaluation.get("fit"),
+                                "error_db": evaluation.get("error_db"),
+                                "thought": step_thought,
+                                "step_elapsed_ms": round(step_elapsed_ms, 2),
+                            },
+                        )
                         logger.info(
-                            "audio_tune_agent_stop reason=fit_reached step=%s error_db=%s",
+                            "audio_tune_agent_stop request_id=%s reason=fit_reached step=%s error_db=%s",
+                            req_id,
                             step,
                             evaluation.get("error_db"),
                         )
                         break
 
-                    # ReAct: 调用 LLM 或数值公式决策下一步
                     if use_llm_flag:
                         llm_result = _llm_step_agent_profile(
                             profile,
@@ -1133,7 +1142,6 @@ def audio_tune_endpoint(
                     history[-1]["thought"] = step_thought
                     history[-1]["llm_used"] = step_llm_used
 
-                    # LLM 主动调用 finish 工具 → 提前终止
                     if use_llm_flag and llm_tool_name == "finish":
                         action_name = "stop_llm_finish"
                         actions.append(
@@ -1158,20 +1166,22 @@ def audio_tune_endpoint(
                             ) * 1000.0
                         history[-1]["step_elapsed_ms"] = round(step_elapsed_ms, 2)
                         history[-1]["thought"] = step_thought
-                        if api_events is not None:
-                            api_events.notify(
-                                {
-                                    "type": "upload_tune_step",
-                                    "step": step,
-                                    "action": action_name,
-                                    "fit": evaluation.get("fit"),
-                                    "error_db": evaluation.get("error_db"),
-                                    "thought": step_thought,
-                                    "step_elapsed_ms": round(step_elapsed_ms, 2),
-                                }
-                            )
+                        _emit_tune_event(
+                            event_type="upload_tune_step",
+                            request_id=req_id,
+                            trace_id=trc_id,
+                            payload={
+                                "step": step,
+                                "action": action_name,
+                                "fit": evaluation.get("fit"),
+                                "error_db": evaluation.get("error_db"),
+                                "thought": step_thought,
+                                "step_elapsed_ms": round(step_elapsed_ms, 2),
+                            },
+                        )
                         logger.info(
-                            "audio_tune_agent_stop reason=llm_finish step=%s error_db=%s",
+                            "audio_tune_agent_stop request_id=%s reason=llm_finish step=%s error_db=%s",
+                            req_id,
                             step,
                             evaluation.get("error_db"),
                         )
@@ -1203,20 +1213,22 @@ def audio_tune_endpoint(
                                 time.perf_counter() - step_started_at
                             ) * 1000.0
                         history[-1]["step_elapsed_ms"] = round(step_elapsed_ms, 2)
-                        if api_events is not None:
-                            api_events.notify(
-                                {
-                                    "type": "upload_tune_step",
-                                    "step": step,
-                                    "action": action_name,
-                                    "fit": evaluation.get("fit"),
-                                    "error_db": evaluation.get("error_db"),
-                                    "thought": step_thought,
-                                    "step_elapsed_ms": round(step_elapsed_ms, 2),
-                                }
-                            )
+                        _emit_tune_event(
+                            event_type="upload_tune_step",
+                            request_id=req_id,
+                            trace_id=trc_id,
+                            payload={
+                                "step": step,
+                                "action": action_name,
+                                "fit": evaluation.get("fit"),
+                                "error_db": evaluation.get("error_db"),
+                                "thought": step_thought,
+                                "step_elapsed_ms": round(step_elapsed_ms, 2),
+                            },
+                        )
                         logger.info(
-                            "audio_tune_agent_stop reason=%s step=%s error_db=%s",
+                            "audio_tune_agent_stop request_id=%s reason=%s step=%s error_db=%s",
+                            req_id,
                             action_name,
                             step,
                             evaluation.get("error_db"),
@@ -1247,19 +1259,20 @@ def audio_tune_endpoint(
                         ) * 1000.0
                     history[-1]["step_elapsed_ms"] = round(step_elapsed_ms, 2)
 
-                    if api_events is not None:
-                        api_events.notify(
-                            {
-                                "type": "upload_tune_step",
-                                "step": step,
-                                "action": action_name,
-                                "fit": evaluation.get("fit"),
-                                "error_db": evaluation.get("error_db"),
-                                "thought": step_thought,
-                                "llm_used": step_llm_used,
-                                "step_elapsed_ms": round(step_elapsed_ms, 2),
-                            }
-                        )
+                    _emit_tune_event(
+                        event_type="upload_tune_step",
+                        request_id=req_id,
+                        trace_id=trc_id,
+                        payload={
+                            "step": step,
+                            "action": action_name,
+                            "fit": evaluation.get("fit"),
+                            "error_db": evaluation.get("error_db"),
+                            "thought": step_thought,
+                            "llm_used": step_llm_used,
+                            "step_elapsed_ms": round(step_elapsed_ms, 2),
+                        },
+                    )
 
                 with tempfile.NamedTemporaryFile(
                     delete=False,
@@ -1289,21 +1302,23 @@ def audio_tune_endpoint(
                     ),
                 }
                 total_elapsed_ms = (time.perf_counter() - started_at) * 1000.0
-                if api_events is not None:
-                    api_events.notify(
-                        {
-                            "type": "upload_tune_completed",
-                            "steps": len(history),
-                            "fit": (
-                                final_evaluation.get("fit")
-                                if final_evaluation
-                                else None
-                            ),
-                            "total_elapsed_ms": round(total_elapsed_ms, 2),
-                        }
-                    )
+                _emit_tune_event(
+                    event_type="upload_tune_completed",
+                    request_id=req_id,
+                    trace_id=trc_id,
+                    payload={
+                        "steps": len(history),
+                        "fit": (
+                            final_evaluation.get("fit")
+                            if final_evaluation
+                            else None
+                        ),
+                        "total_elapsed_ms": round(total_elapsed_ms, 2),
+                    },
+                )
                 logger.info(
-                    "audio_tune_agent_done style=%s steps=%s fit=%s total_elapsed_ms=%.2f",
+                    "audio_tune_agent_done request_id=%s style=%s steps=%s fit=%s total_elapsed_ms=%.2f",
+                    req_id,
                     style_id,
                     len(history),
                     final_evaluation.get("fit") if final_evaluation else None,
@@ -1311,6 +1326,8 @@ def audio_tune_endpoint(
                 )
                 return {
                     "ok": True,
+                    "request_id": req_id,
+                    "trace_id": trc_id,
                     "mode": "agent",
                     "style_id": style_id,
                     "target_center_db": target_center,
@@ -1340,15 +1357,14 @@ def audio_tune_endpoint(
                     "audio_base64": base64.b64encode(result).decode("ascii"),
                 }
             except Exception as agent_exc:
-                # agent 流程出错，回退到 direct 模式
                 logger.warning(
-                    "audio_tune_agent_error fallback=direct file=%s error=%s",
+                    "audio_tune_agent_error request_id=%s fallback=direct file=%s error=%s",
+                    req_id,
                     filename,
                     agent_exc,
                 )
                 resolved_mode = "direct"
 
-        # direct 回退分支 —— agent 失败后走这里
         if resolved_mode == "direct":
             fallback_error = str(locals().get("agent_exc", "unknown"))
             if tune_audio_fn is not None:
@@ -1369,8 +1385,21 @@ def audio_tune_endpoint(
             os.remove(tmp_out_path)
 
             direct_features = _extract_audio_features(applied, samplerate)
+            _emit_tune_event(
+                event_type="upload_tune_completed",
+                request_id=req_id,
+                trace_id=trc_id,
+                payload={
+                    "steps": 0,
+                    "fit": "warn",
+                    "fallback": True,
+                    "fallback_reason": f"agent 异常，已回退到 direct 模式: {fallback_error}",
+                },
+            )
             return {
                 "ok": True,
+                "request_id": req_id,
+                "trace_id": trc_id,
                 "mode": "direct",
                 "fallback": True,
                 "fallback_reason": f"agent 异常，已回退到 direct 模式: {fallback_error}",
@@ -1385,7 +1414,8 @@ def audio_tune_endpoint(
 
     except Exception as e:
         logger.exception(
-            "audio_tune_failed file=%s mode=%s error=%s",
+            "audio_tune_failed request_id=%s file=%s mode=%s error=%s",
+            req_id,
             filename,
             resolved_mode if "resolved_mode" in locals() else mode,
             e,
@@ -1394,4 +1424,4 @@ def audio_tune_endpoint(
             os.remove(tmp_in_path)
         except Exception:
             pass
-        return {"error": str(e)}
+        return {"error": str(e), "request_id": req_id, "trace_id": trc_id}

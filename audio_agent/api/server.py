@@ -1,5 +1,6 @@
 import asyncio
 import time
+import uuid
 from typing import Any
 import logging
 
@@ -601,8 +602,12 @@ async def decision_execute(action: dict):
             return {"ok": False, "error": "executor not available"}
 
         req = action if isinstance(action, dict) else {}
+        request_id = str(req.get("request_id") or uuid.uuid4().hex)
+        trace_id = str(req.get("trace_id") or request_id)
+
         options = {
-            "request_id": req.get("request_id"),
+            "request_id": request_id,
+            "trace_id": trace_id,
             "timeout_ms": req.get("timeout_ms"),
             "max_retries": req.get("max_retries"),
             "idempotency_key": req.get("idempotency_key"),
@@ -619,6 +624,8 @@ async def decision_execute(action: dict):
                     per_item_opts["idempotency_key"] = item.get("idempotency_key")
                 if item.get("request_id"):
                     per_item_opts["request_id"] = item.get("request_id")
+                if item.get("trace_id"):
+                    per_item_opts["trace_id"] = item.get("trace_id")
                 try:
                     res = executor.execute(item, options=per_item_opts)
                     results.append(
@@ -638,13 +645,20 @@ async def decision_execute(action: dict):
             return {
                 "ok": success_count == len(results),
                 "partial": success_count != len(results),
+                "request_id": request_id,
+                "trace_id": trace_id,
                 "results": results,
                 "summary": {"total": len(results), "succeeded": success_count, "failed": len(results) - success_count},
             }
 
         payload = req.get("action") if isinstance(req.get("action"), dict) else req
         res = executor.execute(payload, options=options)
-        return {"ok": True, "result": {"name": getattr(res, "name", None), "params": getattr(res, "params", None)}}
+        return {
+            "ok": True,
+            "request_id": request_id,
+            "trace_id": trace_id,
+            "result": {"name": getattr(res, "name", None), "params": getattr(res, "params", None)},
+        }
     except Exception as e:
         return {"ok": False, "error": str(e)}
 
@@ -673,10 +687,17 @@ async def hardware_set_mic_profile(payload: dict | None = None):
         _state["mic_tuning_profile"] = profile
         _record_action("apply_mic_tuning_profile_manual", {"profile": profile})
         try:
+            req_id = str(body.get("request_id") or uuid.uuid4().hex)
+            trace_id = str(body.get("trace_id") or req_id)
             api_events.notify(
                 {
-                    "type": "action_executed",
-                    "action": {"name": "apply_mic_tuning_profile_manual", "params": {"profile": profile}},
+                    "event_type": "action_executed",
+                    "request_id": req_id,
+                    "trace_id": trace_id,
+                    "source": "api.server",
+                    "payload": {
+                        "action": {"name": "apply_mic_tuning_profile_manual", "params": {"profile": profile}},
+                    },
                 }
             )
         except Exception:

@@ -50,9 +50,44 @@ class ActionExecutor:
         return time.time()
 
     def _emit(self, event: Dict[str, Any]) -> None:
+        """统一事件字段并发出。兼容旧字段 type。"""
         try:
-            if self.notifier is not None:
-                self.notifier(event)
+            if self.notifier is None:
+                return
+
+            raw = dict(event or {})
+            event_type = raw.get("event_type") or raw.get("type") or "unknown_event"
+            request_id = str(raw.get("request_id") or uuid.uuid4().hex)
+            trace_id = str(raw.get("trace_id") or request_id)
+            ts = float(raw.get("ts") or self._now())
+            source = str(raw.get("source") or "decision.executor")
+
+            payload = raw.get("payload")
+            if not isinstance(payload, dict):
+                payload = {
+                    k: v
+                    for k, v in raw.items()
+                    if k
+                    not in {
+                        "event_type",
+                        "type",
+                        "request_id",
+                        "trace_id",
+                        "ts",
+                        "source",
+                    }
+                }
+
+            normalized = {
+                "event_type": str(event_type),
+                "type": str(event_type),  # 兼容
+                "request_id": request_id,
+                "trace_id": trace_id,
+                "ts": ts,
+                "source": source,
+                "payload": payload,
+            }
+            self.notifier(normalized)
         except Exception:
             pass
 
@@ -119,13 +154,17 @@ class ActionExecutor:
     def _circuit_is_open(self) -> bool:
         return self._now() < self._circuit_open_until
 
-    def _open_circuit(self) -> None:
+    def _open_circuit(self, *, request_id: str, trace_id: str) -> None:
         self._circuit_open_until = self._now() + self._circuit_open_seconds
         self._emit(
             {
-                "type": "decision_circuit_open",
-                "open_until": self._circuit_open_until,
-                "failures": self._consecutive_failures,
+                "event_type": "decision_circuit_open",
+                "request_id": request_id,
+                "trace_id": trace_id,
+                "payload": {
+                    "open_until": self._circuit_open_until,
+                    "failures": self._consecutive_failures,
+                },
             }
         )
 
@@ -141,10 +180,12 @@ class ActionExecutor:
     def execute(self, action: Dict[str, Any], options: Optional[Dict[str, Any]] = None) -> Action:
         options = options or {}
         request_id = str(options.get("request_id") or uuid.uuid4().hex)
+        trace_id = str(options.get("trace_id") or request_id)
         timeout_ms = max(100, int(options.get("timeout_ms", self.default_timeout_ms)))
         max_retries = max(0, int(options.get("max_retries", self.default_max_retries)))
         idem_key = str(options.get("idempotency_key") or self._stable_hash(action))
 
+        started_at = self._now()
         self._cleanup_idem_cache()
 
         if self._circuit_is_open():
@@ -153,10 +194,12 @@ class ActionExecutor:
                 {
                     "ts": self._now(),
                     "request_id": request_id,
+                    "trace_id": trace_id,
                     "idempotency_key": idem_key,
                     "action": action,
                     "status": "rejected",
                     "reason": err,
+                    "duration_ms": round((self._now() - started_at) * 1000.0, 2),
                 }
             )
             raise RuntimeError(err)
@@ -172,19 +215,24 @@ class ActionExecutor:
                 {
                     "ts": self._now(),
                     "request_id": request_id,
+                    "trace_id": trace_id,
                     "idempotency_key": idem_key,
                     "action": action,
                     "status": "deduplicated",
                     "attempts": 0,
+                    "duration_ms": round((self._now() - started_at) * 1000.0, 2),
                 }
             )
             return result_action
 
         self._emit(
             {
-                "type": "action_started",
+                "event_type": "action_started",
                 "request_id": request_id,
-                "action": {"name": action.get("name"), "params": action.get("params", {})},
+                "trace_id": trace_id,
+                "payload": {
+                    "action": {"name": action.get("name"), "params": action.get("params", {})}
+                },
             }
         )
 
@@ -206,21 +254,26 @@ class ActionExecutor:
                     {
                         "ts": self._now(),
                         "request_id": request_id,
+                        "trace_id": trace_id,
                         "idempotency_key": idem_key,
                         "action": action,
                         "status": "succeeded",
                         "attempts": attempts,
                         "timeout_ms": timeout_ms,
                         "max_retries": max_retries,
+                        "duration_ms": round((self._now() - started_at) * 1000.0, 2),
                     }
                 )
 
                 self._emit(
                     {
-                        "type": "action_executed",
-                        "action": {"name": result.name, "params": result.params},
+                        "event_type": "action_executed",
                         "request_id": request_id,
-                        "attempts": attempts,
+                        "trace_id": trace_id,
+                        "payload": {
+                            "action": {"name": result.name, "params": result.params},
+                            "attempts": attempts,
+                        },
                     }
                 )
                 return result
@@ -230,16 +283,19 @@ class ActionExecutor:
 
                 self._emit(
                     {
-                        "type": "action_retrying" if i < max_retries else "action_failed",
+                        "event_type": "action_retrying" if i < max_retries else "action_failed",
                         "request_id": request_id,
-                        "attempt": attempts,
-                        "max_retries": max_retries,
-                        "error": last_error,
+                        "trace_id": trace_id,
+                        "payload": {
+                            "attempt": attempts,
+                            "max_retries": max_retries,
+                            "error": last_error,
+                        },
                     }
                 )
 
                 if self._consecutive_failures >= self._circuit_fail_threshold:
-                    self._open_circuit()
+                    self._open_circuit(request_id=request_id, trace_id=trace_id)
 
                 if i < max_retries:
                     backoff = min(0.8, 0.1 * (2**i))
@@ -249,6 +305,7 @@ class ActionExecutor:
             {
                 "ts": self._now(),
                 "request_id": request_id,
+                "trace_id": trace_id,
                 "idempotency_key": idem_key,
                 "action": action,
                 "status": "failed",
@@ -256,6 +313,7 @@ class ActionExecutor:
                 "error": last_error,
                 "timeout_ms": timeout_ms,
                 "max_retries": max_retries,
+                "duration_ms": round((self._now() - started_at) * 1000.0, 2),
             }
         )
         raise RuntimeError(last_error or "action_execute_failed")
