@@ -1,4 +1,4 @@
-# Error Codes（Phase 1 收尾）
+# Error Codes（Phase 1/Phase 2）
 
 本文档定义 API 统一错误结构中的 `error.code` 枚举，便于：
 
@@ -60,10 +60,26 @@
 - `mic_profile_apply_failed`
   - 场景：应用麦克风配置失败
 
-## 2.3 audio_tune 相关
+## 2.3 audio_tune 相关（顶层）
 
 - `audio_tune_failed`
   - 场景：音频调优接口顶层异常
+
+## 2.4 audio_tune 相关（迭代内机器可读错误码）
+
+> 以下错误码当前不在顶层 `error.code` 中返回，而是出现在调优迭代结果中：
+>
+> - `actions[*].error_code`
+> - `upload_tune_step` 事件 `payload.error_code`
+
+- `llm_missing_api_key`
+  - 场景：未提供请求级 key 且环境无可用 key，自动回退数值调参
+- `llm_http_error`
+  - 场景：LLM HTTP 调用失败（包含限流重试后失败），自动回退数值调参
+- `llm_parse_failed`
+  - 场景：LLM 返回内容无法解析为可执行参数，自动回退数值调参
+- `llm_exception`
+  - 场景：LLM 调用其他异常，自动回退数值调参
 
 ---
 
@@ -75,13 +91,14 @@
 - `action_execute_failed`
 - `action timeout: ...`
 
-建议后续（Phase 2）进一步统一为结构化错误对象。
+建议后续进一步统一为结构化错误对象。
 
 ---
 
 ## 4. 前端处理建议
 
 - 优先按 `error.code` 分支，不要依赖 `message` 文案
+- 对 `/api/audio/tune`，同时关注 `actions[].error_code`（迭代级机器可读状态）
 - 未识别 code 时走通用错误提示
 - 记录 `request_id` 便于与后端审计/WS 事件对齐
 
@@ -89,7 +106,7 @@
 
 ## 5. 版本约定
 
-- 本文档对应 Phase 1 收尾版本
+- 本文档对应 Phase 1 完成 + Phase 2-3 异常治理完成版本
 - 新增错误码时，需同步更新：
   1) 本文档  
   2) 接口契约测试（至少 1 条）

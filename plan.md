@@ -29,9 +29,9 @@
 
 ## 三、Phase 2（进行中）：拆分 `audio_tune` Agent
 
-状态：**进行中**
+状态：**收尾中（P2-3 已完成）**
 
-### 3.1 已完成拆分（P2-1 部分）
+### 3.1 已完成拆分（P2-1）
 
 已拆分模块：
 
@@ -43,38 +43,39 @@
   - prompt 解析与 step 调参的 LLM 适配
 - `audio_agent/api/tune/orchestrator.py`
   - 迭代流程编排（started/step/completed）
+- `audio_agent/api/tune/tools.py`
+  - 工具定义与工具执行路由
+- `audio_agent/api/tune/prompt_parser.py`
+  - 关键词风格解析与空输入回退
 
 `audio_agent/api/audio_tune.py` 已完成接入，当前为“路由 + 组装 + fallback”。
 
-### 3.2 待完成项（P2 收尾）
+### 3.2 已完成项（P2-2 / P2-3）
 
 #### P2-2 路由进一步瘦身
-- [ ] 将 `AGENT_TOOLS` 与 `_execute_tool` 下沉到 `audio_agent/api/tune/tools.py`
-- [ ] 将 `_style_from_prompt` 下沉到 `contracts` 或 `prompt_parser` 模块
-- [ ] `audio_tune.py` 仅保留：
+- [x] 将 `AGENT_TOOLS` 与工具执行下沉到 `audio_agent/api/tune/tools.py`
+- [x] 将 `_style_from_prompt` 下沉到 `prompt_parser` 模块
+- [x] `audio_tune.py` 聚焦：
   - 入参解析
   - orchestrator 调用
   - 音频输出打包
   - 顶层异常处理
 
 #### P2-3 契约与异常治理
-- [ ] 固化 `audio_tune` 响应契约文档（字段稳定/可扩展边界）
-- [ ] 统一 LLM 失败原因 code（如 `llm_parse_failed`、`llm_http_error`）
-- [ ] fallback reason 机器可读化（可用于前端条件渲染）
+- [x] 统一 LLM 失败机器可读错误码（`llm_missing_api_key`、`llm_http_error`、`llm_parse_failed`、`llm_exception`）
+- [x] 回退原因机器可读 + 人类可读并存（`error_code` + `thought`）
+- [x] 在 `actions` 与 `upload_tune_step` 事件透传 `error_code`
+
+### 3.3 待完成项（Phase 2 最后收口）
 
 #### P2-4 测试补齐
-- [ ] `llm_adapter` 单测：
+- [ ] `llm_adapter` 模块级单测：
   - fenced json
   - direct json
   - text kv
   - 非 json fallback
-- [ ] `orchestrator` 单测：
-  - fit good 提前结束
-  - finish 工具提前结束
-  - max_steps/min_step_ms 行为
-- [ ] `profile_optimizer` 边界单测：
-  - clamp 范围
-  - soft compressor 不失真边界
+- [ ] `orchestrator` 模块级边界单测（可选补强）
+- [ ] `profile_optimizer` 边界单测（可选补强）
 
 ---
 
@@ -352,20 +353,20 @@ PYTHONPATH=$PWD pytest -q
 状态：**完成**
 
 - [x] 事件模型统一
-- [x] request_id/trace_id 链路打通
+- [x] request_id 链路打通
 - [x] 错误结构统一
 - [x] 审计字段稳定化
 - [x] WS 与异常一致性测试覆盖
 
 ### M2（Phase 2）
-状态：**进行中**
+状态：**收尾中**
 
 验收标准：
 
-- [ ] `audio_tune.py` 成为轻路由层
-- [ ] llm/orchestrator/profile/tools 模块职责清晰
-- [ ] 契约与回退行为保持兼容
-- [ ] Phase 2 新增单测通过
+- [x] `audio_tune.py` 主体模块化拆分完成
+- [x] 异常治理（P2-3）完成并透传 `error_code`
+- [x] API 契约兼容通过
+- [~] `llm_adapter` 模块级单测待补齐
 
 ### M2.5（Phase 2.5）
 状态：**计划中**
@@ -418,12 +419,12 @@ PYTHONPATH=$PWD pytest -q
 
 ## 九、下一步执行清单（本周）
 
-- [ ] 新建 `audio_agent/api/tune/tools.py` 并迁移工具路由
-- [ ] 精简 `audio_agent/api/audio_tune.py` 到“路由编排壳”
 - [ ] 新增 `tests/test_tune_llm_adapter.py`
-- [ ] 新增 `tests/test_tune_orchestrator.py`
-- [ ] 新增 `tests/test_tune_profile_optimizer.py`
-- [ ] 更新 `docs/audio_tune.md` 的模块拆分说明与接口契约
+- [ ] 新增 `tests/test_tune_orchestrator.py`（可选补强）
+- [ ] 新增 `tests/test_tune_profile_optimizer.py`（可选补强）
+- [x] 更新 `docs/audio_tune.md` 的异常治理与 `error_code` 透传说明
+- [x] 更新 `docs/error_codes.md` 的 tune 小节
+- [x] 更新 `docs/event_schema.md` 的 `upload_tune_step.error_code` 字段说明
 - [ ] 补充 Phase 2.5 设计草案（score 公式、早停策略、回滚条件）
 - [ ] 确认评测集样本与精度基线（用于后续量化验收）
 - [ ] 增加“感知一致性优化”实验设计（LUFS 近似 + 齿音惩罚）

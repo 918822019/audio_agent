@@ -95,14 +95,14 @@
 - `llm_parse_failed`
 - `llm_exception`
 
-这些字段会透传到：
+这些字段已透传到：
 
 - `actions[*].error_code`
 - `upload_tune_step` 事件 payload 的 `error_code`
 
 ### 5.2 回退原因文案（人类可读 + 机器可读并存）
 
-- 人类可读：`thought` 保留详细原因与预览文本
+- 人类可读：`thought` 保留详细原因与返回预览文本
 - 机器可读：`error_code` 用于前端条件渲染、告警聚合、测试断言
 
 ### 5.3 错误结构统一
@@ -141,7 +141,7 @@
 - `thought`
 - `llm_used`
 - `step_elapsed_ms`
-- `error_code`（Phase 2-3 新增治理字段）
+- `error_code`（当 LLM fallback 时出现）
 
 ---
 
@@ -183,5 +183,5 @@ tests/test_ws_request_id_trace_integration.py
 ## 9. 后续建议（Phase 2 收尾）
 
 - 增加 `llm_adapter` 模块级单测（HTTP/解析/限流重试）
-- 继续精简 `audio_tune.py` 中少量包装函数
-- 将 `error_code` 写入统一错误码文档（`docs/error_codes.md`）的 tune 小节
+- 将 `error_code` 在 `docs/error_codes.md` 的 tune 小节保持同步
+- 保持事件 payload 的向后兼容（新增字段不破坏既有消费方）

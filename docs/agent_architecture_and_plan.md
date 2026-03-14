@@ -280,14 +280,14 @@
 - [x] 抽离 `prompt_parser.py`：关键词风格解析与空输入回退
 
 #### P2-2 路由瘦身与兼容
-- [~] `audio_tune.py` 仅保留 HTTP 参数解析与 orchestrator 调用（已完成主体，仍有少量包装函数可继续下沉）
+- [x] `audio_tune.py` 仅保留 HTTP 参数解析与 orchestrator 调用
 - [x] 保持返回字段兼容：`history/actions/tuning_profile/audio_base64`
 - [x] 保持 direct fallback 行为不变
 
 #### P2-3 异常治理
-- [ ] 统一 LLM 异常分类（HTTP/超时/解析失败/限流）
-- [ ] 统一 agent 失败回退原因文案（机器可读 + 人类可读）
-- [ ] 增强日志字段，便于回归排查
+- [x] 统一 LLM 异常分类（HTTP/超时/解析失败/缺少 key/其他异常）
+- [x] 统一 agent 失败回退原因文案（机器可读 + 人类可读）
+- [x] 增强日志/事件字段（`error_code`）便于回归排查
 
 ### Phase 2 测试检查清单
 - [~] 单测：LLM adapter 对 fenced JSON / direct JSON / text kv 的解析（当前主要由 `tests/test_audio_tune_upload_api.py` 间接覆盖，建议补模块级单测）
@@ -313,17 +313,28 @@
 
 3. **路由层进一步瘦身**
    - `audio_tune.py` 保留路由、参数解析、编排调用与结果组装。
-   - 迭代执行主流程继续由 `orchestrator.run_agent_tuning` 负责。
+   - 迭代执行主流程由 `orchestrator.run_agent_tuning` 负责。
+
+4. **异常治理（Phase 2-3）完成**
+   - `llm_adapter` 统一输出机器可读错误码：
+     - `llm_missing_api_key`
+     - `llm_http_error`
+     - `llm_parse_failed`
+     - `llm_exception`
+   - `orchestrator` 透传 `error_code` 到：
+     - `actions[*].error_code`
+     - `upload_tune_step` 事件 `payload.error_code`
+   - 人类可读原因继续保留在 `history[*].thought`，确保可排障。
 
 #### 已完成（测试侧）
 1. 新增 `tests/test_tune_prompt_parser.py`
    - 覆盖空 prompt fallback（`empty_prompt_fallback`）。
    - 覆盖关键词命中（`radio_host`）。
    - 覆盖无关键词回退/弱匹配兼容断言。
+2. 既有 `tests/test_audio_tune_upload_api.py` 已覆盖 LLM 失败回退、旧格式兼容、工具 stop 行为等关键路径。
 
 #### 尚未完成（Phase 2 收尾）
 1. `llm_adapter` 模块级单测仍待补齐（当前以接口集成为主）。
-2. `audio_tune.py` 中少量仅透传包装函数可继续删除或下沉，进一步贴近“纯路由层”。
 
 ---
 
@@ -524,9 +535,10 @@
 - [x] 异常场景一致性测试通过（retry/timeout/circuit）
 
 ### M2（完成 Phase 2）
-- [~] `audio_tune.py` 完成模块化拆分（已完成主体，待进一步去包装函数）
+- [x] `audio_tune.py` 完成模块化拆分并完成异常治理
 - [x] API 契约兼容通过
 - [x] LLM 回退链路稳定
+- [~] `llm_adapter` 模块级单测待补齐
 
 ### M2.5（完成 Phase 2.5）
 - [ ] 多目标评分上线并可配置权重
@@ -548,5 +560,5 @@
 
 ## 8. 本文档对应当前“是否立即改代码”的结论
 
-结论：**Phase 1 已完成；Phase 2 已进入收尾阶段（主体完成，待清理少量路由包装与补模块级单测）；可并行启动 Phase 2.5 设计与基线评测准备。**  
-原因：工具、prompt 解析、orchestrator、llm/profile/contracts 已完成模块化拆分并落地回归；当前剩余工作主要是工程收口与测试颗粒度提升，不影响进入下一阶段的方案设计。
+结论：**Phase 1 已完成；Phase 2-3（异常治理）已完成，Phase 2 进入最终收尾（主要剩余 llm_adapter 模块级单测）；可并行启动 Phase 2.5 设计与基线评测准备。**  
+原因：工具、prompt 解析、orchestrator、llm/profile/contracts 已完成模块化拆分，且 `error_code` 已在 actions 与 WS step 事件透传；当前剩余工作主要是测试颗粒度提升，不影响进入下一阶段方案设计。

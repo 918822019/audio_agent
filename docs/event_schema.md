@@ -1,6 +1,6 @@
-# Event Schema（Phase 1）
+# Event Schema（Phase 1/Phase 2）
 
-本文档定义 Phase 1 引入的统一事件结构，用于：
+本文档定义统一事件结构，用于：
 
 - WebSocket 广播（`/ws/agent`）
 - 执行器 notifier 事件
@@ -146,6 +146,20 @@ payload 示例：
 }
 ```
 
+Phase 2-3 扩展字段（可选）：
+
+```json
+{
+  "error_code": "llm_parse_failed"
+}
+```
+
+说明：
+
+- `error_code` 仅在该步发生 LLM 回退时出现；
+- 机器可读，便于前端与监控聚合；
+- 常见取值：`llm_missing_api_key`、`llm_http_error`、`llm_parse_failed`、`llm_exception`。
+
 ### 2.8 upload_tune_completed
 触发时机：`/api/audio/tune` 完成（包含正常完成与 fallback 结束）。
 
@@ -212,7 +226,7 @@ fallback 示例：
 
 ---
 
-## 6. 统一错误结构（Phase 1 收尾）
+## 6. 统一错误结构（已落地）
 
 API 返回中的错误建议统一为：
 
@@ -245,7 +259,7 @@ API 返回中的错误建议统一为：
 
 ---
 
-## 7. 后续计划（Phase 1 未完成项）
+## 7. 后续计划
 
-- 增加 WS 端到端一致性集成测试（同一 request_id 贯通 API/审计/WS）
-- 错误码字典文档补全（如 `circuit_open`、`llm_parse_failed`、`invalid_action_item`）
+- 保持 WS 端到端一致性集成测试持续运行（request_id 贯通 API/审计/WS）
+- 新增事件类型或 payload 字段时，先补文档再补契约测试
