@@ -1,0 +1,445 @@
+from __future__ import annotations
+
+from typing import Any
+import json
+import os
+import random
+import re
+import socket
+import time
+import urllib.error
+import urllib.request
+
+
+def maybe_load_env_file() -> None:
+    """尽力加载项目根目录附近的 .env 到进程环境。"""
+    if os.environ.get("LLM_API_KEY") or os.environ.get("OPENAI_API_KEY"):
+        return
+    try:
+        from pathlib import Path
+
+        here = Path(__file__).resolve()
+        for parent in [here.parent] + list(here.parents):
+            env_path = parent / ".env"
+            if not env_path.exists():
+                continue
+            for raw_line in env_path.read_text(encoding="utf-8").splitlines():
+                line = raw_line.strip()
+                if not line or line.startswith("#") or "=" not in line:
+                    continue
+                key, value = line.split("=", 1)
+                key = key.strip()
+                value = value.strip().strip('"').strip("'")
+                if key and value and not os.environ.get(key):
+                    os.environ[key] = value
+            return
+    except Exception:
+        return
+
+
+def extract_first_json_object(text: str) -> str | None:
+    depth = 0
+    start = -1
+    in_string = False
+    escaped = False
+
+    for idx, ch in enumerate(text):
+        if in_string:
+            if escaped:
+                escaped = False
+                continue
+            if ch == "\\":
+                escaped = True
+                continue
+            if ch == '"':
+                in_string = False
+            continue
+
+        if ch == '"':
+            in_string = True
+            continue
+        if ch == "{":
+            if depth == 0:
+                start = idx
+            depth += 1
+            continue
+        if ch == "}":
+            if depth > 0:
+                depth -= 1
+                if depth == 0 and start >= 0:
+                    return text[start : idx + 1]
+    return None
+
+
+def extract_last_json_object(text: str) -> str | None:
+    depth = 0
+    end = -1
+    in_string = False
+
+    for idx in range(len(text) - 1, -1, -1):
+        ch = text[idx]
+        if ch == "}" and not in_string:
+            if depth == 0:
+                end = idx
+            depth += 1
+        elif ch == "{" and not in_string:
+            if depth > 0:
+                depth -= 1
+                if depth == 0 and end >= 0:
+                    candidate = text[idx : end + 1]
+                    try:
+                        parsed = json.loads(candidate)
+                        if isinstance(parsed, dict):
+                            return candidate
+                    except Exception:
+                        pass
+                    end = -1
+    return None
+
+
+def parse_llm_json_object(content: str) -> dict[str, Any]:
+    text = str(content or "").strip()
+    if not text:
+        raise ValueError("empty_llm_content")
+
+    candidates: list[str] = [text]
+    fenced = re.findall(r"```(?:json)?\s*(.*?)```", text, flags=re.IGNORECASE | re.DOTALL)
+    candidates.extend(seg.strip() for seg in fenced if seg and seg.strip())
+
+    for candidate in candidates:
+        try:
+            parsed = json.loads(candidate)
+            if isinstance(parsed, dict):
+                return parsed
+        except Exception:
+            pass
+
+        extracted = extract_first_json_object(candidate) or extract_last_json_object(candidate)
+        if not extracted:
+            continue
+        try:
+            parsed = json.loads(extracted)
+            if isinstance(parsed, dict):
+                return parsed
+        except Exception:
+            continue
+
+    raise ValueError("llm_content_not_json_object")
+
+
+def parse_llm_profile_from_text(content: str) -> dict[str, Any] | None:
+    text = str(content or "").strip()
+    if not text:
+        return None
+
+    alias_map = {
+        "gain_db": ["gain_db", "gain", "增益"],
+        "compressor_ratio": ["compressor_ratio", "ratio", "压缩比"],
+        "compressor_threshold_db": ["compressor_threshold_db", "threshold_db", "threshold", "压缩阈值", "阈值"],
+        "eq_low_db": ["eq_low_db", "eq_low", "low_eq", "低频eq", "低频"],
+        "eq_presence_db": ["eq_presence_db", "presence", "presence_eq", "中高频", "存在感"],
+    }
+
+    parsed: dict[str, Any] = {"thought": text[:400]}
+    matched_count = 0
+
+    for key, aliases in alias_map.items():
+        value: float | None = None
+        for alias in aliases:
+            pattern = rf"(?:^|[\s,;，；]){re.escape(alias)}\s*[:=：]\s*(-?\d+(?:\.\d+)?)"
+            match = re.search(pattern, text, flags=re.IGNORECASE)
+            if match:
+                try:
+                    value = float(match.group(1))
+                    break
+                except Exception:
+                    continue
+        if value is not None:
+            parsed[key] = value
+            matched_count += 1
+
+    if matched_count == 0:
+        return None
+    return parsed
+
+
+def extract_llm_message_content(response_text: str) -> str:
+    text = str(response_text or "").strip()
+    if not text:
+        raise ValueError("empty_llm_http_body")
+
+    try:
+        raw = json.loads(text)
+    except Exception:
+        return text
+
+    if not isinstance(raw, dict):
+        return text
+
+    choices = raw.get("choices")
+    if isinstance(choices, list) and choices:
+        first = choices[0] if isinstance(choices[0], dict) else {}
+        message = first.get("message") if isinstance(first, dict) else None
+        if isinstance(message, dict):
+            content = message.get("content")
+            if isinstance(content, str) and content.strip():
+                return content
+            if isinstance(content, list):
+                parts = []
+                for item in content:
+                    if isinstance(item, dict):
+                        part = item.get("text")
+                        if isinstance(part, str):
+                            parts.append(part)
+                joined = "".join(parts).strip()
+                if joined:
+                    return joined
+        maybe_text = first.get("text") if isinstance(first, dict) else None
+        if isinstance(maybe_text, str) and maybe_text.strip():
+            return maybe_text
+
+    output_text = raw.get("output_text")
+    if isinstance(output_text, str) and output_text.strip():
+        return output_text
+
+    return json.dumps(raw, ensure_ascii=False)
+
+
+def llm_parse_prompt(
+    prompt: str,
+    *,
+    style_target_center_db: dict[str, float],
+    style_fallback_fn,
+    api_key_override: str | None = None,
+) -> dict[str, Any]:
+    maybe_load_env_file()
+    model_name = os.environ.get("LLM_MODEL", "gpt-4o-mini")
+    api_key = str(api_key_override or "").strip() or os.environ.get("OPENAI_API_KEY") or os.environ.get("LLM_API_KEY")
+    api_url = os.environ.get("LLM_API_URL", "https://api.openai.com/v1/chat/completions")
+    if not api_key or not str(prompt or "").strip():
+        out = style_fallback_fn(prompt)
+        out["reason"] = "missing_api_key_or_empty_prompt"
+        out["llm_trace"][0]["reason"] = "missing_api_key_or_empty_prompt"
+        return out
+
+    started = time.perf_counter()
+    body = {
+        "model": model_name,
+        "messages": [
+            {
+                "role": "system",
+                "content": (
+                    "Map prompt to one style_id: natural_chat, clear_bright,"
+                    " warm_close, radio_host. Return JSON with style_id, confidence"
+                    " and reason only."
+                ),
+            },
+            {"role": "user", "content": f"Prompt: {prompt}"},
+        ],
+        "temperature": 0.2,
+        "max_tokens": 120,
+    }
+    headers = {"Content-Type": "application/json", "Authorization": f"Bearer {api_key}"}
+
+    try:
+        req = urllib.request.Request(api_url, data=json.dumps(body).encode("utf-8"), headers=headers, method="POST")
+        with urllib.request.urlopen(req, timeout=15) as resp:
+            response_text = resp.read().decode("utf-8", errors="replace")
+        content = extract_llm_message_content(response_text)
+        parsed = parse_llm_json_object(content)
+        style_id = str(parsed.get("style_id") or "natural_chat").strip()
+        if style_id not in style_target_center_db:
+            style_id = "natural_chat"
+        return {
+            "style_id": style_id,
+            "confidence": float(parsed.get("confidence") or 0.0),
+            "reason": str(parsed.get("reason") or "llm_parsed"),
+            "matched": [],
+            "scores": {},
+            "llm_trace": [
+                {
+                    "attempted": True,
+                    "source": "llm",
+                    "reason": "llm_success",
+                    "elapsed_ms": round((time.perf_counter() - started) * 1000.0, 2),
+                }
+            ],
+        }
+    except Exception as exc:
+        out = style_fallback_fn(prompt)
+        out["reason"] = "llm_exception_fallback"
+        out["llm_trace"] = [
+            {
+                "attempted": True,
+                "source": "keyword_fallback",
+                "reason": "llm_exception",
+                "error": str(exc),
+                "elapsed_ms": round((time.perf_counter() - started) * 1000.0, 2),
+            }
+        ]
+        return out
+
+
+def llm_step_agent_profile(
+    *,
+    profile: dict[str, float],
+    features: dict[str, Any],
+    target_center_db: float,
+    style_id: str,
+    history: list[dict[str, Any]],
+    agent_tools: dict[str, dict[str, Any]],
+    execute_tool_fn,
+    numeric_step_fn,
+    api_key_override: str | None = None,
+) -> dict[str, Any]:
+    maybe_load_env_file()
+    model_name = os.environ.get("LLM_MODEL", "gpt-4o-mini")
+    api_key = str(api_key_override or "").strip() or os.environ.get("OPENAI_API_KEY") or os.environ.get("LLM_API_KEY")
+    api_url = os.environ.get("LLM_API_URL", "https://api.openai.com/v1/chat/completions")
+    timeout = int(os.environ.get("LLM_TIMEOUT", "15"))
+    temperature = float(os.environ.get("LLM_TEMPERATURE", "0.2"))
+
+    if not api_key:
+        fallback = numeric_step_fn(profile, features, target_center_db)
+        return {
+            "next_profile": fallback,
+            "thought": "无 API Key，使用数值公式调参。",
+            "llm_used": False,
+            "elapsed_ms": 0.0,
+        }
+
+    recent = history[-3:] if len(history) > 3 else history
+    history_summary = []
+    for h in recent:
+        history_summary.append(
+            {
+                "step": h.get("step"),
+                "error_db": h.get("evaluation", {}).get("error_db"),
+                "fit": h.get("evaluation", {}).get("fit"),
+                "gain_db": h.get("profile", {}).get("gain_db"),
+                "compressor_ratio": h.get("profile", {}).get("compressor_ratio"),
+            }
+        )
+
+    bands_info = {}
+    raw_bands = features.get("bands", {})
+    if isinstance(raw_bands, dict):
+        for k, v in raw_bands.items():
+            if v is not None and isinstance(v, (int, float)):
+                bands_info[k] = round(float(v), 1)
+
+    tools_desc = "\n".join(
+        f'- {name}: {info["description"]}  参数: {json.dumps(info["params"], ensure_ascii=False)}'
+        for name, info in agent_tools.items()
+    )
+    system_prompt = (
+        "你是一位专业音频调音师 AI Agent（多工具 ReAct 模式）。\n"
+        "根据当前音频特征，从以下工具中选择 **一个** 执行：\n\n"
+        f"{tools_desc}\n\n"
+        "【重要输出规则】\n"
+        "- 直接输出 JSON，不要在 JSON 前后添加任何说明文字\n"
+        "- thought 字段写在 JSON 内部，简洁（50字内）\n"
+        "- 不要使用 markdown 代码块、不要换行包裹\n\n"
+        "输出格式（只输出这一行 JSON）：\n"
+        '{"thought": "简短推理", "tool": "工具名", "args": {参数键值对}}'
+    )
+
+    user_content = (
+        f"目标风格: {style_id}\n"
+        f"目标响度: {target_center_db} dBFS\n\n"
+        f"当前音频特征:\n"
+        f"  avg_rms_db: {features.get('avg_rms_db')}\n"
+        f"  peak_db: {features.get('peak_db')}\n"
+        f"  dynamic_span_db: {features.get('dynamic_span_db')}\n"
+        f"  频段能量: {json.dumps(bands_info, ensure_ascii=False)}\n\n"
+        f"当前 profile:\n"
+        f"  {json.dumps(profile, ensure_ascii=False)}\n\n"
+        f"历史记录（最近几步）:\n"
+        f"  {json.dumps(history_summary, ensure_ascii=False)}\n\n"
+        f"请分析当前状态，给出下一步调参方案。"
+    )
+
+    max_tokens = int(os.environ.get("LLM_MAX_TOKENS", "1500"))
+    body = {
+        "model": model_name,
+        "messages": [{"role": "system", "content": system_prompt}, {"role": "user", "content": user_content}],
+        "temperature": temperature,
+        "max_tokens": max_tokens,
+    }
+    headers = {"Content-Type": "application/json", "Authorization": f"Bearer {api_key}"}
+
+    started = time.perf_counter()
+    response_text = ""
+    content = ""
+    max_retries = int(os.environ.get("LLM_MAX_RETRIES", "3"))
+    backoff_base = float(os.environ.get("LLM_RETRY_BACKOFF_BASE", "0.8"))
+    max_backoff = float(os.environ.get("LLM_RETRY_MAX_BACKOFF", "10.0"))
+    attempt = 0
+    try:
+        req = urllib.request.Request(api_url, data=json.dumps(body).encode("utf-8"), headers=headers, method="POST")
+        while True:
+            attempt += 1
+            try:
+                with urllib.request.urlopen(req, timeout=timeout) as resp:
+                    response_text = resp.read().decode("utf-8", errors="replace")
+                break
+            except urllib.error.HTTPError as he:
+                code = getattr(he, "code", None)
+                if code == 429 and attempt < max_retries:
+                    wait = min(backoff_base * (2 ** (attempt - 1)), max_backoff) + random.uniform(0, 0.5)
+                    time.sleep(wait)
+                    continue
+                raise
+            except (urllib.error.URLError, socket.timeout):
+                if attempt < max_retries:
+                    wait = min(backoff_base * (2 ** (attempt - 1)), max_backoff) + random.uniform(0, 0.5)
+                    time.sleep(wait)
+                    continue
+                raise
+
+        content = extract_llm_message_content(response_text)
+        try:
+            parsed = parse_llm_json_object(content)
+        except Exception:
+            parsed = parse_llm_profile_from_text(content)
+            if not parsed:
+                raise ValueError("llm_content_not_json_object")
+
+        thought = str(parsed.get("thought") or "LLM 未返回推理过程")
+        tool_name = str(parsed.get("tool") or "").strip()
+        tool_args = parsed.get("args") or {}
+        if not isinstance(tool_args, dict):
+            tool_args = {}
+
+        if tool_name not in agent_tools:
+            old_keys = {"gain_db", "compressor_ratio", "compressor_threshold_db", "eq_low_db", "eq_presence_db"}
+            if old_keys & set(parsed.keys()):
+                tool_name = "adjust_all"
+                tool_args = {k: parsed[k] for k in old_keys if k in parsed}
+            else:
+                tool_name = "adjust_all"
+                tool_args = {}
+
+        next_profile = execute_tool_fn(tool_name, tool_args, profile)
+        elapsed_ms = round((time.perf_counter() - started) * 1000.0, 2)
+        return {
+            "next_profile": next_profile,
+            "thought": thought,
+            "tool_name": tool_name,
+            "tool_args": tool_args,
+            "llm_used": True,
+            "elapsed_ms": elapsed_ms,
+        }
+    except Exception as exc:
+        elapsed_ms = round((time.perf_counter() - started) * 1000.0, 2)
+        preview_source = content if str(content or "").strip() else response_text
+        preview = re.sub(r"\s+", " ", str(preview_source or "")).strip()[:280] or "<empty>"
+        fallback = numeric_step_fn(profile, features, target_center_db)
+        return {
+            "next_profile": fallback,
+            "thought": f"LLM 调用失败（{exc}），回退到数值公式。 原始返回预览：{preview}",
+            "tool_name": "numeric",
+            "tool_args": {},
+            "llm_used": False,
+            "elapsed_ms": elapsed_ms,
+        }
