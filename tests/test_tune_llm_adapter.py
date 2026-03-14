@@ -243,3 +243,62 @@ def test_llm_step_invalid_tool_args_are_sanitized(monkeypatch):
     assert captured["tool_name"] == "adjust_gain"
     assert "gain_db" in captured["tool_args"]
     assert "bad_key" not in captured["tool_args"]
+
+
+def test_llm_ab_judge_audio_pair_success(monkeypatch):
+    reply = {
+        "choices": [
+            {
+                "message": {
+                    "content": json.dumps(
+                        {
+                            "winner": "after",
+                            "confidence": 0.86,
+                            "reason": "after 更贴近目标音色",
+                            "scores": {"before": 0.41, "after": 0.86},
+                        },
+                        ensure_ascii=False,
+                    )
+                }
+            }
+        ]
+    }
+
+    monkeypatch.setattr(
+        llm_adapter.urllib.request,
+        "urlopen",
+        lambda *args, **kwargs: _FakeHTTPResponse(json.dumps(reply, ensure_ascii=False)),
+    )
+
+    out = llm_adapter.llm_ab_judge_audio_pair(
+        prompt="更清晰、更有主持感",
+        before_audio_base64="ZmFrZV9iZWZvcmU=",
+        after_audio_base64="ZmFrZV9hZnRlcg==",
+        mime_type="audio/wav",
+        api_key_override="dummy-key",
+    )
+
+    assert out["winner"] == "after"
+    assert 0.0 <= out["confidence"] <= 1.0
+    assert isinstance(out["reason"], str) and out["reason"]
+    assert out["scores"]["after"] >= out["scores"]["before"]
+
+
+def test_llm_ab_judge_audio_pair_parse_failed(monkeypatch):
+    reply = {"choices": [{"message": {"content": "普通文本，不是JSON"}}]}
+    monkeypatch.setattr(
+        llm_adapter.urllib.request,
+        "urlopen",
+        lambda *args, **kwargs: _FakeHTTPResponse(json.dumps(reply, ensure_ascii=False)),
+    )
+
+    try:
+        llm_adapter.llm_ab_judge_audio_pair(
+            prompt="更像御姐",
+            before_audio_base64="AAA",
+            after_audio_base64="BBB",
+            api_key_override="dummy-key",
+        )
+        assert False, "should raise"
+    except RuntimeError as e:
+        assert "ab_judge_parse_failed" in str(e)

@@ -214,6 +214,126 @@ def _sanitize_thought_short(text: str, max_len: int = 120) -> str:
     return s
 
 
+def _ab_judge_system_prompt() -> str:
+    return (
+        "你是专业音频评测专家。你会收到用户目标 prompt、before 音频、after 音频。"
+        "请严格比较哪个更符合目标，不允许输出 markdown。"
+        "必须只返回 JSON 对象，字段为："
+        '{"winner":"before|after|tie","confidence":0~1,"reason":"简短中文说明","scores":{"before":0~1,"after":0~1}}。'
+    )
+
+
+def _ab_judge_user_prompt(prompt: str) -> str:
+    return f"用户目标：{prompt}\n请比较 before 与 after 两段音频，返回严格 JSON。"
+
+
+def llm_ab_judge_audio_pair(
+    *,
+    prompt: str,
+    before_audio_base64: str,
+    after_audio_base64: str,
+    mime_type: str = "audio/wav",
+    api_key_override: str | None = None,
+) -> dict[str, Any]:
+    """P2.6-2：调用 Gemini 2.5 Pro 对比 before/after 音频并输出结构化判断。"""
+    maybe_load_env_file()
+    model_name = os.environ.get("AB_JUDGE_MODEL", "Gemini-2.5-pro")
+    api_key = (
+        str(api_key_override or "").strip()
+        or os.environ.get("AB_JUDGE_API_KEY")
+        or os.environ.get("OPENAI_API_KEY")
+        or os.environ.get("LLM_API_KEY")
+    )
+    api_url = os.environ.get("AB_JUDGE_API_URL", "https://modelservice.jdcloud.com/v1/messages")
+    timeout = int(os.environ.get("AB_JUDGE_TIMEOUT", "120"))
+
+    if not api_key:
+        raise RuntimeError("ab_judge_missing_api_key")
+    if not str(prompt or "").strip():
+        raise ValueError("ab_judge_empty_prompt")
+    if not str(before_audio_base64 or "").strip() or not str(after_audio_base64 or "").strip():
+        raise ValueError("ab_judge_empty_audio")
+
+    started = time.perf_counter()
+    headers = {"Content-Type": "application/json", "Authorization": f"Bearer {api_key}"}
+
+    payload = {
+        "model": model_name,
+        "messages": [
+            {"role": "system", "content": _ab_judge_system_prompt()},
+            {
+                "role": "user",
+                "content": [
+                    {"type": "text", "text": _ab_judge_user_prompt(prompt)},
+                    {"type": "audio_url", "audio_url": {"url": f"data:{mime_type};base64,{before_audio_base64}"}},
+                    {"type": "audio_url", "audio_url": {"url": f"data:{mime_type};base64,{after_audio_base64}"}},
+                ],
+            },
+        ],
+        "temperature": 0.2,
+        "max_tokens": 800,
+    }
+
+    response_text = ""
+    try:
+        req = urllib.request.Request(
+            api_url,
+            data=json.dumps(payload, ensure_ascii=False).encode("utf-8"),
+            headers=headers,
+            method="POST",
+        )
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            response_text = resp.read().decode("utf-8", errors="replace")
+
+        content = extract_llm_message_content(response_text)
+        parsed = parse_llm_json_object(content)
+
+        winner = str(parsed.get("winner") or "").strip().lower()
+        if winner not in {"before", "after", "tie"}:
+            raise ValueError("ab_judge_invalid_winner")
+
+        try:
+            confidence = float(parsed.get("confidence", 0.0))
+        except Exception:
+            confidence = 0.0
+        confidence = max(0.0, min(1.0, confidence))
+
+        reason = _sanitize_thought_short(str(parsed.get("reason") or ""), max_len=240)
+
+        scores = parsed.get("scores")
+        if not isinstance(scores, dict):
+            scores = {}
+        try:
+            before_score = float(scores.get("before", 0.0))
+        except Exception:
+            before_score = 0.0
+        try:
+            after_score = float(scores.get("after", 0.0))
+        except Exception:
+            after_score = 0.0
+        before_score = max(0.0, min(1.0, before_score))
+        after_score = max(0.0, min(1.0, after_score))
+
+        return {
+            "winner": winner,
+            "confidence": round(confidence, 4),
+            "reason": reason,
+            "scores": {"before": round(before_score, 4), "after": round(after_score, 4)},
+            "elapsed_ms": round((time.perf_counter() - started) * 1000.0, 2),
+            "model": model_name,
+            "api_url": api_url,
+        }
+    except urllib.error.HTTPError as exc:
+        raise RuntimeError(f"ab_judge_http_error:{exc}") from exc
+    except urllib.error.URLError as exc:
+        raise RuntimeError(f"ab_judge_network_error:{exc}") from exc
+    except ValueError as exc:
+        preview = re.sub(r"\s+", " ", str(response_text or "")).strip()[:280] or "<empty>"
+        raise RuntimeError(f"ab_judge_parse_failed:{exc};preview={preview}") from exc
+    except Exception as exc:
+        raise RuntimeError(f"ab_judge_exception:{exc}") from exc
+
+
 def llm_parse_prompt(
     prompt: str,
     *,
@@ -442,7 +562,6 @@ def llm_step_agent_profile(
         if not isinstance(tool_args, dict):
             tool_args = {}
 
-        # 兼容旧格式：没有 tool 字段但给了 profile 参数
         if not tool_name:
             legacy_keys = {"gain_db", "compressor_ratio", "compressor_threshold_db", "eq_low_db", "eq_presence_db"}
             has_legacy_profile = any(k in parsed for k in legacy_keys)
