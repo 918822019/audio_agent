@@ -38,7 +38,21 @@
 
 ### Phase 3（策略层升级）
 
-状态：**未开始**
+状态：**进行中（P3-1 已完成）**
+
+已完成（P3-1）：
+
+- 新增 `ContextAwarePolicy`（并保留 `SimplePolicy`）
+- 实现 cooldown 检查（基于 `context.history`）
+- 实现 capabilities 过滤（基于 `context.hw_info.mcp_capabilities`）
+- 实现同名动作冲突消解（保留最高优先级）
+- `audio_agent/decision/__init__.py` 已导出 `ContextAwarePolicy`
+
+待完成（P3-2 / P3-3）：
+
+- [ ] 在 `ApplicationFactory` 增加策略选择开关
+- [ ] 支持环境变量灰度切换 `SimplePolicy/ContextAwarePolicy`
+- [ ] 统一 history 时间字段语义（`timestamp`）并增强结构一致性
 
 ### Phase 2.5（调音 Agent 精度优化）
 
@@ -83,8 +97,11 @@
 ### 2.1.2 `Policy`
 
 - 当前默认 `SimplePolicy`：按 priority 排序并截断前 N 个动作。
-- 优点：简单稳定。
-- 局限：尚未充分利用 cooldown/history/capabilities。
+- 已新增 `ContextAwarePolicy`：
+  - cooldown 检查
+  - capabilities 过滤
+  - 同名动作冲突消解（最高优先级保留）
+- 现阶段策略默认行为保持兼容（默认仍可使用 `SimplePolicy`）。
 
 ### 2.1.3 `ActionExecutor`
 
@@ -169,7 +186,7 @@
 ## 4. 当前主要风险点（架构层）
 
 1. `audio_tune.py` 单文件职责过重（编排 + LLM + 工具路由 + profile优化混在一起）。
-2. policy 目前较“静态”，历史与能力约束利用不充分。
+2. policy 目前较“静态”，历史与能力约束利用不充分（P3-1 已完成基础能力，P3-2/P3-3 待收尾）。
 3. 部分观测字段语义可继续统一（例如决策历史的时间字段可结构化）。
 4. API 与 decision 的事件模型还可进一步标准化（便于前端和日志系统消费）。
 
@@ -249,62 +266,6 @@
 - [x] 集成测试：一次调用中 request_id 在 API 返回、审计、WS 事件中一致（新增 `tests/test_ws_request_id_trace_integration.py`）
 - [x] 异常测试：circuit_open / timeout / retry 事件与审计一致（新增 `tests/test_phase1_exception_consistency.py`）
 
-### Phase 1 当前进度说明（已更新）
-
-#### 已完成（代码侧）
-
-1. **事件标准化落地（events 广播层）**
-   - `audio_agent/api/events.py` 增加归一化逻辑。
-   - 对任意事件补齐 `event_type/ts/request_id/trace_id/source/payload`。
-   - 保留 `type` 字段用于前端兼容。
-
-2. **执行器事件标准化**
-   - `ActionExecutor._emit` 统一输出标准字段。
-   - 熔断/重试/失败/成功事件均带上 request_id、trace_id。
-   - 审计日志新增 `trace_id` 与 `duration_ms`。
-
-3. **决策执行 API 链路 ID 贯通**
-   - `/api/decision/execute` 缺失 `request_id` 自动生成。
-   - 响应体回传 `request_id` 与 `trace_id`。
-   - 批量执行默认继承同一请求级 request_id（可被子项覆盖）。
-
-4. **调音接口链路 ID 贯通**
-   - `/api/audio/tune` 支持外部传入 `request_id/trace_id`。
-   - 响应体回传 `request_id/trace_id`。
-   - 调音流程关键事件（started/step/completed）按统一 schema 广播。
-
-5. **参数健壮性修复**
-   - 修复 `ActionExecutor.execute()` 在 `timeout_ms/max_retries=None` 时 `int(None)` 异常问题，确保接口在省略参数时稳定执行。
-
-6. **统一错误结构落地（收尾）**
-   - `/api/decision/*` 核心接口与 `/api/audio/tune` 顶层异常返回统一为 `error.code/error.message`。
-   - `/api/decision/audit` 返回字段稳定化，便于前端和测试断言。
-
-#### 已完成（测试侧）
-
-1. 新增并增强 `tests/test_api_events_notify.py`
-   - 覆盖 legacy `type` 事件归一化到标准字段。
-   - 覆盖显式标准字段保留行为。
-2. 增强 `tests/test_audio_tune_upload_api.py`
-   - 覆盖 `/api/audio/tune` 的 `request_id/trace_id` 透传断言。
-   - 覆盖 `history/actions` step 一致性与关键字段类型断言。
-   - 覆盖 LLM 多格式输出解析与失败回退路径。
-3. 增强 `tests/test_decision_governance_api.py`
-   - 覆盖单动作/批量执行的 request_id、trace_id 回传。
-   - 覆盖审计日志 request_id/trace_id 一致性。
-   - 覆盖幂等去重（`deduplicated`）审计状态断言。
-   - 覆盖错误结构稳定断言与审计字段白名单断言。
-4. 新增 `tests/test_ws_request_id_trace_integration.py`
-   - 断言同一 request_id/trace_id 在 API 返回与 WS 事件中一致（decision 与 audio_tune 两条链路）。
-5. 新增 `tests/test_phase1_exception_consistency.py`
-   - 覆盖超时重试场景下 `action_retrying/action_failed` 事件与审计 `failed` 对齐。
-   - 覆盖熔断开启场景下 `decision_circuit_open` 事件与后续 `rejected` 审计对齐。
-   - 覆盖重试次数与事件 payload `attempt/max_retries` 的一致性断言。
-
-#### 尚未完成（Phase 1 收尾）
-
-1. 无阻塞项，Phase 1 已完成；建议进入 Phase 2（拆分 `audio_tune`）。
-
 ---
 
 ## Phase 2：拆分 `audio_tune` Agent（中风险，核心治理）
@@ -365,47 +326,6 @@
 - [x] 回归测试：agent 异常后 direct fallback 不变
 - [x] 单测：`prompt_parser` 关键词解析与空 prompt 回退（`tests/test_tune_prompt_parser.py`）
 
-### Phase 2 当前进度说明（已更新）
-
-#### 已完成（代码侧）
-
-1. **工具层独立**
-   - 新增 `audio_agent/api/tune/tools.py`。
-   - 将 `AGENT_TOOLS` 与工具执行逻辑从 `audio_tune.py` 拆出。
-   - `audio_tune.py` / `llm_adapter` 通过注入方式复用工具定义与执行函数。
-
-2. **Prompt 解析层独立**
-   - 新增 `audio_agent/api/tune/prompt_parser.py`。
-   - 将 `_style_from_prompt` 逻辑下沉，统一关键词匹配与 fallback 行为。
-   - `audio_tune.py` 改为调用 `prompt_parser.style_from_prompt`。
-
-3. **路由层进一步瘦身**
-   - `audio_tune.py` 保留路由、参数解析、编排调用与结果组装。
-   - 迭代执行主流程由 `orchestrator.run_agent_tuning` 负责。
-
-4. **异常治理（Phase 2-3）完成**
-   - `llm_adapter` 统一输出机器可读错误码：
-     - `llm_missing_api_key`
-     - `llm_http_error`
-     - `llm_parse_failed`
-     - `llm_exception`
-   - `orchestrator` 透传 `error_code` 到：
-     - `actions[*].error_code`
-     - `upload_tune_step` 事件 `payload.error_code`
-   - 人类可读原因继续保留在 `history[*].thought`，确保可排障。
-
-#### 已完成（测试侧）
-
-1. 新增 `tests/test_tune_prompt_parser.py`
-   - 覆盖空 prompt fallback（`empty_prompt_fallback`）。
-   - 覆盖关键词命中（`radio_host`）。
-   - 覆盖无关键词回退/弱匹配兼容断言。
-2. 既有 `tests/test_audio_tune_upload_api.py` 已覆盖 LLM 失败回退、旧格式兼容、工具 stop 行为等关键路径。
-
-#### 尚未完成（Phase 2 收尾）
-
-1. `llm_adapter` 模块级单测仍待补齐（当前以接口集成为主）。
-
 ---
 
 ## Phase 2.5（新增）：调音 Agent 精度优化计划
@@ -426,23 +346,11 @@
 - [ ] 支持按 `style_id` 定义权重（便于风格差异化）
 - [ ] 保持返回 `evaluation.fit` 兼容，同时新增 `evaluation.score`
 
-收益：
-
-- 降低“响度达标但听感失真/发闷/刺耳”的误判；
-- 使调优目标更接近真实听感和业务要求。
-
 #### P2.5-2 自适应步长与振荡抑制
 
-- [ ] 数值步进由固定步长改为误差驱动步长：
-  - 误差大 -> 步长大
-  - 误差小 -> 步长小
-- [ ] 检测误差符号反复翻转（振荡）时自动缩步
+- [ ] 数值步进由固定步长改为误差驱动步长
+- [ ] 检测振荡并自动缩步
 - [ ] 对关键参数设置“单步最大改变量”
-
-收益：
-
-- 提升收敛速度；
-- 减少来回抖动导致的过调和听感不稳定。
 
 #### P2.5-3 最佳步回滚（best checkpoint）
 
@@ -450,21 +358,11 @@
 - [ ] 若连续 N 轮无提升，触发早停
 - [ ] 最终输出历史最优 profile（而非最后一步）
 
-收益：
-
-- 显著降低“最后一步变差”风险；
-- 在有限步数下提升最终质量稳定性。
-
 #### P2.5-4 LLM 与数值层协同约束
 
-- [ ] LLM 负责工具选择与方向（tool routing）
+- [ ] LLM 负责工具选择与方向
 - [ ] 数值层负责硬约束（上下限、步长上限、平滑）
-- [ ] 对 LLM 输出进行统一 sanitize（非法字段/越界值兜底）
-
-收益：
-
-- 保留 LLM 的语义优势；
-- 避免 LLM 直接输出导致的参数跳变和不稳定。
+- [ ] 对 LLM 输出做统一 sanitize
 
 #### P2.5-5 输入类型感知（可选增强）
 
@@ -472,37 +370,11 @@
 - [ ] 根据类型切换权重或初始 profile
 - [ ] 输出中增加 `input_profile` 便于审计与复盘
 
-收益：
-
-- 同一风格在不同输入条件下更稳健；
-- 减少“同 prompt、不同素材效果差异过大”的问题。
-
 #### P2.5-6 离线评测与回归护栏
 
-- [ ] 建立最小评测集（多风格、多响度、多噪声）
-- [ ] 新增回放评估脚本（统一输出 score/fit/steps）
-- [ ] 将关键指标纳入 CI 门禁（不低于基线）
-
-收益：
-
-- 让“精度提升”可量化、可回归、可对比；
-- 避免主观听感驱动导致的不可控回退。
-
-### 5.2 建议实施顺序
-
-1. P2.5-1 多目标评分
-2. P2.5-3 最佳步回滚
-3. P2.5-2 自适应步长与振荡抑制
-4. P2.5-4 LLM 协同约束
-5. P2.5-5 输入类型感知（可选）
-6. P2.5-6 离线评测与 CI 护栏
-
-### 5.3 验收标准（量化）
-
-- [ ] 在固定评测集上，`fit=good` 比例较基线提升 ≥ 10%
-- [ ] 平均迭代步数不增加或下降（目标：≤ 基线 + 0.3 步）
-- [ ] 过调/振荡样本比例下降 ≥ 30%
-- [ ] 无 API 契约破坏（`history/actions/evaluation/tuning_profile/audio_base64` 保持兼容）
+- [ ] 建立最小评测集
+- [ ] 新增回放评估脚本
+- [ ] 将关键指标纳入 CI 门禁
 
 ---
 
@@ -530,10 +402,10 @@
 
 #### P3-1 新策略实现
 
-- [ ] 实现 `ContextAwarePolicy`（保留 `SimplePolicy` 作为默认）
-- [ ] 引入 cooldown 检查（基于 context.history）
-- [ ] 引入 capabilities 过滤（基于 `context.hw_info.mcp_capabilities`）
-- [ ] 动作冲突消解（同类动作去重、优先级裁决）
+- [x] 实现 `ContextAwarePolicy`（保留 `SimplePolicy` 作为默认）
+- [x] 引入 cooldown 检查（基于 context.history）
+- [x] 引入 capabilities 过滤（基于 `context.hw_info.mcp_capabilities`）
+- [x] 动作冲突消解（同类动作去重、优先级裁决）
 
 #### P3-2 配置化与灰度
 
@@ -552,7 +424,7 @@
 - [ ] 单测：cooldown 生效，短时间重复动作被抑制
 - [ ] 单测：capabilities 不支持的动作被过滤
 - [ ] 单测：冲突动作只保留最终动作
-- [ ] 回归：默认配置下行为与旧版一致
+- [x] 回归：默认配置下行为与旧版一致（默认策略未切换）
 - [ ] 灰度：切换策略后输出稳定、无异常放大
 
 ---
@@ -579,36 +451,6 @@
 
 - 核心路径测试通过率稳定。
 - 重构后接口与行为不回退。
-
-### 实施清单（可直接转 Issue）
-
-#### P4-1 决策链路护栏
-
-- [ ] 幂等命中测试（deduplicated）
-- [ ] 熔断开启/恢复测试
-- [ ] 超时与重试边界测试
-- [ ] 审计查询过滤与分页测试
-
-#### P4-2 调音链路护栏
-
-- [ ] prompt 解析多分支测试（关键词/LLM）
-- [ ] LLM 非 JSON 回退测试
-- [ ] agent 异常 -> direct fallback 测试
-- [ ] action/history 结构稳定性测试
-
-#### P4-3 API 契约与非功能
-
-- [ ] `/api/decision/*` 契约字段稳定测试
-- [ ] `/api/audio/tune` 契约字段稳定测试
-- [ ] 关键路径耗时基线（性能回归监控）
-- [ ] 异常注入（429、网络抖动、timeout）韧性测试
-
-### Phase 4 测试检查清单
-
-- [ ] 每次改动触发最小回归套件
-- [ ] 每个阶段结束前执行全量回归
-- [ ] 回归失败必须给出根因与修复链接
-- [ ] 保持测试覆盖率不下降（关键模块建议逐步提升）
 
 ---
 
@@ -649,9 +491,10 @@
 
 ### M3（完成 Phase 3）
 
-- [ ] ContextAwarePolicy 可灰度启用
-- [ ] 能力过滤和 cooldown 生效
-- [ ] 默认策略回归通过
+- [~] ContextAwarePolicy 已实现，待灰度接入
+- [x] 能力过滤和 cooldown 逻辑已落地
+- [x] 默认策略回归通过（默认仍为 SimplePolicy）
+- [ ] 策略灰度与配置化切换完成
 
 ### M4（持续 Phase 4）
 
@@ -663,5 +506,5 @@
 
 ## 8. 本文档对应当前“是否立即改代码”的结论
 
-结论：**Phase 1 已完成；Phase 2-3（异常治理）已完成，Phase 2 进入最终收尾（主要剩余 llm_adapter 模块级单测）；可并行启动 Phase 2.5 设计与基线评测准备。**  
-原因：工具、prompt 解析、orchestrator、llm/profile/contracts 已完成模块化拆分，且 `error_code` 已在 actions 与 WS step 事件透传；当前剩余工作主要是测试颗粒度提升，不影响进入下一阶段方案设计。
+结论：**Phase 1 已完成；Phase 2-3（异常治理）已完成，Phase 2 进入最终收尾（主要剩余 llm_adapter 模块级单测）；Phase 3-1（ContextAwarePolicy）已落地，建议下一步推进 P3-2（策略灰度开关）与 P3-3（history 语义统一）。**  
+原因：策略核心能力（cooldown/capability/冲突消解）已具备，但尚未完成配置化接入与灰度切换，暂不建议直接默认切换全量新策略。

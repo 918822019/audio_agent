@@ -31,6 +31,22 @@ uvicorn audio_agent.api.server:app --host 127.0.0.1 --port 9000
 
 ---
 
+## 当前阶段状态（里程碑摘要）
+
+- **Phase 1：已完成**
+  - 事件模型统一、request_id/trace_id 贯通、统一错误结构落地
+- **Phase 2：收尾中**
+  - `audio_tune` 已模块化拆分，异常治理完成，待补部分模块级单测
+- **Phase 3：进行中（P3-1 已完成）**
+  - 已新增 `ContextAwarePolicy`（cooldown / capabilities 过滤 / 冲突消解）
+  - 默认策略仍可保持 `SimplePolicy`，待完成策略灰度配置（P3-2）与 history 语义统一（P3-3）
+- **Phase 2.5：计划中**
+  - 调音精度优化（多目标评分、自适应步长、最佳步回滚等）
+
+详细计划见：`docs/agent_architecture_and_plan.md`
+
+---
+
 ## 根目录结构（已归类）
 
 详细见：`docs/project_structure.md`
@@ -61,11 +77,13 @@ uvicorn audio_agent.api.server:app --host 127.0.0.1 --port 9000
 
 - 快速开始：`docs/getting-started.md`
 - 架构说明：`docs/agent_architecture.md`
+- 架构与阶段计划：`docs/agent_architecture_and_plan.md`
 - 分析层：`docs/analysis.md`
 - 硬件层：`docs/hardware.md`
 - 决策层：`docs/decision.md`
 - 事件模型：`docs/event_schema.md`
 - 错误码：`docs/error_codes.md`
+- 音频调优接口：`docs/audio_tune.md`
 - 项目结构归类：`docs/project_structure.md`
 
 ---
