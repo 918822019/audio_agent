@@ -434,9 +434,9 @@
 
 ### Phase 3 测试检查清单
 
-- [ ] 单测：cooldown 生效，短时间重复动作被抑制
-- [ ] 单测：capabilities 不支持的动作被过滤
-- [ ] 单测：冲突动作只保留最终动作
+- [x] 单测：cooldown 生效，短时间重复动作被抑制（`tests/test_context_aware_policy.py`）
+- [x] 单测：capabilities 不支持的动作被过滤（`tests/test_context_aware_policy.py`）
+- [x] 单测：冲突动作只保留最终动作（`tests/test_context_aware_policy.py`）
 - [x] 回归：默认配置下行为与旧版一致（默认策略未切换）
 - [x] 灰度：策略切换能力与工厂配置测试已覆盖（`tests/test_application_factory_policy_switch.py`）
 - [x] history 结构化语义测试已覆盖（`tests/test_decision_engine_history_semantics.py`）
@@ -510,6 +510,7 @@
 - [x] 默认策略回归通过（默认仍为 SimplePolicy）
 - [x] 策略灰度与配置化切换完成（环境变量切换）
 - [x] history 语义统一（P3-3）完成并有测试覆盖
+- [x] Phase 3 策略测试清单补齐（cooldown/capabilities/冲突消解）
 
 ### M4（持续 Phase 4）
 
@@ -521,6 +522,6 @@
 
 ## 8. 本文档对应当前“是否立即改代码”的结论
 
-结论：**Phase 1 已完成；Phase 2-3（异常治理）已完成，Phase 2 进入最终收尾（主要剩余 llm_adapter 模块级单测）；Phase 3（P3-1/2/3）已完成。**  
+结论：**Phase 1 已完成；Phase 2-3（异常治理）已完成，Phase 2 进入最终收尾（主要剩余 llm_adapter 模块级单测）；Phase 3（P3-1/2/3）与对应核心测试已完成。**  
 下一步建议：推进 Phase 2 收尾测试与 Phase 2.5 精度优化。  
-原因：策略能力、灰度开关与 history 语义统一均已落地，当前主要增量价值在调音精度与离线评测护栏。
+原因：策略能力、灰度开关、history 语义统一与核心策略测试均已落地，当前主要增量价值在调音精度与离线评测护栏。
