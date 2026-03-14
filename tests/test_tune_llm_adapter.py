@@ -156,3 +156,90 @@ def test_llm_parse_prompt_http_error_fallback(monkeypatch):
     assert out["style_id"] == "radio_host"
     assert out["reason"] == "llm_http_error_fallback"
     assert out["llm_trace"][0]["reason"] == "llm_http_error"
+
+
+def test_llm_step_invalid_tool_name_fallback_numeric(monkeypatch):
+    def _fake_urlopen(*args, **kwargs):
+        payload = {
+            "choices": [
+                {"message": {"content": '{"thought":"用未知工具","tool":"hack_tool","args":{"gain_db":9}}'}}
+            ]
+        }
+        return _FakeHTTPResponse(json.dumps(payload, ensure_ascii=False))
+
+    monkeypatch.setattr(llm_adapter.urllib.request, "urlopen", _fake_urlopen)
+
+    def _numeric_step(profile, features, target_center_db):
+        out = dict(profile)
+        out["gain_db"] = float(out.get("gain_db", 0.0)) + 0.5
+        return out
+
+    result = llm_adapter.llm_step_agent_profile(
+        profile={"gain_db": 0.0, "compressor_ratio": 2.0, "compressor_threshold_db": -18.0, "eq_low_db": 0.0, "eq_presence_db": 0.0},
+        features={"avg_rms_db": -55.0, "peak_db": -20.0, "dynamic_span_db": 12.0, "bands": {}},
+        target_center_db=-47.0,
+        style_id="natural_chat",
+        history=[],
+        agent_tools={
+            "adjust_gain": {"description": "仅增益", "params": {"gain_db": "float"}},
+            "adjust_all": {"description": "全部参数", "params": {"gain_db": "float"}},
+            "finish": {"description": "结束", "params": {"reason": "string"}},
+        },
+        execute_tool_fn=lambda tool_name, tool_args, profile: dict(profile),
+        numeric_step_fn=_numeric_step,
+        api_key_override="dummy-key",
+    )
+
+    assert result["llm_used"] is False
+    assert result["tool_name"] == "numeric"
+    assert result["error_code"] == "llm_invalid_tool_name"
+    assert result["next_profile"]["gain_db"] == 0.5
+
+
+def test_llm_step_invalid_tool_args_are_sanitized(monkeypatch):
+    captured = {}
+
+    def _fake_urlopen(*args, **kwargs):
+        payload = {
+            "choices": [
+                {
+                    "message": {
+                        "content": '{"thought":"调增益","tool":"adjust_gain","args":{"gain_db":2.0,"bad_key":123}}'
+                    }
+                }
+            ]
+        }
+        return _FakeHTTPResponse(json.dumps(payload, ensure_ascii=False))
+
+    def _execute_tool(tool_name, tool_args, profile):
+        captured["tool_name"] = tool_name
+        captured["tool_args"] = dict(tool_args)
+        out = dict(profile)
+        if "gain_db" in tool_args:
+            out["gain_db"] = float(tool_args["gain_db"])
+        return out
+
+    monkeypatch.setattr(llm_adapter.urllib.request, "urlopen", _fake_urlopen)
+
+    result = llm_adapter.llm_step_agent_profile(
+        profile={"gain_db": 0.0, "compressor_ratio": 2.0, "compressor_threshold_db": -18.0, "eq_low_db": 0.0, "eq_presence_db": 0.0},
+        features={"avg_rms_db": -55.0, "peak_db": -20.0, "dynamic_span_db": 12.0, "bands": {}},
+        target_center_db=-47.0,
+        style_id="natural_chat",
+        history=[],
+        agent_tools={
+            "adjust_gain": {"description": "仅增益", "params": {"gain_db": "float"}},
+            "adjust_all": {"description": "全部参数", "params": {"gain_db": "float"}},
+            "finish": {"description": "结束", "params": {"reason": "string"}},
+        },
+        execute_tool_fn=_execute_tool,
+        numeric_step_fn=lambda p, f, t: p,
+        api_key_override="dummy-key",
+    )
+
+    assert result["llm_used"] is True
+    assert result["tool_name"] == "adjust_gain"
+    assert result.get("error_code") == "llm_invalid_tool_args"
+    assert captured["tool_name"] == "adjust_gain"
+    assert "gain_db" in captured["tool_args"]
+    assert "bad_key" not in captured["tool_args"]

@@ -54,6 +54,33 @@ _TOOL_PROFILE_KEYS: Dict[str, List[str]] = {
 }
 
 
+def sanitize_tool_name(tool_name: Any) -> tuple[str, bool]:
+    """校验工具名，返回 (resolved_name, valid)。"""
+    name = str(tool_name or "").strip()
+    if name in AGENT_TOOLS:
+        return name, True
+    return "adjust_all", False
+
+
+def sanitize_tool_args(
+    tool_name: str,
+    args: dict[str, Any],
+) -> tuple[dict[str, Any], bool]:
+    """按工具白名单过滤参数键。返回 (sanitized_args, has_invalid_key)。"""
+    allowed_keys = set(_TOOL_PROFILE_KEYS.get(tool_name, []))
+    if tool_name == "finish":
+        allowed_keys = {"reason"}
+
+    sanitized: dict[str, Any] = {}
+    has_invalid = False
+    for k, v in (args or {}).items():
+        if k in allowed_keys:
+            sanitized[k] = v
+        else:
+            has_invalid = True
+    return sanitized, has_invalid
+
+
 def execute_tool(
     tool_name: str,
     args: dict[str, Any],

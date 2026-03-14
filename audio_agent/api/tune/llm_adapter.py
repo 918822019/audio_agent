@@ -425,25 +425,48 @@ def llm_step_agent_profile(
         if not isinstance(tool_args, dict):
             tool_args = {}
 
-        if tool_name not in agent_tools:
-            old_keys = {"gain_db", "compressor_ratio", "compressor_threshold_db", "eq_low_db", "eq_presence_db"}
-            if old_keys & set(parsed.keys()):
-                tool_name = "adjust_all"
-                tool_args = {k: parsed[k] for k in old_keys if k in parsed}
-            else:
-                tool_name = "adjust_all"
-                tool_args = {}
+        from .tools import sanitize_tool_name, sanitize_tool_args
 
-        next_profile = execute_tool_fn(tool_name, tool_args, profile)
+        resolved_tool_name, tool_valid = sanitize_tool_name(tool_name)
+        sanitized_tool_args, has_invalid_arg = sanitize_tool_args(resolved_tool_name, tool_args)
+
+        if not tool_valid:
+            fallback = numeric_step_fn(profile, features, target_center_db)
+            elapsed_ms = round((time.perf_counter() - started) * 1000.0, 2)
+            return {
+                "next_profile": fallback,
+                "thought": f"{thought}（工具名无效，已回退数值调参）",
+                "tool_name": "numeric",
+                "tool_args": {},
+                "llm_used": False,
+                "elapsed_ms": elapsed_ms,
+                "error_code": "llm_invalid_tool_name",
+            }
+
+        if resolved_tool_name == "finish":
+            elapsed_ms = round((time.perf_counter() - started) * 1000.0, 2)
+            return {
+                "next_profile": profile,
+                "thought": thought,
+                "tool_name": "finish",
+                "tool_args": sanitized_tool_args,
+                "llm_used": True,
+                "elapsed_ms": elapsed_ms,
+            }
+
+        next_profile = execute_tool_fn(resolved_tool_name, sanitized_tool_args, profile)
         elapsed_ms = round((time.perf_counter() - started) * 1000.0, 2)
-        return {
+        out = {
             "next_profile": next_profile,
             "thought": thought,
-            "tool_name": tool_name,
-            "tool_args": tool_args,
+            "tool_name": resolved_tool_name,
+            "tool_args": sanitized_tool_args,
             "llm_used": True,
             "elapsed_ms": elapsed_ms,
         }
+        if has_invalid_arg:
+            out["error_code"] = "llm_invalid_tool_args"
+        return out
     except urllib.error.HTTPError as exc:
         elapsed_ms = round((time.perf_counter() - started) * 1000.0, 2)
         preview_source = content if str(content or "").strip() else response_text

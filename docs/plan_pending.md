@@ -41,16 +41,33 @@
 - [x] 结束时自动回滚到最佳步（`rollback_to_best` action）
 - [x] API 返回新增 `stop_reason`，便于前端展示与回归统计
 
+对应提交：
+- `b1b197d` — `feat: 实现最佳步回滚与早停并在接口返回stop_reason`
+
+### Phase 2.5-4（LLM 与数值层协同约束）✅
+- [x] 新增工具名校验：非法工具名不执行，回退数值调参（`llm_invalid_tool_name`）
+- [x] 新增工具参数白名单过滤：非法参数键剔除（`llm_invalid_tool_args`）
+- [x] 保持参数最终归一化：严格受 `profile_optimizer.normalize_agent_profile` 约束
+- [x] 补齐单测：非法工具名 / 非法参数键场景
+
 ---
 
 ## 待完成（下一步）
 
 ### Phase 2.5 调音 Agent 精度优化（进行中）
 
-#### [P2] P2.5-4 LLM 与数值层协同约束（Sanitizer）
-- [ ] LLM 参数越界强制钳制（严格走 AGENT_LIMITS）
-- [ ] 工具名非法时安全回退到数值稳态逻辑
-- [ ] 增加对应单测（异常工具名/越界输入）
+#### [P2] P2.5-5 输入类型感知（speech/music/noise）
+- [ ] 引入输入内容类型识别特征
+- [ ] 针对不同类型切换调优策略权重
+- [ ] 增加最小回归样例与断言
+
+#### [P1] P2.5-6 离线评测集与 CI 门禁
+- [ ] 建立最小离线评测集（speech/noisy/music）
+- [ ] PR 自动 benchmark 与回归对比
+- [ ] 门禁指标：
+  1. score 不回退
+  2. 平均收敛步数不显著上升
+  3. 非 JSON 回退成功率达标
 
 ---
 
@@ -59,11 +76,3 @@
 ### [P1] ContextAwarePolicy 长期行为验证
 - [ ] 长时行为验证（多 request_id 场景）
 - [ ] 偏好记忆策略设计（如 Redis TTL）
-
-### [P1] P2.5-6 + Phase 4 离线评测集与 CI 门禁
-- [ ] 建立最小离线评测集（speech/noisy/music）
-- [ ] PR 自动 benchmark 与回归对比
-- [ ] 门禁指标：
-  1. score 不回退
-  2. 平均收敛步数不显著上升
-  3. 非 JSON 回退成功率达标
