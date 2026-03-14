@@ -49,6 +49,13 @@ class ActionExecutor:
     def _now(self) -> float:
         return time.time()
 
+    def _safe_int(self, value: Any, default: int, min_value: int) -> int:
+        try:
+            parsed = int(value)
+        except Exception:
+            parsed = int(default)
+        return max(min_value, parsed)
+
     def _emit(self, event: Dict[str, Any]) -> None:
         """统一事件字段并发出。兼容旧字段 type。"""
         try:
@@ -181,8 +188,8 @@ class ActionExecutor:
         options = options or {}
         request_id = str(options.get("request_id") or uuid.uuid4().hex)
         trace_id = str(options.get("trace_id") or request_id)
-        timeout_ms = max(100, int(options.get("timeout_ms", self.default_timeout_ms)))
-        max_retries = max(0, int(options.get("max_retries", self.default_max_retries)))
+        timeout_ms = self._safe_int(options.get("timeout_ms"), self.default_timeout_ms, 100)
+        max_retries = self._safe_int(options.get("max_retries"), self.default_max_retries, 0)
         idem_key = str(options.get("idempotency_key") or self._stable_hash(action))
 
         started_at = self._now()
