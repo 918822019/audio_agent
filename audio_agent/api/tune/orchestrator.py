@@ -316,6 +316,50 @@ def run_agent_tuning(
             break
 
         if next_profile == profile:
+            # 修复点：首步无变化时不立即停，先强制走一次数值步进，避免“一步停死”
+            if step == 1:
+                forced_numeric = numeric_step_fn(profile, features, target_center, history=history)
+                if forced_numeric != profile:
+                    actions.append(
+                        {
+                            "step": step,
+                            "action": "fallback_numeric_update",
+                            "reason": "llm_no_change_at_first_step",
+                            "from": dict(profile),
+                            "to": dict(forced_numeric),
+                            "error_db": evaluation.get("error_db"),
+                            "thought": "首步LLM未产生有效改动，回退数值策略继续迭代。",
+                            "llm_used": False,
+                            "error_code": llm_error_code,
+                            "combined_score": round(float(combined_score), 4),
+                        }
+                    )
+                    profile = forced_numeric
+
+                    step_elapsed_ms = (time.perf_counter() - step_started_at) * 1000.0
+                    if step_min_ms > 0 and step_elapsed_ms < step_min_ms:
+                        time.sleep((step_min_ms - step_elapsed_ms) / 1000.0)
+                        step_elapsed_ms = (time.perf_counter() - step_started_at) * 1000.0
+                    history[-1]["step_elapsed_ms"] = round(step_elapsed_ms, 2)
+                    history[-1]["thought"] = "首步LLM无变化，已切换数值步进。"
+
+                    emit_event_fn(
+                        event_type="upload_tune_step",
+                        request_id=request_id,
+                        trace_id=trace_id,
+                        payload={
+                            "step": step,
+                            "action": "fallback_numeric_update",
+                            "fit": evaluation.get("fit"),
+                            "error_db": evaluation.get("error_db"),
+                            "combined_score": round(float(combined_score), 4),
+                            "thought": "首步LLM无变化，已切换数值步进。",
+                            "step_elapsed_ms": round(step_elapsed_ms, 2),
+                            "error_code": llm_error_code,
+                        },
+                    )
+                    continue
+
             action_name = "stop_no_profile_change"
             stop_reason = "profile_converged"
             error_db = evaluation.get("error_db")
