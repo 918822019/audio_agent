@@ -108,7 +108,11 @@ def notify(event: Any) -> None:
 
     if _loop is not None and _loop.is_running():
         try:
-            asyncio.run_coroutine_threadsafe(broadcast(event), _loop)
+            fut = asyncio.run_coroutine_threadsafe(broadcast(event), _loop)
+            try:
+                fut.result(timeout=0.2)
+            except Exception:
+                pass
             return
         except Exception:
             pass
@@ -125,5 +129,6 @@ def notify(event: Any) -> None:
 
         t = threading.Thread(target=_run_in_thread, daemon=True)
         t.start()
+        t.join(timeout=0.2)
     except Exception:
         pass

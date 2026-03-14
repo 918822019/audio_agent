@@ -1228,7 +1228,7 @@ async def ws_agent(ws: WebSocket):
             try:
                 await ws.receive_text()
             except Exception:
-                await asyncio.sleep(0.1)
+                await asyncio.sleep(0.05)
     except WebSocketDisconnect:
         pass
     finally:
