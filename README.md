@@ -1,44 +1,38 @@
-# audio_agent — 声卡诊断与调优工具箱
+# Reverse Proxy 独立目录说明
 
-![build](https://img.shields.io/badge/build-passing-brightgreen) ![python](https://img.shields.io/badge/python-3.8%2B-blue)
+本目录用于存放“与 audio_agent 业务代码无直接关系”的反向代理配置与脚本，
+避免与主项目源码混放在根目录。
 
-`audio_agent` 提供跨平台的音频硬件抽象、实时与离线信号分析，以及基于规则的决策引擎。
+## 建议放入的文件（示例）
 
-快速开始（在项目根目录运行）：
+- Nginx 配置：
+  - `nginx.conf`
+  - `conf.d/*.conf`
+- Caddy 配置：
+  - `Caddyfile`
+- Traefik 配置：
+  - `traefik.yml`
+  - `dynamic/*.yml`
+- 反代容器编排：
+  - `docker-compose.proxy.yml`
+- TLS / 证书脚本（如有）：
+  - `scripts/*.sh`
 
-```bash
-python -m pip install --upgrade pip
-python -m pip install -r requirements.txt
-PYTHONPATH=$PWD python examples/analyze_usage.py
-```
+## 建议目录结构
 
-Windows 快速部署（PowerShell）：
+infra/reverse_proxy/
+- README.md
+- nginx/
+  - nginx.conf
+  - conf.d/
+- caddy/
+  - Caddyfile
+- traefik/
+  - traefik.yml
+- scripts/
 
-```powershell
-python -m venv .venv
-.\.venv\Scripts\Activate.ps1
-python -m pip install --upgrade pip
-python -m pip install -r requirements.txt
-uvicorn audio_agent.api.server:app --host 127.0.0.1 --port 9000
-```
+## 迁移建议
 
-浏览器访问：`http://127.0.0.1:9000/`
-
-完整 Windows 步骤见：`docs/windows-deployment.md`
-
-启动文档本地预览（推荐先安装 mkdocs-material）：
-
-```bash
-python -m pip install mkdocs-material
-python -m mkdocs serve
-```
-
-主要目录：
-
-- `audio_agent/hardware/`：后端实现与抽象接口
-- `audio_agent/analysis/`：FFT、动态范围与延迟测量
-- `audio_agent/decision/`：规则与动作执行器
-- `examples/`：示例脚本
-- `tests/`：自动化测试
-
-更多资料请查看文档站点：`docs/`（MkDocs）与 `docs_sphinx/`（Sphinx API）。
+1. 先将当前根目录中的反代文件复制到本目录并验证可用。
+2. 验证通过后再删除根目录中的重复文件，避免中断服务。
+3. 在项目主 README 中补充“反代配置位置”说明，减少协作歧义。
