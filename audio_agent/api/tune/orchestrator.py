@@ -5,6 +5,62 @@ import numpy as np
 import time
 
 
+def _to_float(value: Any) -> float | None:
+    try:
+        v = float(value)
+    except Exception:
+        return None
+    if not np.isfinite(v):
+        return None
+    return v
+
+
+def _compute_combined_score(
+    *,
+    features: dict[str, Any],
+    evaluation: dict[str, Any],
+    target_center: float,
+) -> float:
+    """多目标评分（越低越好）。
+
+    目标：
+    - 响度误差（主项）
+    - 动态范围惩罚（dynamic_span_db > 18）
+    - 峰值惩罚（peak_db > -1，强惩罚）
+    """
+    w_loudness = 1.0
+    w_dynamic = 0.4
+    w_peak = 8.0
+
+    rms_db = _to_float(features.get("avg_rms_db"))
+    peak_db = _to_float(features.get("peak_db"))
+    dynamic_span_db = _to_float(features.get("dynamic_span_db"))
+
+    error_db = _to_float(evaluation.get("error_db"))
+    if error_db is None:
+        if rms_db is not None:
+            error_db = float(target_center) - rms_db
+        else:
+            error_db = 60.0  # 无法提特征时给高惩罚
+
+    loudness_term = abs(float(error_db))
+
+    dynamic_term = 0.0
+    if dynamic_span_db is not None and dynamic_span_db > 18.0:
+        dynamic_term = dynamic_span_db - 18.0
+
+    peak_term = 0.0
+    if peak_db is not None and peak_db > -1.0:
+        peak_term = peak_db + 1.0  # >0 触发惩罚，越接近/超过 0dBFS 越大
+
+    score = (
+        w_loudness * loudness_term
+        + w_dynamic * dynamic_term
+        + w_peak * peak_term
+    )
+    return float(score)
+
+
 def run_agent_tuning(
     *,
     audio_data: np.ndarray,
@@ -37,6 +93,9 @@ def run_agent_tuning(
     final_evaluation = evaluate_step_fn(final_features, target_center)
     started_at = time.perf_counter()
 
+    best_score = float("inf")
+    best_step = 0
+
     emit_event_fn(
         event_type="upload_tune_started",
         request_id=request_id,
@@ -55,9 +114,18 @@ def run_agent_tuning(
         applied = apply_profile_fn(audio_data, profile)
         features = extract_features_fn(applied, samplerate)
         evaluation = evaluate_step_fn(features, target_center)
+        combined_score = _compute_combined_score(
+            features=features,
+            evaluation=evaluation,
+            target_center=target_center,
+        )
         action_name = "evaluate"
         step_thought = ""
         step_llm_used = False
+
+        if combined_score < best_score:
+            best_score = combined_score
+            best_step = step
 
         history.append(
             {
@@ -65,6 +133,7 @@ def run_agent_tuning(
                 "profile": dict(profile),
                 "features": features,
                 "evaluation": evaluation,
+                "combined_score": round(float(combined_score), 4),
                 "thought": "",
                 "llm_used": False,
                 "step_elapsed_ms": 0.0,
@@ -77,7 +146,14 @@ def run_agent_tuning(
         if evaluation.get("fit") == "good":
             action_name = "stop_fit_good"
             step_thought = "当前拟合已达标，停止迭代。"
-            actions.append({"step": step, "action": action_name, "reason": "fit_reached"})
+            actions.append(
+                {
+                    "step": step,
+                    "action": action_name,
+                    "reason": "fit_reached",
+                    "combined_score": round(float(combined_score), 4),
+                }
+            )
             step_elapsed_ms = (time.perf_counter() - step_started_at) * 1000.0
             if step_min_ms > 0 and step_elapsed_ms < step_min_ms:
                 time.sleep((step_min_ms - step_elapsed_ms) / 1000.0)
@@ -93,6 +169,7 @@ def run_agent_tuning(
                     "action": action_name,
                     "fit": evaluation.get("fit"),
                     "error_db": evaluation.get("error_db"),
+                    "combined_score": round(float(combined_score), 4),
                     "thought": step_thought,
                     "step_elapsed_ms": round(step_elapsed_ms, 2),
                 },
@@ -135,6 +212,7 @@ def run_agent_tuning(
                     "thought": step_thought,
                     "llm_used": step_llm_used,
                     "error_code": llm_error_code,
+                    "combined_score": round(float(combined_score), 4),
                 }
             )
             step_elapsed_ms = (time.perf_counter() - step_started_at) * 1000.0
@@ -151,6 +229,7 @@ def run_agent_tuning(
                     "action": action_name,
                     "fit": evaluation.get("fit"),
                     "error_db": evaluation.get("error_db"),
+                    "combined_score": round(float(combined_score), 4),
                     "thought": step_thought,
                     "step_elapsed_ms": round(step_elapsed_ms, 2),
                     "error_code": llm_error_code,
@@ -171,6 +250,7 @@ def run_agent_tuning(
                     "thought": step_thought,
                     "llm_used": step_llm_used,
                     "error_code": llm_error_code,
+                    "combined_score": round(float(combined_score), 4),
                 }
             )
             step_elapsed_ms = (time.perf_counter() - step_started_at) * 1000.0
@@ -187,6 +267,7 @@ def run_agent_tuning(
                     "action": action_name,
                     "fit": evaluation.get("fit"),
                     "error_db": evaluation.get("error_db"),
+                    "combined_score": round(float(combined_score), 4),
                     "thought": step_thought,
                     "step_elapsed_ms": round(step_elapsed_ms, 2),
                     "error_code": llm_error_code,
@@ -207,6 +288,7 @@ def run_agent_tuning(
                 "thought": step_thought,
                 "llm_used": step_llm_used,
                 "error_code": llm_error_code,
+                "combined_score": round(float(combined_score), 4),
             }
         )
         profile = next_profile
@@ -226,6 +308,7 @@ def run_agent_tuning(
                 "action": action_name,
                 "fit": evaluation.get("fit"),
                 "error_db": evaluation.get("error_db"),
+                "combined_score": round(float(combined_score), 4),
                 "thought": step_thought,
                 "llm_used": step_llm_used,
                 "step_elapsed_ms": round(step_elapsed_ms, 2),
@@ -241,6 +324,7 @@ def run_agent_tuning(
         payload={
             "steps": len(history),
             "fit": final_evaluation.get("fit") if final_evaluation else None,
+            "best_score": round(float(best_score), 4) if np.isfinite(best_score) else None,
             "total_elapsed_ms": round(total_elapsed_ms, 2),
         },
     )
@@ -252,6 +336,8 @@ def run_agent_tuning(
         "actions": actions,
         "final_features": final_features,
         "final_evaluation": final_evaluation,
+        "best_score": float(best_score) if np.isfinite(best_score) else None,
+        "best_step": int(best_step),
         "steps": steps,
         "step_min_ms": step_min_ms,
         "total_elapsed_ms": total_elapsed_ms,
