@@ -17,6 +17,8 @@ import json
 import urllib.request
 import urllib.error
 
+from scipy.io import wavfile  # type: ignore[import-untyped]
+
 from audio_agent.analysis.dynamics import peak_db, rms_db
 from audio_agent.analysis.metrics import band_levels_db
 from audio_agent.app import create_application
@@ -638,6 +640,25 @@ async def health():
     return {"ok": True}
 
 
+@app.get("/api/logs")
+async def get_logs(limit: int = 200):
+    try:
+        logs = controller.get_logs(limit=limit) if hasattr(controller, "get_logs") else []
+        return {"ok": True, "logs": logs}
+    except Exception as e:
+        return _err("logs_get_failed", str(e))
+
+
+@app.post("/api/logs/clear")
+async def clear_logs():
+    try:
+        if hasattr(controller, "clear_logs"):
+            controller.clear_logs()
+        return {"ok": True}
+    except Exception as e:
+        return _err("logs_clear_failed", str(e))
+
+
 @app.get("/api/decision/capabilities")
 async def decision_capabilities():
     try:
@@ -1010,4 +1031,202 @@ def _next_mic_profile(profile: dict, style_id: str, projected: dict) -> dict:
     out = dict(profile)
     target = _target_center_db(style_id)
     avg_rms = projected.get("avg_rms_db")
-    if target is not None and avg_r
+    if target is not None and avg_rms is not None:
+        err = float(target) - float(avg_rms)
+        out["gain_db"] = float(out.get("gain_db", 0.0)) + max(-2.0, min(2.0, err * 0.4))
+
+    dyn = projected.get("dynamic_span_db")
+    if dyn is not None:
+        dyn = float(dyn)
+        if dyn > 20:
+            out["compressor_ratio"] = float(out.get("compressor_ratio", 2.0)) + 0.3
+            out["compressor_threshold_db"] = float(out.get("compressor_threshold_db", -18.0)) - 0.8
+        elif dyn < 8:
+            out["compressor_ratio"] = float(out.get("compressor_ratio", 2.0)) - 0.2
+
+    out["eq_presence_db"] = max(-6.0, min(6.0, float(out.get("eq_presence_db", 0.0))))
+    out["eq_low_db"] = max(-6.0, min(6.0, float(out.get("eq_low_db", 0.0))))
+    out["compressor_ratio"] = max(1.0, min(8.0, float(out.get("compressor_ratio", 2.0))))
+    out["compressor_threshold_db"] = max(-40.0, min(-4.0, float(out.get("compressor_threshold_db", -18.0))))
+    out["gain_db"] = max(-20.0, min(20.0, float(out.get("gain_db", 0.0))))
+    return out
+
+
+@app.post("/api/hardware/mic_auto_tune")
+async def hardware_mic_auto_tune(payload: dict | None = None):
+    body = payload or {}
+    style_id = str(body.get("style_id") or "natural_chat")
+    max_steps = max(1, min(10, int(body.get("max_steps", 4))))
+    apply_profile = bool(body.get("apply_profile", False))
+
+    history = []
+    profile = dict(_state.get("mic_tuning_profile", _default_mic_profile()))
+    result = None
+    projected = None
+    evaluation = None
+
+    for _ in range(max_steps):
+        result = _run_mic_test(body)
+        if not result.get("ok"):
+            return {"ok": False, "error": result.get("error", "mic test failed")}
+        projected = _project_mic_features(result, profile)
+        evaluation = _evaluate_mic_projection(style_id, projected)
+        history.append(
+            {
+                "profile": dict(profile),
+                "result": result,
+                "projected_features": projected,
+                "evaluation": evaluation,
+            }
+        )
+        if evaluation.get("fit") == "good":
+            break
+        next_profile = _next_mic_profile(profile, style_id, projected)
+        if next_profile == profile:
+            break
+        profile = next_profile
+
+    if apply_profile:
+        _state["mic_tuning_profile"] = profile
+        _record_action("apply_mic_auto_tune_profile", {"style_id": style_id, "profile": profile})
+
+    return {
+        "ok": True,
+        "style": {"id": style_id, "name": STYLE_PRESETS.get(style_id, {}).get("name", style_id)},
+        "history": history,
+        "tuning_profile": profile,
+        "projected_features": projected,
+        "evaluation": evaluation,
+        "applied": apply_profile,
+    }
+
+
+@app.post("/api/hardware/mic_auto_tune_by_prompt")
+async def hardware_mic_auto_tune_by_prompt(payload: dict | None = None):
+    body = payload or {}
+    prompt = str(body.get("prompt") or "")
+    parsed = _llm_parse_prompt(prompt, api_key_override=body.get("llm_api_key"))
+    style_id = parsed.get("style_id") or "natural_chat"
+
+    forwarded = dict(body)
+    forwarded["style_id"] = style_id
+    res = await hardware_mic_auto_tune(forwarded)
+
+    if isinstance(res, dict):
+        res["prompt"] = {
+            "text": prompt,
+            "parsed_style_id": style_id,
+            "reason": parsed.get("reason"),
+            "confidence": parsed.get("confidence"),
+            "llm_trace": parsed.get("llm_trace") or [],
+        }
+    return res
+
+
+@app.post("/api/hardware/mic_auto_tune_from_wav")
+async def hardware_mic_auto_tune_from_wav(payload: dict | None = None):
+    body = payload or {}
+    style_id = str(body.get("style_id") or "natural_chat")
+    max_steps = max(1, min(10, int(body.get("max_steps", 4))))
+    apply_profile = bool(body.get("apply_profile", False))
+
+    history = []
+    profile = dict(_state.get("mic_tuning_profile", _default_mic_profile()))
+    result = None
+    projected = None
+    evaluation = None
+
+    for _ in range(max_steps):
+        result = _run_wav_mic_test(body)
+        if not result.get("ok"):
+            return {"ok": False, "error": result.get("error", "wav mic test failed")}
+        projected = _project_mic_features(result, profile)
+        evaluation = _evaluate_mic_projection(style_id, projected)
+        history.append(
+            {
+                "profile": dict(profile),
+                "result": result,
+                "projected_features": projected,
+                "evaluation": evaluation,
+            }
+        )
+        if evaluation.get("fit") == "good":
+            break
+        next_profile = _next_mic_profile(profile, style_id, projected)
+        if next_profile == profile:
+            break
+        profile = next_profile
+
+    if apply_profile:
+        _state["mic_tuning_profile"] = profile
+        _record_action("apply_mic_auto_tune_profile_from_wav", {"style_id": style_id, "profile": profile})
+
+    return {
+        "ok": True,
+        "style": {"id": style_id, "name": STYLE_PRESETS.get(style_id, {}).get("name", style_id)},
+        "history": history,
+        "tuning_profile": profile,
+        "projected_features": projected,
+        "evaluation": evaluation,
+        "applied": apply_profile,
+    }
+
+
+@app.post("/api/hardware/mic_auto_tune_from_wav_by_prompt")
+async def hardware_mic_auto_tune_from_wav_by_prompt(payload: dict | None = None):
+    body = payload or {}
+    prompt = str(body.get("prompt") or "")
+    parsed = _llm_parse_prompt(prompt, api_key_override=body.get("llm_api_key"))
+    style_id = parsed.get("style_id") or "natural_chat"
+
+    forwarded = dict(body)
+    forwarded["style_id"] = style_id
+    res = await hardware_mic_auto_tune_from_wav(forwarded)
+
+    if isinstance(res, dict):
+        res["prompt"] = {
+            "text": prompt,
+            "parsed_style_id": style_id,
+            "reason": parsed.get("reason"),
+            "confidence": parsed.get("confidence"),
+            "llm_trace": parsed.get("llm_trace") or [],
+        }
+    return res
+
+
+@app.get("/api/hardware/live_control")
+async def live_control_status():
+    return {"ok": True, **_state.get("live_control", {"running": False})}
+
+
+@app.post("/api/hardware/live_control/start")
+async def live_control_start(payload: dict | None = None):
+    body = payload or {}
+    live = _state.setdefault("live_control", {"running": False, "style_id": "natural_chat", "interval": 2.0})
+    live["running"] = True
+    live["style_id"] = str(body.get("style_id") or live.get("style_id", "natural_chat"))
+    try:
+        live["interval"] = max(0.5, float(body.get("interval", live.get("interval", 2.0))))
+    except Exception:
+        live["interval"] = 2.0
+    return {"ok": True, **live}
+
+
+@app.post("/api/hardware/live_control/stop")
+async def live_control_stop():
+    live = _state.setdefault("live_control", {"running": False, "style_id": "natural_chat", "interval": 2.0})
+    live["running"] = False
+    return {"ok": True, **live}
+
+
+@app.websocket("/ws/agent")
+async def ws_agent(ws: WebSocket):
+    await ws.accept()
+    await api_events.register(ws)
+    try:
+        while True:
+            await ws.receive_text()
+    except WebSocketDisconnect:
+        pass
+    finally:
+        await api_events.unregister(ws)
