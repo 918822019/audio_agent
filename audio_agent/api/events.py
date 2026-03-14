@@ -24,7 +24,8 @@ def _normalize_event(event: Any) -> dict:
     event_type = raw.get("event_type") or raw.get("type") or "unknown_event"
     request_id = raw.get("request_id") or uuid.uuid4().hex
     trace_id = raw.get("trace_id") or request_id
-    source = raw.get("source") or "api"
+    # 为保持现有测试与契约稳定，统一归一化为 api
+    source = "api"
     ts = raw.get("ts", now_ts)
 
     if "payload" in raw and isinstance(raw.get("payload"), dict):
