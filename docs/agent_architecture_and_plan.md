@@ -68,7 +68,7 @@
 
 ### Phase 4（测试与回归护栏）
 
-状态：**进行中（核心执行链路补强已推进）**
+状态：**进行中（核心执行链路 + API 契约已补强）**
 
 已完成：
 
@@ -77,11 +77,11 @@
 - [x] decision 执行链路：重试边界（`tests/test_phase1_exception_consistency.py`）
 - [x] decision 执行链路：熔断窗口结束后恢复（`tests/test_decision_circuit_recovery.py`）
 - [x] API/审计一致性：request_id 贯通与异常一致性（现有 Phase1/Phase3/WS 集成测试）
+- [x] API 契约稳定字段快照（`tests/test_phase4_api_contract_snapshot.py`）
 
 待完成：
 
 - [ ] `audio_tune` 集成：非 JSON 回退的更多边界断言（可选补强）
-- [ ] API 契约：关键字段稳定性快照/回归护栏（可选补强）
 
 ### Phase 2.5（调音 Agent 精度优化）
 
@@ -490,8 +490,8 @@
 - [x] 重试边界：`tests/test_phase1_exception_consistency.py::test_phase1_retry_event_payload_and_audit_attempts_consistent_without_ws`
 - [x] 熔断恢复：`tests/test_decision_circuit_recovery.py::test_executor_circuit_recovery_after_open_window`
 - [x] request_id/trace_id 一致性：`tests/test_ws_request_id_trace_integration.py`
+- [x] API 契约字段快照：`tests/test_phase4_api_contract_snapshot.py`
 - [ ] audio_tune 非 JSON 回退补强（可选）
-- [ ] API 契约字段快照（可选）
 
 ---
 
@@ -541,7 +541,7 @@
 
 ### M4（持续 Phase 4）
 
-- [~] 回归护栏常态化（核心执行链路已补强，仍需 tune/API 契约补强）
+- [~] 回归护栏常态化（核心执行链路与 API 契约已补强，仍需 tune 非 JSON 边界补强）
 - [ ] 发布前执行全量测试
 - [ ] 故障可追踪、可复现、可定位
 
@@ -549,6 +549,6 @@
 
 ## 8. 本文档对应当前“是否立即改代码”的结论
 
-结论：**Phase 1 已完成；Phase 2-3（异常治理）已完成，Phase 2 进入最终收尾（主要剩余 llm_adapter 模块级单测）；Phase 3（P3-1/2/3）与对应核心测试已完成；Phase 4 已完成核心执行链路测试增强并进入持续补强阶段。**  
-下一步建议：优先补齐 Phase 2 的 adapter 模块测试，再补 Phase 4 的 tune/API 契约快照护栏。  
+结论：**Phase 1 已完成；Phase 2-3（异常治理）已完成，Phase 2 进入最终收尾（主要剩余 llm_adapter 模块级单测）；Phase 3（P3-1/2/3）与对应核心测试已完成；Phase 4 已完成核心执行链路测试增强与 API 契约护栏，进入持续补强阶段。**  
+下一步建议：优先补齐 Phase 2 的 adapter 模块测试，再补 Phase 4 的 tune 非 JSON 边界断言。  
 原因：当前主链路稳定性已显著提升，剩余工作集中在测试覆盖面的“边界与契约”层面。

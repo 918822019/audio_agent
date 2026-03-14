@@ -41,6 +41,10 @@ uvicorn audio_agent.api.server:app --host 127.0.0.1 --port 9000
   - 已新增 `ContextAwarePolicy`（cooldown / capabilities 过滤 / 冲突消解）
   - 已支持通过环境变量灰度切换策略（`DECISION_POLICY`）
   - 已完成 history 语义统一（`timestamp/request_id/trace_id/status/latency_ms`）
+- **Phase 4：进行中（核心回归护栏已补强）**
+  - 已覆盖执行链路：幂等/重试/熔断打开与恢复
+  - 已新增 API 契约快照测试（execute/audio_tune/audit 稳定字段）
+  - 待补：audio_tune 非 JSON 回退边界补强
 - **Phase 2.5：计划中**
   - 调音精度优化（多目标评分、自适应步长、最佳步回滚等）
 
