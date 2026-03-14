@@ -54,12 +54,16 @@ def test_audio_tune_upload_agent_iterates_and_returns_json():
     assert "gain_db" in payload["tuning_profile"]
     assert isinstance(payload.get("audio_base64"), str)
     assert len(payload["audio_base64"]) > 20
+    assert isinstance(payload.get("request_id"), str) and payload["request_id"]
+    assert isinstance(payload.get("trace_id"), str) and payload["trace_id"]
     # verify ReAct thought fields exist in history
     for h in payload["history"]:
         assert "thought" in h
         assert "llm_used" in h
         assert isinstance(h["thought"], str)
         assert isinstance(h["llm_used"], bool)
+        assert "step_elapsed_ms" in h
+        assert isinstance(h["step_elapsed_ms"], (int, float))
 
 
 def test_audio_tune_upload_without_mode_defaults_to_agent():
@@ -410,12 +414,7 @@ def test_audio_tune_agent_llm_parse_fail_exposes_preview(monkeypatch):
     assert "普通说明文字" in payload["history"][0]["thought"]
 
 
-# ── 多工具 ReAct 升级测试 ─────────────────────────────────────────────────────
-
-
 def _make_llm_resp(content_str: str) -> object:
-    """Helper: wrap content string in an OpenAI-style response object."""
-
     class _Resp:
         def __enter__(self):
             return self
@@ -432,8 +431,7 @@ def _make_llm_resp(content_str: str) -> object:
 
 
 def test_audio_tune_agent_tool_adjust_gain_is_routed(monkeypatch):
-    """LLM 返回 adjust_gain 工具时 actions 中 tool 字段应为 adjust_gain。"""
-    wav_bytes = _make_test_wav_bytes(amplitude=0.02)  # 响度偏低，触发调整
+    wav_bytes = _make_test_wav_bytes(amplitude=0.02)
 
     llm_reply = json.dumps(
         {
@@ -462,14 +460,12 @@ def test_audio_tune_agent_tool_adjust_gain_is_routed(monkeypatch):
     payload = resp.json()
     assert payload["ok"] is True
     assert payload["history"][0]["llm_used"] is True
-    # action 字段应反映实际工具名
     action_entry = next((a for a in payload.get("actions", []) if a["step"] == 1), None)
     assert action_entry is not None
     assert action_entry.get("tool") == "adjust_gain"
 
 
 def test_audio_tune_agent_tool_finish_stops_early(monkeypatch):
-    """LLM 返回 finish 工具时 agent 应在该步停止，action 为 stop_llm_finish。"""
     wav_bytes = _make_test_wav_bytes(amplitude=0.05)
 
     llm_reply = json.dumps(
@@ -498,7 +494,6 @@ def test_audio_tune_agent_tool_finish_stops_early(monkeypatch):
     assert resp.status_code == 200
     payload = resp.json()
     assert payload["ok"] is True
-    # finish 在第 1 步触发，history 应只有 1 条
     assert len(payload["history"]) == 1
     stop_action = payload["actions"][-1]
     assert stop_action["action"] == "stop_llm_finish"
@@ -506,7 +501,6 @@ def test_audio_tune_agent_tool_finish_stops_early(monkeypatch):
 
 
 def test_audio_tune_agent_old_format_compat_no_tool_field(monkeypatch):
-    """旧格式（无 tool 字段，直接含参数键）应向下兼容并成功解析。"""
     wav_bytes = _make_test_wav_bytes(amplitude=0.2)
 
     llm_reply = json.dumps(
@@ -540,7 +534,6 @@ def test_audio_tune_agent_old_format_compat_no_tool_field(monkeypatch):
     assert payload["ok"] is True
     assert payload["history"][0]["llm_used"] is True
     assert "兼容旧格式" in payload["history"][0]["thought"]
-    # 自动映射为 adjust_all
     action_entry = next((a for a in payload.get("actions", []) if a["step"] == 1), None)
     if action_entry:
         assert action_entry.get("tool") == "adjust_all"
@@ -565,3 +558,39 @@ def test_audio_tune_request_id_and_trace_id_passthrough():
     assert payload["ok"] is True
     assert payload.get("request_id") == "req-audio-001"
     assert payload.get("trace_id") == "trace-audio-001"
+
+
+def test_audio_tune_history_actions_step_consistency():
+    wav_bytes = _make_test_wav_bytes()
+
+    response = client.post(
+        "/api/audio/tune",
+        files={"file": ("demo.wav", wav_bytes, "audio/wav")},
+        data={
+            "mode": "agent",
+            "max_steps": "4",
+            "use_llm": "false",
+        },
+    )
+
+    assert response.status_code == 200
+    payload = response.json()
+    assert payload.get("ok") is True
+
+    history = payload.get("history", [])
+    actions = payload.get("actions", [])
+    assert isinstance(history, list)
+    assert isinstance(actions, list)
+
+    history_steps = {h.get("step") for h in history if isinstance(h, dict)}
+    for a in actions:
+        if isinstance(a, dict) and "step" in a:
+            assert a["step"] in history_steps
+
+    for h in history:
+        ev = h.get("evaluation", {})
+        assert isinstance(ev, dict)
+        assert "fit" in ev
+        assert ev["fit"] in {"good", "warn", "bad"}
+        if ev.get("error_db") is not None:
+            assert isinstance(ev["error_db"], (int, float))
