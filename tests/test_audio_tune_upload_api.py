@@ -1,6 +1,7 @@
 import io
 import os
 import wave
+import json
 
 import numpy as np
 from fastapi.testclient import TestClient
@@ -53,6 +54,12 @@ def test_audio_tune_upload_agent_iterates_and_returns_json():
     assert "gain_db" in payload["tuning_profile"]
     assert isinstance(payload.get("audio_base64"), str)
     assert len(payload["audio_base64"]) > 20
+    # verify ReAct thought fields exist in history
+    for h in payload["history"]:
+        assert "thought" in h
+        assert "llm_used" in h
+        assert isinstance(h["thought"], str)
+        assert isinstance(h["llm_used"], bool)
 
 
 def test_audio_tune_upload_without_mode_defaults_to_agent():
@@ -173,3 +180,367 @@ def test_audio_tune_upload_llm_missing_key_reason_is_explicit():
         "llm_exception_fallback",
         "keyword_match",
     }
+
+
+def test_audio_tune_agent_numeric_fallback_has_thought():
+    """use_llm=false 时每步应使用数值公式，llm_used=False，thought 非空。"""
+    wav_bytes = _make_test_wav_bytes()
+
+    response = client.post(
+        "/api/audio/tune",
+        files={"file": ("demo.wav", wav_bytes, "audio/wav")},
+        data={
+            "mode": "agent",
+            "max_steps": "4",
+            "use_llm": "false",
+        },
+    )
+
+    assert response.status_code == 200
+    payload = response.json()
+    assert payload["ok"] is True
+    assert payload["mode"] == "agent"
+    for h in payload.get("history", []):
+        assert h["llm_used"] is False
+        assert len(h["thought"]) > 0
+    for a in payload.get("actions", []):
+        if a["action"] in {
+            "update_profile",
+            "stop_no_profile_change",
+            "stop_profile_limit_reached",
+        }:
+            assert a.get("llm_used") is False
+
+
+def test_audio_tune_agent_llm_response_with_fenced_json_is_parsed(monkeypatch):
+    wav_bytes = _make_test_wav_bytes(amplitude=0.2)
+
+    class _FakeResp:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, exc_type, exc, tb):
+            return False
+
+        def read(self):
+            payload = {
+                "choices": [
+                    {
+                        "message": {
+                            "content": (
+                                "先给结论，再给JSON。\\n"
+                                "```json\\n"
+                                '{"thought":"提高响度并稍增压缩",'
+                                '"gain_db":2.5,"compressor_ratio":2.4,'
+                                '"compressor_threshold_db":-19.0,'
+                                '"eq_low_db":0.3,"eq_presence_db":0.5}\\n'
+                                "```\\n"
+                                "完成。"
+                            )
+                        }
+                    }
+                ]
+            }
+            return json.dumps(payload).encode("utf-8")
+
+    monkeypatch.setattr(
+        server_mod.audio_tune.urllib.request,
+        "urlopen",
+        lambda *args, **kwargs: _FakeResp(),
+    )
+
+    response = client.post(
+        "/api/audio/tune",
+        files={"file": ("demo.wav", wav_bytes, "audio/wav")},
+        data={
+            "mode": "agent",
+            "max_steps": "1",
+            "use_llm": "true",
+            "llm_api_key": "dummy-key",
+        },
+    )
+
+    assert response.status_code == 200
+    payload = response.json()
+    assert payload["ok"] is True
+    assert payload["mode"] == "agent"
+    assert len(payload.get("history", [])) >= 1
+    assert payload["history"][0]["llm_used"] is True
+    assert "提高响度" in payload["history"][0]["thought"]
+
+
+def test_audio_tune_agent_llm_direct_json_body_is_parsed(monkeypatch):
+    wav_bytes = _make_test_wav_bytes(amplitude=0.2)
+
+    class _FakeResp:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, exc_type, exc, tb):
+            return False
+
+        def read(self):
+            payload = {
+                "thought": "直接 JSON 响应体",
+                "gain_db": 1.8,
+                "compressor_ratio": 2.2,
+                "compressor_threshold_db": -20.0,
+                "eq_low_db": 0.0,
+                "eq_presence_db": 0.4,
+            }
+            return json.dumps(payload).encode("utf-8")
+
+    monkeypatch.setattr(
+        server_mod.audio_tune.urllib.request,
+        "urlopen",
+        lambda *args, **kwargs: _FakeResp(),
+    )
+
+    response = client.post(
+        "/api/audio/tune",
+        files={"file": ("demo.wav", wav_bytes, "audio/wav")},
+        data={
+            "mode": "agent",
+            "max_steps": "1",
+            "use_llm": "true",
+            "llm_api_key": "dummy-key",
+        },
+    )
+
+    assert response.status_code == 200
+    payload = response.json()
+    assert payload["ok"] is True
+    assert payload["history"][0]["llm_used"] is True
+    assert payload["history"][0]["thought"] == "直接 JSON 响应体"
+
+
+def test_audio_tune_agent_llm_plain_text_kv_is_parsed(monkeypatch):
+    wav_bytes = _make_test_wav_bytes(amplitude=0.2)
+
+    class _FakeResp:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, exc_type, exc, tb):
+            return False
+
+        def read(self):
+            payload = {
+                "choices": [
+                    {
+                        "message": {
+                            "content": (
+                                "Thought: 需要提高响度并稍微增强压缩\n"
+                                "gain_db: 2.1\n"
+                                "compressor_ratio: 2.5\n"
+                                "compressor_threshold_db: -20\n"
+                                "eq_low_db: 0.2\n"
+                                "eq_presence_db: 0.6"
+                            )
+                        }
+                    }
+                ]
+            }
+            return json.dumps(payload).encode("utf-8")
+
+    monkeypatch.setattr(
+        server_mod.audio_tune.urllib.request,
+        "urlopen",
+        lambda *args, **kwargs: _FakeResp(),
+    )
+
+    response = client.post(
+        "/api/audio/tune",
+        files={"file": ("demo.wav", wav_bytes, "audio/wav")},
+        data={
+            "mode": "agent",
+            "max_steps": "1",
+            "use_llm": "true",
+            "llm_api_key": "dummy-key",
+        },
+    )
+
+    assert response.status_code == 200
+    payload = response.json()
+    assert payload["ok"] is True
+    assert payload["history"][0]["llm_used"] is True
+    assert "提高响度" in payload["history"][0]["thought"]
+
+
+def test_audio_tune_agent_llm_parse_fail_exposes_preview(monkeypatch):
+    wav_bytes = _make_test_wav_bytes(amplitude=0.2)
+
+    class _FakeResp:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, exc_type, exc, tb):
+            return False
+
+        def read(self):
+            payload = {
+                "choices": [
+                    {"message": {"content": "这是一段普通说明文字，没有可提取参数。"}}
+                ]
+            }
+            return json.dumps(payload).encode("utf-8")
+
+    monkeypatch.setattr(
+        server_mod.audio_tune.urllib.request,
+        "urlopen",
+        lambda *args, **kwargs: _FakeResp(),
+    )
+
+    response = client.post(
+        "/api/audio/tune",
+        files={"file": ("demo.wav", wav_bytes, "audio/wav")},
+        data={
+            "mode": "agent",
+            "max_steps": "1",
+            "use_llm": "true",
+            "llm_api_key": "dummy-key",
+        },
+    )
+
+    assert response.status_code == 200
+    payload = response.json()
+    assert payload["ok"] is True
+    assert payload["history"][0]["llm_used"] is False
+    assert "原始返回预览" in payload["history"][0]["thought"]
+    assert "普通说明文字" in payload["history"][0]["thought"]
+
+
+# ── 多工具 ReAct 升级测试 ─────────────────────────────────────────────────────
+
+
+def _make_llm_resp(content_str: str) -> object:
+    """Helper: wrap content string in an OpenAI-style response object."""
+
+    class _Resp:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+        def read(self):
+            return json.dumps(
+                {"choices": [{"message": {"content": content_str}}]}
+            ).encode("utf-8")
+
+    return _Resp()
+
+
+def test_audio_tune_agent_tool_adjust_gain_is_routed(monkeypatch):
+    """LLM 返回 adjust_gain 工具时 actions 中 tool 字段应为 adjust_gain。"""
+    wav_bytes = _make_test_wav_bytes(amplitude=0.02)  # 响度偏低，触发调整
+
+    llm_reply = json.dumps(
+        {
+            "thought": "响度偏低，仅调增益即可",
+            "tool": "adjust_gain",
+            "args": {"gain_db": 4.0},
+        }
+    )
+    monkeypatch.setattr(
+        server_mod.audio_tune.urllib.request,
+        "urlopen",
+        lambda *a, **kw: _make_llm_resp(llm_reply),
+    )
+
+    resp = client.post(
+        "/api/audio/tune",
+        files={"file": ("demo.wav", wav_bytes, "audio/wav")},
+        data={
+            "mode": "agent",
+            "max_steps": "1",
+            "use_llm": "true",
+            "llm_api_key": "key",
+        },
+    )
+    assert resp.status_code == 200
+    payload = resp.json()
+    assert payload["ok"] is True
+    assert payload["history"][0]["llm_used"] is True
+    # action 字段应反映实际工具名
+    action_entry = next((a for a in payload.get("actions", []) if a["step"] == 1), None)
+    assert action_entry is not None
+    assert action_entry.get("tool") == "adjust_gain"
+
+
+def test_audio_tune_agent_tool_finish_stops_early(monkeypatch):
+    """LLM 返回 finish 工具时 agent 应在该步停止，action 为 stop_llm_finish。"""
+    wav_bytes = _make_test_wav_bytes(amplitude=0.05)
+
+    llm_reply = json.dumps(
+        {
+            "thought": "当前音频已达目标响度，无需继续调整",
+            "tool": "finish",
+            "args": {"reason": "目标已达成"},
+        }
+    )
+    monkeypatch.setattr(
+        server_mod.audio_tune.urllib.request,
+        "urlopen",
+        lambda *a, **kw: _make_llm_resp(llm_reply),
+    )
+
+    resp = client.post(
+        "/api/audio/tune",
+        files={"file": ("demo.wav", wav_bytes, "audio/wav")},
+        data={
+            "mode": "agent",
+            "max_steps": "5",
+            "use_llm": "true",
+            "llm_api_key": "key",
+        },
+    )
+    assert resp.status_code == 200
+    payload = resp.json()
+    assert payload["ok"] is True
+    # finish 在第 1 步触发，history 应只有 1 条
+    assert len(payload["history"]) == 1
+    stop_action = payload["actions"][-1]
+    assert stop_action["action"] == "stop_llm_finish"
+    assert stop_action.get("tool") == "finish"
+
+
+def test_audio_tune_agent_old_format_compat_no_tool_field(monkeypatch):
+    """旧格式（无 tool 字段，直接含参数键）应向下兼容并成功解析。"""
+    wav_bytes = _make_test_wav_bytes(amplitude=0.2)
+
+    llm_reply = json.dumps(
+        {
+            "thought": "兼容旧格式",
+            "gain_db": 2.0,
+            "compressor_ratio": 2.5,
+            "compressor_threshold_db": -20.0,
+            "eq_low_db": 0.0,
+            "eq_presence_db": 0.3,
+        }
+    )
+    monkeypatch.setattr(
+        server_mod.audio_tune.urllib.request,
+        "urlopen",
+        lambda *a, **kw: _make_llm_resp(llm_reply),
+    )
+
+    resp = client.post(
+        "/api/audio/tune",
+        files={"file": ("demo.wav", wav_bytes, "audio/wav")},
+        data={
+            "mode": "agent",
+            "max_steps": "1",
+            "use_llm": "true",
+            "llm_api_key": "key",
+        },
+    )
+    assert resp.status_code == 200
+    payload = resp.json()
+    assert payload["ok"] is True
+    assert payload["history"][0]["llm_used"] is True
+    assert "兼容旧格式" in payload["history"][0]["thought"]
+    # 自动映射为 adjust_all
+    action_entry = next((a for a in payload.get("actions", []) if a["step"] == 1), None)
+    if action_entry:
+        assert action_entry.get("tool") == "adjust_all"
