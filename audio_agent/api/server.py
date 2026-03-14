@@ -1001,7 +1001,7 @@ def _evaluate_mic_projection(style_id: str, projected: dict) -> dict:
         return {"fit": "warn", "score": 50.0, "adjustments": ["目标或特征缺失"], "target": {"center_db": target}}
     err = abs(float(target) - float(avg_rms))
     score = max(0.0, 100.0 - err * 8.0)
-    fit = "good" if score >= 80 else ("warn" if score >= 50 else "bad")
+    fit = "good" if score >= 80 else ("warn" if score >= 40 else "bad")
     adjustments = []
     if fit != "good":
         adjustments.append("根据偏差调整输入增益与压缩参数")
@@ -1225,10 +1225,7 @@ async def ws_agent(ws: WebSocket):
     await api_events.register(ws)
     try:
         while True:
-            try:
-                await ws.receive_text()
-            except Exception:
-                await asyncio.sleep(0.05)
+            await asyncio.sleep(1.0)
     except WebSocketDisconnect:
         pass
     finally:
