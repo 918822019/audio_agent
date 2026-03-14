@@ -56,8 +56,24 @@ def test_decision_execute_batch_and_audit_filter():
     assert isinstance(d2.get("logs"), list)
     assert len(d2["logs"]) >= 2
     assert all(x.get("request_id") == "req-batch-1" for x in d2["logs"])
-    # Phase1: trace_id 已贯通到审计项
     assert all(isinstance(x.get("trace_id"), str) and x.get("trace_id") for x in d2["logs"])
+
+    stable_keys = {
+        "ts",
+        "request_id",
+        "trace_id",
+        "status",
+        "action",
+        "attempts",
+        "timeout_ms",
+        "max_retries",
+        "duration_ms",
+        "idempotency_key",
+        "reason",
+        "error",
+    }
+    for item in d2["logs"]:
+        assert set(item.keys()) == stable_keys
 
 
 def test_decision_execute_idempotency_deduplicated_audit():
@@ -82,7 +98,6 @@ def test_decision_execute_idempotency_deduplicated_audit():
     assert r1.json().get("ok") is True
     assert r2.json().get("ok") is True
 
-    # 查最近日志，至少应出现一次 deduplicated
     r_audit = client.get("/api/decision/audit", params={"limit": 100})
     assert r_audit.status_code == 200
     j = r_audit.json()
@@ -104,3 +119,28 @@ def test_decision_circuit_endpoint_exists():
         c = data["circuit"]
         assert "is_open" in c
         assert "open_remaining_ms" in c
+
+
+def test_decision_execute_error_structure_is_stable():
+    payload = {"actions": ["not-a-dict"]}
+    r = client.post("/api/decision/execute", json=payload)
+    assert r.status_code == 200
+    data = r.json()
+    assert "request_id" in data and isinstance(data["request_id"], str)
+    assert "trace_id" in data and isinstance(data["trace_id"], str)
+    assert isinstance(data.get("results"), list)
+    assert data["results"][0]["ok"] is False
+    assert isinstance(data["results"][0].get("error"), dict)
+    assert data["results"][0]["error"]["code"] == "invalid_action_item"
+    assert "message" in data["results"][0]["error"]
+
+
+def test_decision_actions_when_unavailable_returns_error_object(monkeypatch):
+    monkeypatch.setattr(server_mod, "controller", object())
+    r = client.get("/api/decision/actions")
+    assert r.status_code == 200
+    data = r.json()
+    assert data.get("ok") is False
+    assert isinstance(data.get("error"), dict)
+    assert "code" in data["error"]
+    assert "message" in data["error"]

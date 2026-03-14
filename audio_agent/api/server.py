@@ -22,22 +22,6 @@ from audio_agent.analysis.metrics import band_levels_db
 from audio_agent.app import create_application
 from audio_agent.api import events as api_events
 
-# 模块说明（中文注释）:
-# 该模块实现了 Audio Agent 的 HTTP/WebSocket API 服务。
-# - 主要功能：
-#   * 提供用于启动/停止 agent 的 REST 接口；
-#   * 提供硬件检测与虚拟音频测试（mic/virtual）功能；
-#   * 提供风格识别（从自然语言提示映射到预设风格）的本地与 LLM 辅助解析；
-#   * 支持 WebSocket 的事件推送（通过 audio_agent.api.events）。
-# - 关键参数与返回值说明：
-#   * 各 REST 接口采用 JSON 作为请求与响应格式，常见字段包括 `ok`, `error`, `device`, `summary`, `iterations` 等。
-#   * 音频相关接口会返回 RMS/峰值/频段能量等测量结果，数值已做有限值保护（非有限数返回 None）。
-# - 使用场景：本模块适用于开发与调试音频处理 agent、集成前端控制页面、或在自动化脚本中调用音频能力验证接口。
-# - 实现要点：
-#   * 对外接口使用 FastAPI 实现，含静态前端挂载与 CORS 配置；
-#   * 对 prompt 风格解析提供两层策略：基于关键词的本地启发式解析与基于 LLM 的远程解析；
-#   * 音频采样时对可能出现的非有限值进行保护，保证 JSON 可序列化。
-
 app = FastAPI(title="Audio Agent API")
 logger = logging.getLogger("audio_agent.api.server")
 
@@ -46,9 +30,6 @@ from audio_agent.api import audio_tune
 app.include_router(audio_tune.router, prefix="/api")
 
 
-# 将数值安全地转换为 JSON 可序列化的浮点数
-# - 目的：保证返回给客户端的数值是有限的（finite），否则返回 None，避免 JSON 序列化出错。
-# - 例如：numpy 计算可能产生 inf 或 nan，直接序列化会导致异常或不可预期行为，因此需要统一处理。
 def _safe_json_float(value):
     val = float(value)
     return val if np.isfinite(val) else None
@@ -61,22 +42,8 @@ def _clamp_int(value, default: int, min_v: int, max_v: int) -> int:
         parsed = default
     return max(min_v, min(max_v, parsed))
 
-# 将输入安全地解析为整数并强制限制在给定范围内（含边界）
-# - 参数：
-#   * value: 待解析的值（可能为 str/int/None）
-#   * default: 解析失败时的默认值
-#   * min_v/max_v: 允许的最小/最大取值范围
-# - 返回：一个位于 [min_v, max_v] 区间内的 int 值
-# - 说明：此函数在解析来自外部请求的数值参数时使用，目的是防止越界或非法输入导致后续逻辑异常。
-
 
 def _extract_stream_params(payload: dict) -> dict:
-    # 从请求负载中安全提取流参数（带范围和默认值保护）
-    # - samplerate: 采样率（Hz），受限于 8k-192k，默认 48000
-    # - channels: 通道数，通常为 1 或 2，默认 1
-    # - frames_per_block: 每次读取的帧数（块大小），用于控制测量时间窗口与延迟，默认 4800
-    # - loops: 采样循环次数，用于平均与统计，默认 5
-    # 使用 _clamp_int 保证所有参数在预期范围内，避免外部输入导致资源滥用或异常。
     return {
         "samplerate": _clamp_int(payload.get("samplerate", 48000), 48000, 8000, 192000),
         "channels": _clamp_int(payload.get("channels", 1), 1, 1, 2),
@@ -86,20 +53,13 @@ def _extract_stream_params(payload: dict) -> dict:
 
 
 def _collect_stream_metrics(stream, frames_per_block: int, loops: int, samplerate: int):
-    # 采样并计算一系列音频度量值（RMS、峰值、分频能量）
-    # - stream.read(frames_per_block) 读取一个音频块；某些 backend 返回 (data, overflow) 或类似的 tuple，
-    #   因此需要检测并取第一个元素作为有效音频数据。
-    # - 将数据转换为一维 np.float64 数组，保证后续分析函数接收到一致的数据类型。
-    # - 每次循环计算 rms_db、peak_db 与分频能量（band_levels_db），并通过 _safe_json_float 归一化为可序列化值。
     iterations = []
     rms_values = []
     peak_values = []
 
     for _ in range(loops):
         chunk = stream.read(frames_per_block)
-        # 有些 backend 返回 (data, overflow_flag) 或类似结构，优先取第一个元素
         data = chunk[0] if isinstance(chunk, tuple) else chunk
-        # 将任意形状的数据展平为一维向量，以便统一计算能量/峰值
         arr = np.asarray(data, dtype=np.float64).reshape(-1)
         rms_value = _safe_json_float(rms_db(arr))
         peak_value = _safe_json_float(peak_db(arr))
@@ -113,9 +73,6 @@ def _collect_stream_metrics(stream, frames_per_block: int, loops: int, samplerat
 
 
 def _build_summary(rms_values: list, peak_values: list, elapsed_ms: float) -> dict:
-    # 汇总统计结果：计算平均 RMS 与平均峰值（仅针对有效数值）
-    # - 说明：rms_values/peak_values 中可能包含 None（表示不可用或非有限值），因此先过滤掉 None 再求均值。
-    # - elapsed_ms 保持为浮点数，表示测量耗时，便于前端展示和性能诊断。
     finite_rms = [v for v in rms_values if v is not None]
     finite_peak = [v for v in peak_values if v is not None]
     return {
@@ -165,18 +122,10 @@ STYLE_PROMPT_HINTS: dict[str, dict[str, Any]] = {
 
 
 def _get_style_preset(style_id: str):
-    # 从预定义的风格预设中获取指定 style_id 的配置
-    # - 返回值：若存在返回对应的字典预设，否则返回 None
-    # - 说明：风格预设包含目标电平、建议的调音文字描述和虚拟测试配置，供虚拟测试和结果评估使用。
     return STYLE_PRESETS.get(style_id)
 
 
 def _style_from_prompt(prompt: str) -> dict:
-    # 基于关键词的启发式风格解析
-    # - 输入：自由文本 prompt
-    # - 输出：包含选中 style_id、置信度、匹配到的关键词及各风格得分的字典
-    # - 实现思路：对每个预设风格维护关键词集合，统计提示文本中出现的命中次数，按权重计算分数，选取最高分为结果。
-    # - 置信度计算：通过最高分与次高分的差值归一化，避免相近分值导致的误判；当没有任何关键词命中时回退到默认风格。
     text = str(prompt or "").strip().lower()
     if not text:
         return {
@@ -221,15 +170,9 @@ def _style_from_prompt(prompt: str) -> dict:
 
 
 def _llm_parse_prompt(prompt: str, api_key_override: str | None = None) -> dict:
-    # 使用远程 LLM（OpenAI 兼容接口）对自然语言 prompt 进行更精细的风格解析
-    # - 首先尝试使用环境变量或传入的 api_key 调用外部模型，将系统 + 用户消息发送到模型，期望模型返回 JSON
-    # - 若缺少 API key 或模型返回无法解析的结果，则回退到本地关键词解析（_style_from_prompt）
-    # - 返回结构包含 style_id、confidence、matched、scores、reason、suggested_tuning 以及 llm_trace（追踪信息）
-    # - 注意：与外部 LLM 通信属于不可靠操作，本函数设计了多处容错与回退，确保即使 LLM 异常也能返回合理的本地推断结果。
     model_name = os.environ.get("LLM_MODEL", "gpt-4o-mini")
     api_key = str(api_key_override or "").strip() or os.environ.get("OPENAI_API_KEY") or os.environ.get("LLM_API_KEY")
     api_url = os.environ.get("LLM_API_URL", "https://api.openai.com/v1/chat/completions")
-    # 若未提供 API key 或 prompt 为空，直接使用本地关键词回退逻辑并记录 trace 信息
     if not api_key or not prompt.strip():
         fallback = _style_from_prompt(prompt)
         trace = {
@@ -264,16 +207,12 @@ def _llm_parse_prompt(prompt: str, api_key_override: str | None = None) -> dict:
     headers = {"Content-Type": "application/json", "Authorization": f"Bearer {api_key}"}
     started = time.perf_counter()
     try:
-        # 构造并发送 HTTP POST 请求到 OpenAI 兼容 API
-        # 注意：此处使用 urllib 进行同步网络调用，超时设置为 15 秒，可能在高延迟网络中失败并回退到本地解析。
         req = urllib.request.Request(api_url, data=json.dumps(payload).encode("utf-8"), headers=headers, method="POST")
         with urllib.request.urlopen(req, timeout=15) as resp:
             raw = resp.read().decode("utf-8")
-            # 尝试直接解析为 JSON（某些模型服务器返回完整 JSON 结构）
             try:
                 data = json.loads(raw)
             except Exception:
-                # 若无法直接解析，尝试从可能的 choices/message.content 中提取文本再解析为 JSON
                 text = raw
                 try:
                     choices = json.loads(raw).get("choices", [])
@@ -284,7 +223,6 @@ def _llm_parse_prompt(prompt: str, api_key_override: str | None = None) -> dict:
                 try:
                     parsed = json.loads(text)
                 except Exception:
-                    # LLM 返回的内容不是 JSON，可忍受性回退：使用本地关键词解析并记录 llm_trace
                     fallback = _style_from_prompt(prompt)
                     fallback["llm_trace"] = [{
                         "stage": "llm_parse",
@@ -387,6 +325,10 @@ def _llm_parse_prompt(prompt: str, api_key_override: str | None = None) -> dict:
 
 
 def _run_virtual_test(payload: dict) -> dict:
+    # 运行虚拟音频后端进行合成信号的测试（用于不依赖真实麦克风的调试场景）
+    # - payload 中允许指定 waveform/amplitude/freq/sweep_end 等参数，函数会进行合法性校验与范围限制
+    # - 使用 MiniaudioVirtualBackend 生成虚拟输入设备并读取音频数据，随后调用 _collect_stream_metrics 采集统计数据
+    # - 返回包含设备信息、配置、summary（平均值）和每次迭代的详细测量结果
     from audio_agent.hardware.backends.miniaudio_virtual import MiniaudioVirtualBackend
 
     waveform = str(payload.get("waveform", "sine")).strip().lower()
@@ -414,6 +356,7 @@ def _run_virtual_test(payload: dict) -> dict:
         return {"ok": False, "error": "virtual input device not available"}
 
     start = time.perf_counter()
+    # 使用上下文管理器确保流被正确打开与关闭
     with backend.open_input_stream(dev["id"], samplerate=samplerate, channels=channels) as stream:
         iterations, rms_values, peak_values = _collect_stream_metrics(stream=stream, frames_per_block=frames_per_block, loops=loops, samplerate=samplerate)
     elapsed_ms = (time.perf_counter() - start) * 1000.0
@@ -428,6 +371,9 @@ def _run_virtual_test(payload: dict) -> dict:
 
 
 def _evaluate_style_result(style_id: str, result: dict) -> dict:
+    # 根据预设目标判断虚拟测试结果是否落在目标区间，并给出可操作的调整建议
+    # - 若找不到对应的预设风格，返回 unknown
+    # - 主要依据 avg_rms_db 与预设的 rms_min_db / rms_max_db 来判定 fit 状态（good/warn/bad）
     preset = _get_style_preset(style_id)
     if preset is None:
         return {"fit": "unknown", "message": "style preset not found", "adjustments": []}
@@ -441,24 +387,29 @@ def _evaluate_style_result(style_id: str, result: dict) -> dict:
     message = "虚拟调试结果落在目标区间内"
 
     if avg_rms_db is None:
+        # 没有有效测量值，提示检查虚拟后端配置
         fit = "bad"
         message = "没有采到有效虚拟信号"
         adjustments.append("检查虚拟后端配置或提高 amplitude")
     elif avg_rms_db < rms_min:
+        # 电平偏低，给出提升增益的建议
         fit = "warn"
         message = f"当前风格电平偏低（avg_rms_db={avg_rms_db:.1f}）"
         adjustments.append("提高输入增益或把 amplitude 增加 0.01~0.03")
     elif avg_rms_db > rms_max:
+        # 电平偏高，给出降低增益的建议
         fit = "warn"
         message = f"当前风格电平偏高（avg_rms_db={avg_rms_db:.1f}）"
         adjustments.append("降低输入增益或把 amplitude 降低 0.01~0.03")
 
     tuning = preset.get("tuning", {})
-    adjustments.extend([f"建议增益: +{tuning.get('gain_db', 0)}dB", f"建议 EQ: {tuning.get('eq', '-')}", f"建议压缩: {tuning.get('compressor', '-')}", f"建议降噪: {tuning.get('noise_control', '-')}"])
+    adjustments.extend([f"建议增益: +{tuning.get('gain_db', 0)}dB", f"建议 EQ: {tuning.get('eq', '-')}", f"建议压缩: {tuning.get('compressor', '-')}", f"建议降噪: {tuning.get('noise_control', '-')}" ])
     return {"fit": fit, "message": message, "adjustments": adjustments}
 
 
 def _record_action(name: str, params: dict):
+    # 将动作记录到 decision.executor（若存在），此函数不应抛出异常，因此在异常时静默处理
+    # - 说明：用于在 API 层记录用户触发或系统触发的动作，以便决策引擎执行或审计
     try:
         decision = getattr(controller, "decision", None)
         executor = getattr(decision, "executor", None)
@@ -469,6 +420,8 @@ def _record_action(name: str, params: dict):
 
 
 def _target_center_db(style_id: str) -> float | None:
+    # 返回指定风格目标区间的中心电平值（若可用）
+    # - 用途：在需要以目标中心为参考计算偏差或自动调整时使用
     preset = _get_style_preset(style_id)
     if preset is None:
         return None
@@ -481,12 +434,16 @@ def _target_center_db(style_id: str) -> float | None:
 
 
 def _resolve_mic_device(backend, request_device_id):
+    # 根据请求的 device_id 解析并返回实际的设备 id 与名称
+    # - 支持的请求形式：None/""/"default"（表示使用默认输入）或具体的数字 id（字符串或整数）
+    # - 返回三元组 (device_id, device_name, error_msg)，在发生错误时返回 (None, None, err)
     if request_device_id in (None, "", "default"):
         dev = backend.get_default_input()
         if dev is None:
             return None, None, "default microphone not available"
         return (dev.get("id", dev.get("index")), dev.get("name", "default input"), None)
 
+    # 若传入为字符串且仅为数字，转换为 int 以便底层 backend 使用索引查找
     if isinstance(request_device_id, str) and request_device_id.strip().isdigit():
         request_device_id = int(request_device_id.strip())
     info = backend.get_device_info(request_device_id)
@@ -494,6 +451,9 @@ def _resolve_mic_device(backend, request_device_id):
 
 
 def _run_mic_test(payload: dict) -> dict:
+    # 使用真实麦克风（SoundDeviceBackend）运行采样测试并计算指标
+    # - payload 可包含 device_id 指定要测试的设备；若未指定则使用默认输入
+    # - 返回结构与虚拟测试一致，包含 device/config/summary/iterations 字段
     from audio_agent.hardware.backends.sounddevice_backend import SoundDeviceBackend
 
     params = _extract_stream_params(payload)
@@ -523,6 +483,8 @@ def _run_mic_test(payload: dict) -> dict:
 
 
 def _default_mic_profile() -> dict:
+    # 返回一个用于手动或自动微调的默认麦克风配置模板
+    # - 字段含义：增益、低频/存在感 EQ 调整、压缩比例与阈值、降噪强度、门限等
     return {
         "gain_db": 0.0,
         "eq_low_db": 0.0,
@@ -532,6 +494,20 @@ def _default_mic_profile() -> dict:
         "noise_reduction": 0.2,
         "gate_db": -60.0,
     }
+
+
+def _err(code: str, message: str, *, request_id: str | None = None, trace_id: str | None = None, **extra: Any) -> dict:
+    body: dict[str, Any] = {
+        "ok": False,
+        "error": {"code": str(code), "message": str(message)},
+    }
+    if request_id is not None:
+        body["request_id"] = str(request_id)
+    if trace_id is not None:
+        body["trace_id"] = str(trace_id)
+    if extra:
+        body.update(extra)
+    return body
 
 
 app.add_middleware(
@@ -603,10 +579,10 @@ async def decision_actions():
     try:
         decision = getattr(controller, "decision", None)
         if decision is None:
-            return {"ok": False, "error": "decision not available"}
+            return _err("decision_not_available", "decision not available")
         executor = getattr(decision, "executor", None)
         if executor is None:
-            return {"ok": False, "error": "executor not available"}
+            return _err("executor_not_available", "executor not available")
         actions = []
         for a in getattr(executor, "history", []):
             try:
@@ -615,7 +591,7 @@ async def decision_actions():
                 actions.append({"repr": str(a)})
         return {"ok": True, "actions": actions}
     except Exception as e:
-        return {"ok": False, "error": str(e)}
+        return _err("decision_actions_failed", str(e))
 
 
 @app.get("/api/decision/circuit")
@@ -624,10 +600,10 @@ async def decision_circuit():
         decision = getattr(controller, "decision", None)
         executor = getattr(decision, "executor", None) if decision is not None else None
         if executor is None or not hasattr(executor, "get_circuit_state"):
-            return {"ok": False, "error": "circuit state not available"}
+            return _err("circuit_state_not_available", "circuit state not available")
         return {"ok": True, "circuit": executor.get_circuit_state()}
     except Exception as e:
-        return {"ok": False, "error": str(e)}
+        return _err("decision_circuit_failed", str(e))
 
 
 @app.get("/api/decision/audit")
@@ -641,31 +617,50 @@ async def decision_audit(
         decision = getattr(controller, "decision", None)
         executor = getattr(decision, "executor", None) if decision is not None else None
         if executor is None or not hasattr(executor, "get_audit_logs"):
-            return {"ok": False, "error": "audit not available"}
+            return _err("audit_not_available", "audit not available")
         logs = executor.get_audit_logs(
             limit=limit,
             status=status,
             action_name=action_name,
             request_id=request_id,
         )
-        return {"ok": True, "logs": logs}
+        stable_logs = []
+        for it in logs:
+            if not isinstance(it, dict):
+                continue
+            stable_logs.append(
+                {
+                    "ts": it.get("ts"),
+                    "request_id": it.get("request_id"),
+                    "trace_id": it.get("trace_id"),
+                    "status": it.get("status"),
+                    "action": it.get("action"),
+                    "attempts": it.get("attempts"),
+                    "timeout_ms": it.get("timeout_ms"),
+                    "max_retries": it.get("max_retries"),
+                    "duration_ms": it.get("duration_ms"),
+                    "idempotency_key": it.get("idempotency_key"),
+                    "reason": it.get("reason"),
+                    "error": it.get("error"),
+                }
+            )
+        return {"ok": True, "logs": stable_logs}
     except Exception as e:
-        return {"ok": False, "error": str(e)}
+        return _err("decision_audit_failed", str(e))
 
 
 @app.post("/api/decision/execute")
 async def decision_execute(action: dict):
+    req = action if isinstance(action, dict) else {}
+    request_id = str(req.get("request_id") or uuid.uuid4().hex)
+    trace_id = str(req.get("trace_id") or request_id)
     try:
         decision = getattr(controller, "decision", None)
         if decision is None:
-            return {"ok": False, "error": "decision not available"}
+            return _err("decision_not_available", "decision not available", request_id=request_id, trace_id=trace_id)
         executor = getattr(decision, "executor", None)
         if executor is None:
-            return {"ok": False, "error": "executor not available"}
-
-        req = action if isinstance(action, dict) else {}
-        request_id = str(req.get("request_id") or uuid.uuid4().hex)
-        trace_id = str(req.get("trace_id") or request_id)
+            return _err("executor_not_available", "executor not available", request_id=request_id, trace_id=trace_id)
 
         options = {
             "request_id": request_id,
@@ -679,7 +674,13 @@ async def decision_execute(action: dict):
             results = []
             for idx, item in enumerate(req.get("actions", [])):
                 if not isinstance(item, dict):
-                    results.append({"ok": False, "index": idx, "error": "invalid action item"})
+                    results.append(
+                        {
+                            "ok": False,
+                            "index": idx,
+                            "error": {"code": "invalid_action_item", "message": "invalid action item"},
+                        }
+                    )
                     continue
                 per_item_opts = dict(options)
                 if item.get("idempotency_key"):
@@ -701,7 +702,13 @@ async def decision_execute(action: dict):
                         }
                     )
                 except Exception as e:
-                    results.append({"ok": False, "index": idx, "error": str(e)})
+                    results.append(
+                        {
+                            "ok": False,
+                            "index": idx,
+                            "error": {"code": "action_execute_failed", "message": str(e)},
+                        }
+                    )
 
             success_count = len([x for x in results if x.get("ok")])
             return {
@@ -722,7 +729,7 @@ async def decision_execute(action: dict):
             "result": {"name": getattr(res, "name", None), "params": getattr(res, "params", None)},
         }
     except Exception as e:
-        return {"ok": False, "error": str(e)}
+        return _err("decision_execute_failed", str(e), request_id=request_id, trace_id=trace_id)
 
 
 @app.websocket("/ws/agent")
@@ -745,12 +752,12 @@ async def ws_agent(websocket: WebSocket):
 async def hardware_set_mic_profile(payload: dict | None = None):
     body = payload or {}
     profile = body.get("profile") or {}
+    req_id = str(body.get("request_id") or uuid.uuid4().hex)
+    trace_id = str(body.get("trace_id") or req_id)
     try:
         _state["mic_tuning_profile"] = profile
         _record_action("apply_mic_tuning_profile_manual", {"profile": profile})
         try:
-            req_id = str(body.get("request_id") or uuid.uuid4().hex)
-            trace_id = str(body.get("trace_id") or req_id)
             api_events.notify(
                 {
                     "event_type": "action_executed",
@@ -764,6 +771,6 @@ async def hardware_set_mic_profile(payload: dict | None = None):
             )
         except Exception:
             pass
-        return {"ok": True, "profile": profile}
+        return {"ok": True, "request_id": req_id, "trace_id": trace_id, "profile": profile}
     except Exception as e:
-        return {"ok": False, "error": str(e)}
+        return _err("mic_profile_apply_failed", str(e), request_id=req_id, trace_id=trace_id)

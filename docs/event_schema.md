@@ -114,6 +114,62 @@ payload 示例：
 }
 ```
 
+### 2.6 upload_tune_started
+触发时机：`/api/audio/tune` 开始处理上传音频（agent 模式）。
+
+payload 示例：
+
+```json
+{
+  "mode": "agent",
+  "filename": "demo.wav",
+  "max_steps": 6,
+  "samplerate": 16000,
+  "samples": 4800
+}
+```
+
+### 2.7 upload_tune_step
+触发时机：`/api/audio/tune` 每一轮迭代产生中间结果。
+
+payload 示例：
+
+```json
+{
+  "step": 2,
+  "action": "adjust_gain",
+  "fit": "warn",
+  "error_db": 2.3,
+  "thought": "响度偏低，提升增益",
+  "llm_used": true,
+  "step_elapsed_ms": 220.4
+}
+```
+
+### 2.8 upload_tune_completed
+触发时机：`/api/audio/tune` 完成（包含正常完成与 fallback 结束）。
+
+payload 示例：
+
+```json
+{
+  "steps": 4,
+  "fit": "good",
+  "total_elapsed_ms": 1080.6
+}
+```
+
+fallback 示例：
+
+```json
+{
+  "steps": 0,
+  "fit": "warn",
+  "fallback": true,
+  "fallback_reason": "agent 异常，已回退到 direct 模式: xxx"
+}
+```
+
 ---
 
 ## 3. 兼容策略
@@ -156,8 +212,40 @@ payload 示例：
 
 ---
 
-## 6. 后续计划（Phase 1 未完成项）
+## 6. 统一错误结构（Phase 1 收尾）
 
-- 为 `/api/audio/tune` 全流程事件接入统一 schema
-- 定义统一错误对象结构（`error.code` / `error.message`）
-- 增加契约测试，校验 WS 事件字段完整性
+API 返回中的错误建议统一为：
+
+```json
+{
+  "ok": false,
+  "error": {
+    "code": "decision_not_available",
+    "message": "decision not available"
+  },
+  "request_id": "req_xxx",
+  "trace_id": "trace_xxx"
+}
+```
+
+说明：
+
+- `error.code`：机器可读，适合前端分支处理与告警聚合
+- `error.message`：人类可读，便于排障
+- `request_id/trace_id`：尽量回传，保证链路可追踪
+
+已落地范围：
+
+- `/api/decision/actions`
+- `/api/decision/circuit`
+- `/api/decision/audit`
+- `/api/decision/execute`
+- `/api/hardware/mic_profile`
+- `/api/audio/tune`（顶层异常）
+
+---
+
+## 7. 后续计划（Phase 1 未完成项）
+
+- 增加 WS 端到端一致性集成测试（同一 request_id 贯通 API/审计/WS）
+- 错误码字典文档补全（如 `circuit_open`、`llm_parse_failed`、`invalid_action_item`）

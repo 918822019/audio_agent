@@ -177,9 +177,9 @@
 
 #### P1-3 审计字段标准化
 - [x] 统一状态枚举：`started / succeeded / failed / rejected / deduplicated / retrying`
-- [ ] 统一错误结构：`error.code / error.message`
+- [x] 统一错误结构：`error.code / error.message`（已在核心接口落地）
 - [x] 审计项补充 `duration_ms`
-- [ ] `/api/decision/audit` 输出字段稳定化（便于前端和测试断言）
+- [x] `/api/decision/audit` 输出字段稳定化（已形成稳定字段白名单）
 
 #### P1-4 文档与契约
 - [x] 新增事件字典文档（字段定义、枚举、示例）
@@ -219,6 +219,10 @@
 5. **参数健壮性修复**
    - 修复 `ActionExecutor.execute()` 在 `timeout_ms/max_retries=None` 时 `int(None)` 异常问题，确保接口在省略参数时稳定执行。
 
+6. **统一错误结构落地（收尾）**
+   - `/api/decision/*` 核心接口与 `/api/audio/tune` 顶层异常返回统一为 `error.code/error.message`。
+   - `/api/decision/audit` 返回字段稳定化，便于前端和测试断言。
+
 #### 已完成（测试侧）
 1. 新增并增强 `tests/test_api_events_notify.py`
    - 覆盖 legacy `type` 事件归一化到标准字段。
@@ -231,11 +235,11 @@
    - 覆盖单动作/批量执行的 request_id、trace_id 回传。
    - 覆盖审计日志 request_id/trace_id 一致性。
    - 覆盖幂等去重（`deduplicated`）审计状态断言。
+   - 覆盖错误结构稳定断言与审计字段白名单断言。
 
 #### 尚未完成（Phase 1 收尾）
-1. 错误码字典与统一错误结构（`error.code / error.message`）
-2. `/api/decision/audit` 输出字段稳定化（形成契约字段白名单）
-3. 补一条 WS 端到端集成测试（同一 request_id 贯通 API/审计/WS）
+1. 错误码字典文档补全（形成独立错误码清单）
+2. 补一条 WS 端到端集成测试（同一 request_id 贯通 API/审计/WS）
 
 ---
 
@@ -393,8 +397,8 @@
 - [x] 事件模型统一
 - [x] request_id 链路打通
 - [x] 审计字段基础稳定（request_id/trace_id/duration_ms）
+- [x] 统一错误结构核心落地（error.code/error.message）
 - [ ] WS 端到端一致性集成测试通过
-- [ ] 错误结构统一并文档化
 
 ### M2（完成 Phase 2）
 - [ ] `audio_tune.py` 完成模块化拆分
@@ -415,5 +419,5 @@
 
 ## 8. 本文档对应当前“是否立即改代码”的结论
 
-结论：**Phase 1 主体已落地，建议进入 Phase 1 收尾（错误结构 + WS 贯通集成测试）并并行启动 Phase 2 拆分设计。**  
-原因：当前可观测与链路 ID 基本打通，继续小步收尾可降低后续拆分回归风险。
+结论：**Phase 1 仅剩收尾：补齐错误码字典文档 + WS 贯通集成测试；可并行启动 Phase 2 拆分设计。**  
+原因：当前事件模型、链路 ID、审计字段和错误结构已基本稳定，继续小步收尾可降低后续拆分回归风险。

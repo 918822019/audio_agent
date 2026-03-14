@@ -113,6 +113,20 @@ def _emit_tune_event(
         pass
 
 
+def _err(code: str, message: str, *, request_id: str | None = None, trace_id: str | None = None, **extra: Any) -> dict:
+    body: dict[str, Any] = {
+        "ok": False,
+        "error": {"code": str(code), "message": str(message)},
+    }
+    if request_id is not None:
+        body["request_id"] = str(request_id)
+    if trace_id is not None:
+        body["trace_id"] = str(trace_id)
+    if extra:
+        body.update(extra)
+    return body
+
+
 def _maybe_load_env_file() -> None:
     if os.environ.get("LLM_API_KEY") or os.environ.get("OPENAI_API_KEY"):
         return
@@ -1424,4 +1438,4 @@ def audio_tune_endpoint(
             os.remove(tmp_in_path)
         except Exception:
             pass
-        return {"error": str(e), "request_id": req_id, "trace_id": trc_id}
+        return _err("audio_tune_failed", str(e), request_id=req_id, trace_id=trc_id)
