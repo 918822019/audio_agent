@@ -21,13 +21,7 @@ def _compute_combined_score(
     evaluation: dict[str, Any],
     target_center: float,
 ) -> float:
-    """多目标评分（越低越好）。
-
-    目标：
-    - 响度误差（主项）
-    - 动态范围惩罚（dynamic_span_db > 18）
-    - 峰值惩罚（peak_db > -1，强惩罚）
-    """
+    """多目标评分（越低越好）。"""
     w_loudness = 1.0
     w_dynamic = 0.4
     w_peak = 8.0
@@ -66,6 +60,34 @@ def _relative_improve(prev_best: float, current: float) -> float:
         return 1.0
     denom = max(abs(prev_best), 1e-9)
     return (prev_best - current) / denom
+
+
+def _profile_changed_significantly(
+    old_profile: dict[str, Any],
+    new_profile: dict[str, Any],
+    *,
+    eps_gain_db: float = 0.05,
+    eps_ratio: float = 0.02,
+    eps_threshold_db: float = 0.05,
+    eps_eq_db: float = 0.03,
+) -> bool:
+    def _f(d: dict[str, Any], k: str, default: float) -> float:
+        try:
+            return float(d.get(k, default))
+        except Exception:
+            return float(default)
+
+    if abs(_f(new_profile, "gain_db", 0.0) - _f(old_profile, "gain_db", 0.0)) > eps_gain_db:
+        return True
+    if abs(_f(new_profile, "compressor_ratio", 2.0) - _f(old_profile, "compressor_ratio", 2.0)) > eps_ratio:
+        return True
+    if abs(_f(new_profile, "compressor_threshold_db", -18.0) - _f(old_profile, "compressor_threshold_db", -18.0)) > eps_threshold_db:
+        return True
+    if abs(_f(new_profile, "eq_low_db", 0.0) - _f(old_profile, "eq_low_db", 0.0)) > eps_eq_db:
+        return True
+    if abs(_f(new_profile, "eq_presence_db", 0.0) - _f(old_profile, "eq_presence_db", 0.0)) > eps_eq_db:
+        return True
+    return False
 
 
 def run_agent_tuning(
@@ -110,6 +132,15 @@ def run_agent_tuning(
     no_improve_count = 0
     good_small_fluct_count = 0
     stop_reason = "max_steps_reached"
+
+    llm_invalid_count = 0
+    forced_numeric_count = 0
+    llm_cooldown_left = 0
+    llm_invalid_error_codes = {
+        "llm_invalid_tool_name",
+        "llm_invalid_tool_args",
+        "llm_parse_failed",
+    }
 
     emit_event_fn(
         event_type="upload_tune_started",
@@ -253,7 +284,11 @@ def run_agent_tuning(
             )
             break
 
-        if use_llm:
+        llm_tool_name = "numeric"
+        llm_tool_args = {}
+        llm_error_code = None
+
+        if use_llm and llm_cooldown_left <= 0:
             llm_result = llm_step_fn(
                 profile=profile,
                 features=features,
@@ -270,13 +305,24 @@ def run_agent_tuning(
             llm_error_code = llm_result.get("error_code")
         else:
             next_profile = numeric_step_fn(profile, features, target_center, history=history)
-            step_thought = f"数值公式调参：error_db={evaluation.get('error_db')}"
+            if use_llm and llm_cooldown_left > 0:
+                llm_cooldown_left -= 1
+                step_thought = f"LLM 冷却中，数值公式调参：error_db={evaluation.get('error_db')}"
+            else:
+                step_thought = f"数值公式调参：error_db={evaluation.get('error_db')}"
             llm_tool_name = "numeric"
             llm_tool_args = {}
             llm_error_code = None
 
         history[-1]["thought"] = step_thought
         history[-1]["llm_used"] = step_llm_used
+
+        if llm_error_code in llm_invalid_error_codes:
+            llm_invalid_count += 1
+            if llm_invalid_count >= 2:
+                llm_cooldown_left = 2
+        elif step_llm_used:
+            llm_invalid_count = 0
 
         if use_llm and llm_tool_name == "finish":
             action_name = "stop_llm_finish"
@@ -315,11 +361,13 @@ def run_agent_tuning(
             )
             break
 
-        if next_profile == profile:
-            # 修复点：首步无变化时不立即停，先强制走一次数值步进，避免“一步停死”
+        changed = _profile_changed_significantly(profile, next_profile)
+        if not changed:
             if step == 1:
                 forced_numeric = numeric_step_fn(profile, features, target_center, history=history)
-                if forced_numeric != profile:
+                forced_changed = _profile_changed_significantly(profile, forced_numeric)
+                if forced_changed:
+                    forced_numeric_count += 1
                     actions.append(
                         {
                             "step": step,
@@ -399,7 +447,7 @@ def run_agent_tuning(
             )
             break
 
-        action_name = llm_tool_name if use_llm else "numeric_update"
+        action_name = llm_tool_name if use_llm and step_llm_used else "numeric_update"
         actions.append(
             {
                 "step": step,
@@ -469,6 +517,8 @@ def run_agent_tuning(
             "best_step": int(best_step),
             "stop_reason": stop_reason,
             "total_elapsed_ms": round(total_elapsed_ms, 2),
+            "llm_invalid_count": int(llm_invalid_count),
+            "forced_numeric_count": int(forced_numeric_count),
         },
     )
 
@@ -485,4 +535,9 @@ def run_agent_tuning(
         "step_min_ms": step_min_ms,
         "stop_reason": stop_reason,
         "total_elapsed_ms": total_elapsed_ms,
+        "agent_debug": {
+            "llm_invalid_count": int(llm_invalid_count),
+            "forced_numeric_count": int(forced_numeric_count),
+            "llm_cooldown_left": int(max(0, llm_cooldown_left)),
+        },
     }

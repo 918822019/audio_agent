@@ -205,6 +205,15 @@ def extract_llm_message_content(response_text: str) -> str:
     return json.dumps(raw, ensure_ascii=False)
 
 
+def _sanitize_thought_short(text: str, max_len: int = 120) -> str:
+    s = re.sub(r"\s+", " ", str(text or "")).strip()
+    if not s:
+        return "LLM 已返回，但未提供有效推理。"
+    if len(s) > max_len:
+        return s[: max_len - 1] + "…"
+    return s
+
+
 def llm_parse_prompt(
     prompt: str,
     *,
@@ -412,18 +421,34 @@ def llm_step_agent_profile(
                 raise
 
         content = extract_llm_message_content(response_text)
+
+        parsed: dict[str, Any] | None = None
+        parse_reason = "json"
+
         try:
             parsed = parse_llm_json_object(content)
+            parse_reason = "json"
         except Exception:
             parsed = parse_llm_profile_from_text(content)
-            if not parsed:
-                raise ValueError("llm_content_not_json_object")
+            parse_reason = "kv_fallback"
 
-        thought = str(parsed.get("thought") or "LLM 未返回推理过程")
+        if not isinstance(parsed, dict):
+            raise ValueError("llm_content_not_json_object")
+
+        thought = _sanitize_thought_short(str(parsed.get("thought") or "LLM 未返回推理过程"), max_len=120)
+
         tool_name = str(parsed.get("tool") or "").strip()
         tool_args = parsed.get("args") or {}
         if not isinstance(tool_args, dict):
             tool_args = {}
+
+        # 兼容旧格式：没有 tool 字段但给了 profile 参数
+        if not tool_name:
+            legacy_keys = {"gain_db", "compressor_ratio", "compressor_threshold_db", "eq_low_db", "eq_presence_db"}
+            has_legacy_profile = any(k in parsed for k in legacy_keys)
+            if has_legacy_profile:
+                tool_name = "adjust_all"
+                tool_args = {k: parsed.get(k) for k in legacy_keys if k in parsed}
 
         from .tools import sanitize_tool_name, sanitize_tool_args
 
@@ -452,6 +477,7 @@ def llm_step_agent_profile(
                 "tool_args": sanitized_tool_args,
                 "llm_used": True,
                 "elapsed_ms": elapsed_ms,
+                "parse_reason": parse_reason,
             }
 
         next_profile = execute_tool_fn(resolved_tool_name, sanitized_tool_args, profile)
@@ -463,6 +489,7 @@ def llm_step_agent_profile(
             "tool_args": sanitized_tool_args,
             "llm_used": True,
             "elapsed_ms": elapsed_ms,
+            "parse_reason": parse_reason,
         }
         if has_invalid_arg:
             out["error_code"] = "llm_invalid_tool_args"

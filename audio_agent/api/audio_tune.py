@@ -41,7 +41,6 @@ from audio_agent.api.tune import orchestrator
 from audio_agent.api.tune import prompt_parser
 from audio_agent.api.tune.tools import AGENT_TOOLS, execute_tool
 
-# 透传 urllib 到 llm_adapter，便于测试侧 monkeypatch server_mod.audio_tune.urllib.request.urlopen 生效
 llm_adapter.urllib = urllib  # type: ignore[attr-defined]
 
 router = APIRouter()
@@ -328,6 +327,7 @@ def audio_tune_endpoint(
                 steps = run_result["steps"]
                 step_min_ms = run_result["step_min_ms"]
                 total_elapsed_ms = run_result["total_elapsed_ms"]
+                agent_debug = run_result.get("agent_debug", {})
 
                 with tempfile.NamedTemporaryFile(delete=False, suffix=".wav") as tmp_out:
                     _write_wav_file(tmp_out.name, applied, samplerate)
@@ -358,6 +358,16 @@ def audio_tune_endpoint(
                     "best_score": round(float(best_score), 4) if isinstance(best_score, (int, float)) else None,
                     "best_step": int(best_step) if isinstance(best_step, int) else None,
                     "stop_reason": str(stop_reason) if isinstance(stop_reason, str) else None,
+                    "agent_debug": {
+                        "pipeline": "llm_plus_numeric_guarded",
+                        "actual_steps": len(history),
+                        "max_steps": steps,
+                        "stop_reason": str(stop_reason) if isinstance(stop_reason, str) else None,
+                        "total_elapsed_ms": round(float(total_elapsed_ms), 2),
+                        "llm_invalid_count": int(agent_debug.get("llm_invalid_count", 0)) if isinstance(agent_debug, dict) else 0,
+                        "forced_numeric_count": int(agent_debug.get("forced_numeric_count", 0)) if isinstance(agent_debug, dict) else 0,
+                        "llm_cooldown_left": int(agent_debug.get("llm_cooldown_left", 0)) if isinstance(agent_debug, dict) else 0,
+                    },
                     "prompt": {
                         "text": prompt_text,
                         "parsed_style_id": style_id,
