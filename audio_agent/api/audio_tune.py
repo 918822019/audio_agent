@@ -40,53 +40,11 @@ except Exception:
 from scipy.io import wavfile  # type: ignore[import-untyped]
 import base64
 
+from audio_agent.api.tune.contracts import STYLE_TARGET_CENTER_DB, STYLE_PROMPT_HINTS
+from audio_agent.api.tune import profile_optimizer as profile_opt
+
 router = APIRouter()
 logger = logging.getLogger("audio_agent.api.audio_tune")
-
-_STYLE_TARGET_CENTER_DB = {
-    "natural_chat": -47.0,
-    "clear_bright": -44.0,
-    "warm_close": -40.0,
-    "radio_host": -42.0,
-}
-
-_STYLE_PROMPT_HINTS: dict[str, dict[str, Any]] = {
-    "natural_chat": {
-        "keywords": ["自然", "聊天", "轻松", "casual", "natural"],
-        "weight": 1.0,
-    },
-    "clear_bright": {
-        "keywords": ["清晰", "通透", "明亮", "clear", "bright"],
-        "weight": 1.15,
-    },
-    "warm_close": {
-        "keywords": [
-            "温暖",
-            "厚",
-            "贴耳",
-            "御姐",
-            "御姐音",
-            "磁性",
-            "低沉",
-            "warm",
-            "close",
-            "deep",
-        ],
-        "weight": 1.15,
-    },
-    "radio_host": {
-        "keywords": [
-            "电台",
-            "主持",
-            "播报",
-            "主播",
-            "radio",
-            "host",
-            "broadcast",
-        ],
-        "weight": 1.2,
-    },
-}
 
 
 def _emit_tune_event(
@@ -357,7 +315,7 @@ def _style_from_prompt(prompt: str) -> dict[str, Any]:
             "confidence": 0.0,
             "reason": "empty_prompt_fallback",
             "matched": [],
-            "scores": {key: 0.0 for key in _STYLE_PROMPT_HINTS.keys()},
+            "scores": {key: 0.0 for key in STYLE_PROMPT_HINTS.keys()},
             "llm_trace": [
                 {
                     "attempted": False,
@@ -368,9 +326,9 @@ def _style_from_prompt(prompt: str) -> dict[str, Any]:
             ],
         }
 
-    scores = {key: 0.0 for key in _STYLE_PROMPT_HINTS.keys()}
+    scores = {key: 0.0 for key in STYLE_PROMPT_HINTS.keys()}
     matched = []
-    for style_id, meta in _STYLE_PROMPT_HINTS.items():
+    for style_id, meta in STYLE_PROMPT_HINTS.items():
         weight = float(meta.get("weight", 1.0))
         for keyword in meta.get("keywords", []):
             if keyword and keyword in text:
@@ -459,7 +417,7 @@ def _llm_parse_prompt(
         content = _extract_llm_message_content(response_text)
         parsed = _parse_llm_json_object(content)
         style_id = str(parsed.get("style_id") or "natural_chat").strip()
-        if style_id not in _STYLE_TARGET_CENTER_DB:
+        if style_id not in STYLE_TARGET_CENTER_DB:
             style_id = "natural_chat"
         return {
             "style_id": style_id,
@@ -505,35 +463,11 @@ def _safe_float(value: Any) -> float | None:
 
 
 def _default_agent_profile() -> dict[str, float]:
-    return {
-        "gain_db": 0.0,
-        "compressor_ratio": 2.0,
-        "compressor_threshold_db": -18.0,
-        "eq_low_db": 0.0,
-        "eq_presence_db": 0.0,
-    }
+    return profile_opt.default_agent_profile()
 
 
 def _normalize_agent_profile(profile: dict[str, Any]) -> dict[str, float]:
-    out = _default_agent_profile()
-    out["gain_db"] = max(-30.0, min(20.0, float(profile.get("gain_db", 0.0))))
-    out["compressor_ratio"] = max(
-        1.0,
-        min(8.0, float(profile.get("compressor_ratio", 2.0))),
-    )
-    out["compressor_threshold_db"] = max(
-        -40.0,
-        min(-4.0, float(profile.get("compressor_threshold_db", -18.0))),
-    )
-    out["eq_low_db"] = max(
-        -6.0,
-        min(6.0, float(profile.get("eq_low_db", 0.0))),
-    )
-    out["eq_presence_db"] = max(
-        -6.0,
-        min(6.0, float(profile.get("eq_presence_db", 0.0))),
-    )
-    return out
+    return profile_opt.normalize_agent_profile(profile)
 
 
 def _apply_soft_compressor(
@@ -541,41 +475,14 @@ def _apply_soft_compressor(
     ratio: float,
     threshold_db: float,
 ) -> np.ndarray:
-    arr = np.asarray(audio, dtype=np.float64)
-    ratio = max(1.0, float(ratio))
-    threshold = float(10 ** (threshold_db / 20.0))
-    abs_arr = np.abs(arr)
-    over = abs_arr > threshold
-    if not np.any(over):
-        return arr
-
-    sign = np.sign(arr[over])
-    delta = abs_arr[over] - threshold
-    compressed = threshold + (delta / ratio)
-    out = arr.copy()
-    out[over] = sign * compressed
-    return out
+    return profile_opt.apply_soft_compressor(audio, ratio, threshold_db)
 
 
 def _apply_agent_profile(
     audio: np.ndarray,
     profile: dict[str, float],
 ) -> np.ndarray:
-    arr = np.asarray(audio, dtype=np.float64)
-
-    gain_db = float(profile.get("gain_db", 0.0))
-    gain_linear = float(10 ** (gain_db / 20.0))
-    out = arr * gain_linear
-
-    comp_ratio = float(profile.get("compressor_ratio", 2.0))
-    comp_threshold = float(profile.get("compressor_threshold_db", -18.0))
-    out = _apply_soft_compressor(out, comp_ratio, comp_threshold)
-
-    peak = float(np.max(np.abs(out))) if out.size else 0.0
-    if peak > 0.98:
-        out = out / peak * 0.98
-
-    return out
+    return profile_opt.apply_agent_profile(audio, profile)
 
 
 def _extract_audio_features(
@@ -643,30 +550,7 @@ def _step_agent_profile(
     features: dict[str, Any],
     target_center_db: float,
 ) -> dict[str, float]:
-    next_profile = dict(profile)
-
-    rms_db = features.get("avg_rms_db")
-    if rms_db is not None:
-        err = float(target_center_db) - float(rms_db)
-        gain_step = max(-3.0, min(3.0, err * 0.8))
-        next_profile["gain_db"] = float(next_profile.get("gain_db", 0.0)) + gain_step
-
-    dynamic_span = features.get("dynamic_span_db")
-    if dynamic_span is not None:
-        dynamic_span = float(dynamic_span)
-        if dynamic_span > 18.0:
-            next_profile["compressor_ratio"] = (
-                float(next_profile.get("compressor_ratio", 2.0)) + 0.4
-            )
-            next_profile["compressor_threshold_db"] = (
-                float(next_profile.get("compressor_threshold_db", -18.0)) - 1.0
-            )
-        elif dynamic_span < 8.0:
-            next_profile["compressor_ratio"] = (
-                float(next_profile.get("compressor_ratio", 2.0)) - 0.2
-            )
-
-    return _normalize_agent_profile(next_profile)
+    return profile_opt.step_agent_profile(profile, features, target_center_db)
 
 
 AGENT_TOOLS: dict[str, dict[str, Any]] = {
@@ -1018,7 +902,7 @@ def audio_tune_endpoint(
                     else _style_from_prompt(prompt_text)
                 )
                 style_id = str(parsed.get("style_id") or "natural_chat")
-                target_center = float(_STYLE_TARGET_CENTER_DB.get(style_id, -47.0))
+                target_center = float(STYLE_TARGET_CENTER_DB.get(style_id, -47.0))
                 logger.info(
                     "audio_tune_agent_prompt request_id=%s style=%s reason=%s confidence=%s use_llm=%s prompt_len=%s prompt=%s",
                     req_id,
