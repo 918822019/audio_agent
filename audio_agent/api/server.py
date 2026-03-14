@@ -22,6 +22,22 @@ from audio_agent.analysis.metrics import band_levels_db
 from audio_agent.app import create_application
 from audio_agent.api import events as api_events
 
+# 模块说明（中文注释）:
+# 该模块实现了 Audio Agent 的 HTTP/WebSocket API 服务。
+# - 主要功能：
+#   * 提供用于启动/停止 agent 的 REST 接口；
+#   * 提供硬件检测与虚拟音频测试（mic/virtual）功能；
+#   * 提供风格识别（从自然语言提示映射到预设风格）的本地与 LLM 辅助解析；
+#   * 支持 WebSocket 的事件推送（通过 audio_agent.api.events）。
+# - 关键参数与返回值说明：
+#   * 各 REST 接口采用 JSON 作为请求与响应格式，常见字段包括 `ok`, `error`, `device`, `summary`, `iterations` 等。
+#   * 音频相关接口会返回 RMS/峰值/频段能量等测量结果，数值已做有限值保护（非有限数返回 None）。
+# - 使用场景：本模块适用于开发与调试音频处理 agent、集成前端控制页面、或在自动化脚本中调用音频能力验证接口。
+# - 实现要点：
+#   * 对外接口使用 FastAPI 实现，含静态前端挂载与 CORS 配置；
+#   * 对 prompt 风格解析提供两层策略：基于关键词的本地启发式解析与基于 LLM 的远程解析；
+#   * 音频采样时对可能出现的非有限值进行保护，保证 JSON 可序列化。
+
 app = FastAPI(title="Audio Agent API")
 logger = logging.getLogger("audio_agent.api.server")
 
@@ -30,6 +46,9 @@ from audio_agent.api import audio_tune
 app.include_router(audio_tune.router, prefix="/api")
 
 
+# 将数值安全地转换为 JSON 可序列化的浮点数
+# - 目的：保证返回给客户端的数值是有限的（finite），否则返回 None，避免 JSON 序列化出错。
+# - 例如：numpy 计算可能产生 inf 或 nan，直接序列化会导致异常或不可预期行为，因此需要统一处理。
 def _safe_json_float(value):
     val = float(value)
     return val if np.isfinite(val) else None
@@ -42,8 +61,22 @@ def _clamp_int(value, default: int, min_v: int, max_v: int) -> int:
         parsed = default
     return max(min_v, min(max_v, parsed))
 
+# 将输入安全地解析为整数并强制限制在给定范围内（含边界）
+# - 参数：
+#   * value: 待解析的值（可能为 str/int/None）
+#   * default: 解析失败时的默认值
+#   * min_v/max_v: 允许的最小/最大取值范围
+# - 返回：一个位于 [min_v, max_v] 区间内的 int 值
+# - 说明：此函数在解析来自外部请求的数值参数时使用，目的是防止越界或非法输入导致后续逻辑异常。
+
 
 def _extract_stream_params(payload: dict) -> dict:
+    # 从请求负载中安全提取流参数（带范围和默认值保护）
+    # - samplerate: 采样率（Hz），受限于 8k-192k，默认 48000
+    # - channels: 通道数，通常为 1 或 2，默认 1
+    # - frames_per_block: 每次读取的帧数（块大小），用于控制测量时间窗口与延迟，默认 4800
+    # - loops: 采样循环次数，用于平均与统计，默认 5
+    # 使用 _clamp_int 保证所有参数在预期范围内，避免外部输入导致资源滥用或异常。
     return {
         "samplerate": _clamp_int(payload.get("samplerate", 48000), 48000, 8000, 192000),
         "channels": _clamp_int(payload.get("channels", 1), 1, 1, 2),
@@ -53,13 +86,20 @@ def _extract_stream_params(payload: dict) -> dict:
 
 
 def _collect_stream_metrics(stream, frames_per_block: int, loops: int, samplerate: int):
+    # 采样并计算一系列音频度量值（RMS、峰值、分频能量）
+    # - stream.read(frames_per_block) 读取一个音频块；某些 backend 返回 (data, overflow) 或类似的 tuple，
+    #   因此需要检测并取第一个元素作为有效音频数据。
+    # - 将数据转换为一维 np.float64 数组，保证后续分析函数接收到一致的数据类型。
+    # - 每次循环计算 rms_db、peak_db 与分频能量（band_levels_db），并通过 _safe_json_float 归一化为可序列化值。
     iterations = []
     rms_values = []
     peak_values = []
 
     for _ in range(loops):
         chunk = stream.read(frames_per_block)
+        # 有些 backend 返回 (data, overflow_flag) 或类似结构，优先取第一个元素
         data = chunk[0] if isinstance(chunk, tuple) else chunk
+        # 将任意形状的数据展平为一维向量，以便统一计算能量/峰值
         arr = np.asarray(data, dtype=np.float64).reshape(-1)
         rms_value = _safe_json_float(rms_db(arr))
         peak_value = _safe_json_float(peak_db(arr))
@@ -73,6 +113,9 @@ def _collect_stream_metrics(stream, frames_per_block: int, loops: int, samplerat
 
 
 def _build_summary(rms_values: list, peak_values: list, elapsed_ms: float) -> dict:
+    # 汇总统计结果：计算平均 RMS 与平均峰值（仅针对有效数值）
+    # - 说明：rms_values/peak_values 中可能包含 None（表示不可用或非有限值），因此先过滤掉 None 再求均值。
+    # - elapsed_ms 保持为浮点数，表示测量耗时，便于前端展示和性能诊断。
     finite_rms = [v for v in rms_values if v is not None]
     finite_peak = [v for v in peak_values if v is not None]
     return {
@@ -122,10 +165,18 @@ STYLE_PROMPT_HINTS: dict[str, dict[str, Any]] = {
 
 
 def _get_style_preset(style_id: str):
+    # 从预定义的风格预设中获取指定 style_id 的配置
+    # - 返回值：若存在返回对应的字典预设，否则返回 None
+    # - 说明：风格预设包含目标电平、建议的调音文字描述和虚拟测试配置，供虚拟测试和结果评估使用。
     return STYLE_PRESETS.get(style_id)
 
 
 def _style_from_prompt(prompt: str) -> dict:
+    # 基于关键词的启发式风格解析
+    # - 输入：自由文本 prompt
+    # - 输出：包含选中 style_id、置信度、匹配到的关键词及各风格得分的字典
+    # - 实现思路：对每个预设风格维护关键词集合，统计提示文本中出现的命中次数，按权重计算分数，选取最高分为结果。
+    # - 置信度计算：通过最高分与次高分的差值归一化，避免相近分值导致的误判；当没有任何关键词命中时回退到默认风格。
     text = str(prompt or "").strip().lower()
     if not text:
         return {
@@ -170,9 +221,15 @@ def _style_from_prompt(prompt: str) -> dict:
 
 
 def _llm_parse_prompt(prompt: str, api_key_override: str | None = None) -> dict:
+    # 使用远程 LLM（OpenAI 兼容接口）对自然语言 prompt 进行更精细的风格解析
+    # - 首先尝试使用环境变量或传入的 api_key 调用外部模型，将系统 + 用户消息发送到模型，期望模型返回 JSON
+    # - 若缺少 API key 或模型返回无法解析的结果，则回退到本地关键词解析（_style_from_prompt）
+    # - 返回结构包含 style_id、confidence、matched、scores、reason、suggested_tuning 以及 llm_trace（追踪信息）
+    # - 注意：与外部 LLM 通信属于不可靠操作，本函数设计了多处容错与回退，确保即使 LLM 异常也能返回合理的本地推断结果。
     model_name = os.environ.get("LLM_MODEL", "gpt-4o-mini")
     api_key = str(api_key_override or "").strip() or os.environ.get("OPENAI_API_KEY") or os.environ.get("LLM_API_KEY")
     api_url = os.environ.get("LLM_API_URL", "https://api.openai.com/v1/chat/completions")
+    # 若未提供 API key 或 prompt 为空，直接使用本地关键词回退逻辑并记录 trace 信息
     if not api_key or not prompt.strip():
         fallback = _style_from_prompt(prompt)
         trace = {
@@ -207,12 +264,16 @@ def _llm_parse_prompt(prompt: str, api_key_override: str | None = None) -> dict:
     headers = {"Content-Type": "application/json", "Authorization": f"Bearer {api_key}"}
     started = time.perf_counter()
     try:
+        # 构造并发送 HTTP POST 请求到 OpenAI 兼容 API
+        # 注意：此处使用 urllib 进行同步网络调用，超时设置为 15 秒，可能在高延迟网络中失败并回退到本地解析。
         req = urllib.request.Request(api_url, data=json.dumps(payload).encode("utf-8"), headers=headers, method="POST")
         with urllib.request.urlopen(req, timeout=15) as resp:
             raw = resp.read().decode("utf-8")
+            # 尝试直接解析为 JSON（某些模型服务器返回完整 JSON 结构）
             try:
                 data = json.loads(raw)
             except Exception:
+                # 若无法直接解析，尝试从可能的 choices/message.content 中提取文本再解析为 JSON
                 text = raw
                 try:
                     choices = json.loads(raw).get("choices", [])
@@ -223,6 +284,7 @@ def _llm_parse_prompt(prompt: str, api_key_override: str | None = None) -> dict:
                 try:
                     parsed = json.loads(text)
                 except Exception:
+                    # LLM 返回的内容不是 JSON，可忍受性回退：使用本地关键词解析并记录 llm_trace
                     fallback = _style_from_prompt(prompt)
                     fallback["llm_trace"] = [{
                         "stage": "llm_parse",
