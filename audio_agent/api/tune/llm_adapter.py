@@ -265,6 +265,19 @@ def llm_parse_prompt(
                 }
             ],
         }
+    except urllib.error.HTTPError as exc:
+        out = style_fallback_fn(prompt)
+        out["reason"] = "llm_http_error_fallback"
+        out["llm_trace"] = [
+            {
+                "attempted": True,
+                "source": "keyword_fallback",
+                "reason": "llm_http_error",
+                "error": str(exc),
+                "elapsed_ms": round((time.perf_counter() - started) * 1000.0, 2),
+            }
+        ]
+        return out
     except Exception as exc:
         out = style_fallback_fn(prompt)
         out["reason"] = "llm_exception_fallback"
@@ -306,6 +319,7 @@ def llm_step_agent_profile(
             "thought": "无 API Key，使用数值公式调参。",
             "llm_used": False,
             "elapsed_ms": 0.0,
+            "error_code": "llm_missing_api_key",
         }
 
     recent = history[-3:] if len(history) > 3 else history
@@ -430,6 +444,34 @@ def llm_step_agent_profile(
             "llm_used": True,
             "elapsed_ms": elapsed_ms,
         }
+    except urllib.error.HTTPError as exc:
+        elapsed_ms = round((time.perf_counter() - started) * 1000.0, 2)
+        preview_source = content if str(content or "").strip() else response_text
+        preview = re.sub(r"\s+", " ", str(preview_source or "")).strip()[:280] or "<empty>"
+        fallback = numeric_step_fn(profile, features, target_center_db)
+        return {
+            "next_profile": fallback,
+            "thought": f"LLM HTTP异常（{exc}），回退到数值公式。 原始返回预览：{preview}",
+            "tool_name": "numeric",
+            "tool_args": {},
+            "llm_used": False,
+            "elapsed_ms": elapsed_ms,
+            "error_code": "llm_http_error",
+        }
+    except ValueError as exc:
+        elapsed_ms = round((time.perf_counter() - started) * 1000.0, 2)
+        preview_source = content if str(content or "").strip() else response_text
+        preview = re.sub(r"\s+", " ", str(preview_source or "")).strip()[:280] or "<empty>"
+        fallback = numeric_step_fn(profile, features, target_center_db)
+        return {
+            "next_profile": fallback,
+            "thought": f"LLM 解析失败（{exc}），回退到数值公式。 原始返回预览：{preview}",
+            "tool_name": "numeric",
+            "tool_args": {},
+            "llm_used": False,
+            "elapsed_ms": elapsed_ms,
+            "error_code": "llm_parse_failed",
+        }
     except Exception as exc:
         elapsed_ms = round((time.perf_counter() - started) * 1000.0, 2)
         preview_source = content if str(content or "").strip() else response_text
@@ -437,9 +479,10 @@ def llm_step_agent_profile(
         fallback = numeric_step_fn(profile, features, target_center_db)
         return {
             "next_profile": fallback,
-            "thought": f"LLM 调用失败（{exc}），回退到数值公式。 原始返回预览：{preview}",
+            "thought": f"LLM 调用异常（{exc}），回退到数值公式。 原始返回预览：{preview}",
             "tool_name": "numeric",
             "tool_args": {},
             "llm_used": False,
             "elapsed_ms": elapsed_ms,
+            "error_code": "llm_exception",
         }

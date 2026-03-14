@@ -113,11 +113,13 @@ def run_agent_tuning(
             step_llm_used = llm_result["llm_used"]
             llm_tool_name = llm_result.get("tool_name", "adjust_all")
             llm_tool_args = llm_result.get("tool_args", {})
+            llm_error_code = llm_result.get("error_code")
         else:
             next_profile = numeric_step_fn(profile, features, target_center)
             step_thought = f"数值公式调参：error_db={evaluation.get('error_db')}"
             llm_tool_name = "numeric"
             llm_tool_args = {}
+            llm_error_code = None
 
         history[-1]["thought"] = step_thought
         history[-1]["llm_used"] = step_llm_used
@@ -132,6 +134,7 @@ def run_agent_tuning(
                     "reason": str(llm_tool_args.get("reason", "LLM 主动判断达标")),
                     "thought": step_thought,
                     "llm_used": step_llm_used,
+                    "error_code": llm_error_code,
                 }
             )
             step_elapsed_ms = (time.perf_counter() - step_started_at) * 1000.0
@@ -150,6 +153,7 @@ def run_agent_tuning(
                     "error_db": evaluation.get("error_db"),
                     "thought": step_thought,
                     "step_elapsed_ms": round(step_elapsed_ms, 2),
+                    "error_code": llm_error_code,
                 },
             )
             break
@@ -166,6 +170,7 @@ def run_agent_tuning(
                     "reason": "profile_converged",
                     "thought": step_thought,
                     "llm_used": step_llm_used,
+                    "error_code": llm_error_code,
                 }
             )
             step_elapsed_ms = (time.perf_counter() - step_started_at) * 1000.0
@@ -184,6 +189,7 @@ def run_agent_tuning(
                     "error_db": evaluation.get("error_db"),
                     "thought": step_thought,
                     "step_elapsed_ms": round(step_elapsed_ms, 2),
+                    "error_code": llm_error_code,
                 },
             )
             break
@@ -200,6 +206,7 @@ def run_agent_tuning(
                 "error_db": evaluation.get("error_db"),
                 "thought": step_thought,
                 "llm_used": step_llm_used,
+                "error_code": llm_error_code,
             }
         )
         profile = next_profile
@@ -222,6 +229,7 @@ def run_agent_tuning(
                 "thought": step_thought,
                 "llm_used": step_llm_used,
                 "step_elapsed_ms": round(step_elapsed_ms, 2),
+                "error_code": llm_error_code,
             },
         )
 
