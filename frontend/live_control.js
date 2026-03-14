@@ -1,12 +1,28 @@
 // live_control.js - manage live control start/stop/status and radar mapping for events
 document.addEventListener('DOMContentLoaded', ()=>{
+  function setBtnLoading(btn, loading, loadingText) {
+    if (!btn) return;
+    if (loading) {
+      if (!btn.dataset.rawText) btn.dataset.rawText = btn.textContent || '';
+      btn.classList.add('btn-loading');
+      btn.disabled = true;
+      if (loadingText) btn.textContent = loadingText;
+    } else {
+      btn.classList.remove('btn-loading');
+      btn.disabled = false;
+      btn.textContent = btn.dataset.rawText || btn.textContent;
+    }
+  }
+
   async function refreshLiveStatus(){
     try{ const r=await fetch('/api/hardware/live_control'); const j=await r.json(); const status=document.getElementById('live-status'); if(j && j.running){ status.textContent='运行中'; status.style.background='#e6f9f0'; status.style.color='#0b6f3a'; } else { status.textContent='未运行'; status.style.background=''; status.style.color=''; } }catch(e){}
   }
 
-  document.getElementById('live-start').addEventListener('click', async (ev)=>{ ev.preventDefault(); const style = document.getElementById('live-style').value; try{ const r = await fetch('/api/hardware/live_control/start',{method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({style_id: style, interval: 2.0})}); const j=await r.json(); await refreshLiveStatus(); if(j && !j.ok) alert('启动失败: ' + (j.error || JSON.stringify(j))); }catch(e){ alert(String(e)); } });
+  const startBtn = document.getElementById('live-start');
+  document.getElementById('live-start').addEventListener('click', async (ev)=>{ ev.preventDefault(); const style = document.getElementById('live-style').value; setBtnLoading(startBtn, true, '启动中'); try{ const r = await fetch('/api/hardware/live_control/start',{method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({style_id: style, interval: 2.0})}); const j=await r.json(); await refreshLiveStatus(); if(j && !j.ok) alert('启动失败: ' + (j.error || JSON.stringify(j))); }catch(e){ alert(String(e)); } finally { setBtnLoading(startBtn, false); } });
 
-  document.getElementById('live-stop').addEventListener('click', async (ev)=>{ ev.preventDefault(); try{ const r = await fetch('/api/hardware/live_control/stop',{method:'POST'}); const j=await r.json(); await refreshLiveStatus(); if(j && !j.ok) alert('停止失败: ' + (j.error || JSON.stringify(j))); }catch(e){ alert(String(e)); } });
+  const stopBtn = document.getElementById('live-stop');
+  document.getElementById('live-stop').addEventListener('click', async (ev)=>{ ev.preventDefault(); setBtnLoading(stopBtn, true, '停止中'); try{ const r = await fetch('/api/hardware/live_control/stop',{method:'POST'}); const j=await r.json(); await refreshLiveStatus(); if(j && !j.ok) alert('停止失败: ' + (j.error || JSON.stringify(j))); }catch(e){ alert(String(e)); } finally { setBtnLoading(stopBtn, false); } });
 
   // handle incoming evaluation websocket messages to update radar
   addAgentWSHandler((data)=>{

@@ -72,6 +72,29 @@ button:active {
 
 button + button { margin-left: 8px; }
 
+.btn-loading {
+  position: relative;
+  pointer-events: none;
+  opacity: 0.9;
+  padding-right: 22px !important;
+}
+
+.btn-loading::after {
+  content: '...';
+  position: absolute;
+  right: 8px;
+  top: 50%;
+  transform: translateY(-54%);
+  letter-spacing: 1px;
+  animation: dots-bounce 1.1s infinite;
+}
+
+@keyframes dots-bounce {
+  0% { opacity: 0.25; }
+  50% { opacity: 1; }
+  100% { opacity: 0.25; }
+}
+
 .log {
   height: 240px;
   overflow: auto;
@@ -254,6 +277,24 @@ button + button { margin-left: 8px; }
   border-radius: 8px;
   padding: 12px;
   margin-top: 10px;
+}
+
+.result-ok {
+  background: #ecfdf3 !important;
+  border: 1px solid #a7f3d0 !important;
+  color: #065f46 !important;
+}
+
+.result-warn {
+  background: #fffbeb !important;
+  border: 1px solid #fde68a !important;
+  color: #92400e !important;
+}
+
+.result-error {
+  background: #fef2f2 !important;
+  border: 1px solid #fecaca !important;
+  color: #991b1b !important;
 }
 
 .warning-banner {

@@ -8,8 +8,30 @@
   const progress = document.getElementById('audio-tune-progress');
   const result = document.getElementById('audio-tune-result');
 
+  function setBtnLoading(btn, loading, loadingText) {
+    if (!btn) return;
+    if (loading) {
+      if (!btn.dataset.rawText) btn.dataset.rawText = btn.textContent || '';
+      btn.classList.add('btn-loading');
+      btn.disabled = true;
+      if (loadingText) btn.textContent = loadingText;
+    } else {
+      btn.classList.remove('btn-loading');
+      btn.disabled = false;
+      btn.textContent = btn.dataset.rawText || btn.textContent;
+    }
+  }
+
+  function setResultState(type) {
+    if (!result) return;
+    result.classList.remove('result-ok', 'result-warn', 'result-error');
+    if (type) result.classList.add(type);
+  }
+
+  if (!form) return;
   form.addEventListener('submit', function(e) {
     e.preventDefault();
+    const submitBtn = form.querySelector('button[type="submit"]');
     const file = fileInput.files[0];
     const prompt = promptInput && promptInput.value ? promptInput.value.trim() : '';
     const useLlm = useLlmInput ? !!useLlmInput.checked : true;
@@ -17,6 +39,8 @@
     if (!file) return;
     progress.style.display = 'block';
     result.innerHTML = '';
+    setResultState('');
+    setBtnLoading(submitBtn, true, '调优中');
     const formData = new FormData();
     formData.append('file', file);
     formData.append('mode', 'agent');
@@ -37,6 +61,7 @@
         const blob = await resp.blob();
         const url = URL.createObjectURL(blob);
         result.innerHTML = `<a href="${url}" download="tuned_${file.name.replace(/\.[^.]+$/, '.wav')}">下载调优后音频</a>`;
+        setResultState('result-ok');
       } else if (resp.ok && contentType.includes('application/json')) {
         const payload = await resp.json();
         if (payload && payload.ok && payload.audio_base64) {
@@ -91,20 +116,30 @@
             detailHtml = `<pre style="margin-top:8px; font-size:12px; white-space:pre-wrap; background:#f7f8fa; padding:8px; border-radius:6px; line-height:1.6;">${detailRows.join('\n')}</pre>`;
           }
           result.innerHTML = `<a href="${url}" download="tuned_${file.name.replace(/\.[^.]+$/, '.wav')}">下载调优后音频</a>${fallbackHtml}${requestHtml}${promptHtml}${profileHtml}${iterationHtml}${detailHtml}`;
+          const fit = payload?.evaluation?.fit;
+          if (fit === 'good') setResultState('result-ok');
+          else if (fit === 'warn') setResultState('result-warn');
+          else if (fit === 'bad') setResultState('result-error');
+          else setResultState(payload.fallback ? 'result-warn' : 'result-ok');
           if (window.devLog) window.devLog(`audio_tune_ok resolved_mode=${reqMeta.resolved_mode || 'n/a'} prompt_reason=${payload.prompt&&payload.prompt.reason?payload.prompt.reason:'n/a'} steps=${Array.isArray(payload.history)?payload.history.length:0} fit=${payload.evaluation&&payload.evaluation.fit?payload.evaluation.fit:'unknown'}`);
         } else {
           result.innerHTML = `<span style="color:red">处理失败：${JSON.stringify(payload)}</span>`;
+          setResultState('result-error');
           if (window.devLog) window.devLog(`audio_tune_payload_error ${JSON.stringify(payload)}`);
         }
       } else {
         const text = await resp.text();
         result.innerHTML = `<span style="color:red">处理失败：${text}</span>`;
+        setResultState('result-error');
         if (window.devLog) window.devLog(`audio_tune_http_error ${text}`);
       }
     }).catch(err => {
       progress.style.display = 'none';
       result.innerHTML = `<span style="color:red">网络错误：${err}</span>`;
+      setResultState('result-error');
       if (window.devLog) window.devLog(`audio_tune_network_error ${String(err)}`);
+    }).finally(() => {
+      setBtnLoading(submitBtn, false);
     });
   });
 })();

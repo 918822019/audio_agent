@@ -12,27 +12,31 @@
       <h1>开发者平台 — Agent 控制层</h1>
 
       <div id="capabilities" class="card">
-        <h2>硬件能力</h2>
+        <h2 class="card-title"><span class="icon">🧩</span><span class="text">硬件能力</span></h2>
         <p class="help">展示当前硬件后端能力与可用设备信息，便于确认设备支持与配置。</p>
+        <hr class="card-divider" />
         <pre id="capabilities-json">加载中...</pre>
       </div>
 
       <div id="hwinfo" class="card">
-        <h2>决策层硬件信息</h2>
+        <h2 class="card-title"><span class="icon">🖥️</span><span class="text">决策层硬件信息</span></h2>
         <p class="help">显示决策引擎检测到的硬件配置、状态与已注册的设备信息。</p>
+        <hr class="card-divider" />
         <pre id="hwinfo-json">加载中...</pre>
       </div>
 
       <div id="actions" class="card">
-        <h2>已执行动作</h2>
+        <h2 class="card-title"><span class="icon">📜</span><span class="text">已执行动作</span></h2>
         <p class="help">列出最近由决策引擎触发或手动执行的动作；点击“刷新”获取最新记录。</p>
+        <hr class="card-divider" />
         <button id="refresh-actions">刷新</button>
         <ul id="actions-list"></ul>
       </div>
 
       <div id="execute" class="card">
-        <h2>手动执行动作（治理参数）</h2>
+        <h2 class="card-title"><span class="icon">⚙️</span><span class="text">手动执行动作（治理参数）</span></h2>
         <p class="help">支持 request_id / idempotency_key / timeout_ms / max_retries。</p>
+        <hr class="card-divider" />
         <form id="execute-form">
           <label>动作名: <input id="action-name" required /></label>
           <label>参数(JSON): <input id="action-params" placeholder='{"foo": "bar"}' /></label>
@@ -46,8 +50,9 @@
       </div>
 
       <div id="execute-batch" class="card">
-        <h2>批量执行动作</h2>
+        <h2 class="card-title"><span class="icon">🗂️</span><span class="text">批量执行动作</span></h2>
         <p class="help">POST /api/decision/execute，传 actions 数组，返回 partial 结果。</p>
+        <hr class="card-divider" />
         <form id="execute-batch-form">
           <label>actions(JSON数组)</label>
           <textarea id="batch-actions-json" style="width:100%;height:140px;font-family:monospace;">[
@@ -63,14 +68,15 @@
       </div>
 
       <div id="decision-circuit" class="card">
-        <h2>熔断状态</h2>
+        <h2 class="card-title"><span class="icon">🛡️</span><span class="text">熔断状态</span></h2>
         <p class="help">查看当前决策执行熔断器状态与剩余打开时间。</p>
+        <hr class="card-divider" />
         <button id="refresh-circuit">刷新熔断状态</button>
         <pre id="decision-circuit-json">加载中...</pre>
       </div>
 
       <div id="decision-audit" class="card">
-        <h2>执行审计日志</h2>
+        <h2 class="card-title"><span class="icon">🔎</span><span class="text">执行审计日志</span></h2>
         <p class="help">支持按 status / action_name / request_id 筛选。</p>
         <div style="display:grid;grid-template-columns:repeat(4,minmax(120px,1fr));gap:8px;">
           <label>limit <input id="audit-limit" type="number" value="100" /></label>
@@ -85,8 +91,9 @@
       </div>
 
       <div id="tuning" class="card">
-        <h2>大模型调优（预配置）</h2>
+        <h2 class="card-title"><span class="icon">🎛️</span><span class="text">大模型调优（预配置）</span></h2>
         <p class="help">在开播前，使用 Prompt 调用自动调优流程（可耗时），建议先使用虚拟预览，再对真实麦克风执行调优。</p>
+        <hr class="card-divider" />
         <label>LLM API Key: <input id="llm-api-key" type="password" placeholder="在页面填写，不写入 .env" /></label>
         <label>Prompt: <input id="tune-prompt" placeholder="例如：温暖、磁性电台主播" /></label>
         <div style="display:flex; gap:8px; margin-top:6px">
@@ -97,8 +104,9 @@
       </div>
 
       <div id="live-control" class="card">
-        <h2>直播小模型实时控制</h2>
+        <h2 class="card-title"><span class="icon">📡</span><span class="text">直播小模型实时控制</span></h2>
         <p class="help">启动后端后台循环，周期性采样并进行小步自适应调整（不会替换完整配置）。</p>
+        <hr class="card-divider" />
         <label>Style: <select id="live-style"><option value="natural_chat">自然聊天</option><option value="clear_bright">清晰通透</option><option value="warm_close">厚重贴耳</option><option value="radio_host">电台感</option></select></label>
         <div style="display:flex; gap:8px; margin-top:6px">
           <button id="live-start">启动实时控制</button>
@@ -108,8 +116,9 @@
       </div>
 
       <div id="dev-log" class="card">
-        <h2>开发调试日志</h2>
+        <h2 class="card-title"><span class="icon">🧪</span><span class="text">开发调试日志</span></h2>
         <p class="help">统一展示前端请求、WebSocket 状态与后端调度事件，含 retry/open_circuit 可视化。</p>
+        <hr class="card-divider" />
         <div style="display:flex; gap:8px; align-items:center; margin-bottom:6px;">
           <span>WS:</span>
           <span id="ws-status" class="badge">连接中</span>
@@ -118,7 +127,8 @@
       </div>
 
       <div id="audio-tune-section" class="card" style="margin-top:2em;">
-        <h2>音频调优（上传音频，下载结果）</h2>
+        <h2 class="card-title"><span class="icon">🎵</span><span class="text">音频调优（上传音频，下载结果）</span></h2>
+        <hr class="card-divider" />
         <form id="audio-tune-form">
           <div class="form-row">
             <input id="audio-tune-prompt" class="form-input" placeholder="例如：温暖、贴耳、电台主持感" />
@@ -136,8 +146,9 @@
     </div>
 
     <div id="radar" class="card">
-      <h2>实时匹配雷达</h2>
+      <h2 class="card-title"><span class="icon">📈</span><span class="text">实时匹配雷达</span></h2>
       <p class="help">展示多个关键指标（存在感、温暖度、动态、响度）的匹配程度。点击“模拟更新”查看动画效果。</p>
+      <hr class="card-divider" />
       <div class="radar-wrap">
         <canvas id="radar-canvas" width="480" height="360"></canvas>
         <div class="radar-legend" id="radar-legend"></div>

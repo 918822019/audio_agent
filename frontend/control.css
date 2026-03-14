@@ -35,6 +35,42 @@ body {
   transform: translateY(-1px);
 }
 
+.card-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0 0 8px 0;
+}
+
+.card-title .icon {
+  width: 24px;
+  height: 24px;
+  border-radius: 7px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: #edf4ff;
+  border: 1px solid #d9e7ff;
+  font-size: 13px;
+}
+
+.card-title .text {
+  font-size: 17px;
+  color: #10203a;
+  font-weight: 700;
+}
+
+.card-section {
+  margin-top: 10px;
+}
+
+.card-divider {
+  height: 1px;
+  margin: 10px 0;
+  background: linear-gradient(90deg, #dce8ff, #eef4ff);
+  border: none;
+}
+
 h1 {
   margin: 0 0 14px 0;
   font-size: 26px;
@@ -158,6 +194,25 @@ button:disabled {
   border-radius: 999px;
   font-size: 12px;
   border: 1px solid #d8e6ff;
+}
+
+/* 结果状态色 */
+.result-ok {
+  background: #ecfdf3 !important;
+  border: 1px solid #a7f3d0 !important;
+  color: #065f46 !important;
+}
+
+.result-warn {
+  background: #fffbeb !important;
+  border: 1px solid #fde68a !important;
+  color: #92400e !important;
+}
+
+.result-error {
+  background: #fef2f2 !important;
+  border: 1px solid #fecaca !important;
+  color: #991b1b !important;
 }
 
 /* 雷达图样式 */

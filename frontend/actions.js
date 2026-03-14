@@ -17,6 +17,26 @@ document.addEventListener('DOMContentLoaded', ()=>{
     el.textContent = text;
   }
 
+  function setBtnLoading(btn, loading, loadingText) {
+    if (!btn) return;
+    if (loading) {
+      if (!btn.dataset.rawText) btn.dataset.rawText = btn.textContent || '';
+      btn.classList.add('btn-loading');
+      btn.disabled = true;
+      if (loadingText) btn.textContent = loadingText;
+    } else {
+      btn.classList.remove('btn-loading');
+      btn.disabled = false;
+      btn.textContent = btn.dataset.rawText || btn.textContent;
+    }
+  }
+
+  function setResultState(el, type){
+    if (!el) return;
+    el.classList.remove('result-ok', 'result-warn', 'result-error');
+    if (type) el.classList.add(type);
+  }
+
   async function loadCapabilities(){
     try{
       const j = await fetchJSON('/api/decision/capabilities');
@@ -94,20 +114,29 @@ document.addEventListener('DOMContentLoaded', ()=>{
   loadCircuit();
   loadAudit();
 
-  document.getElementById('refresh-actions')?.addEventListener('click', (e)=>{
+  const refreshActionsBtn = document.getElementById('refresh-actions');
+  document.getElementById('refresh-actions')?.addEventListener('click', async (e)=>{
     e.preventDefault();
-    loadActions();
-    loadCircuit();
+    setBtnLoading(refreshActionsBtn, true, '刷新中');
+    try {
+      await Promise.all([loadActions(), loadCircuit()]);
+    } finally {
+      setBtnLoading(refreshActionsBtn, false);
+    }
   });
 
-  document.getElementById('refresh-audit')?.addEventListener('click', (e)=>{
+  const refreshAuditBtn = document.getElementById('refresh-audit');
+  document.getElementById('refresh-audit')?.addEventListener('click', async (e)=>{
     e.preventDefault();
-    loadAudit();
+    setBtnLoading(refreshAuditBtn, true, '刷新中');
+    try { await loadAudit(); } finally { setBtnLoading(refreshAuditBtn, false); }
   });
 
-  document.getElementById('refresh-circuit')?.addEventListener('click', (e)=>{
+  const refreshCircuitBtn = document.getElementById('refresh-circuit');
+  document.getElementById('refresh-circuit')?.addEventListener('click', async (e)=>{
     e.preventDefault();
-    loadCircuit();
+    setBtnLoading(refreshCircuitBtn, true, '刷新中');
+    try { await loadCircuit(); } finally { setBtnLoading(refreshCircuitBtn, false); }
   });
 
   document.getElementById('execute-form')?.addEventListener('submit', async (ev)=>{
@@ -119,12 +148,15 @@ document.addEventListener('DOMContentLoaded', ()=>{
     const idemKey = document.getElementById('action-idempotency-key')?.value?.trim() || '';
     const timeoutMs = toInt(document.getElementById('action-timeout-ms')?.value, 1500);
     const maxRetries = toInt(document.getElementById('action-max-retries')?.value, 1);
+    const submitBtn = ev.target.querySelector('button[type="submit"]');
+    const out = document.getElementById('exec-result');
 
     let params = {};
     if (paramsText) {
       try { params = JSON.parse(paramsText); }
       catch (e) {
         setText('exec-result', '参数 JSON 解析失败: ' + e);
+        setResultState(out, 'result-error');
         return;
       }
     }
@@ -138,6 +170,8 @@ document.addEventListener('DOMContentLoaded', ()=>{
       max_retries: maxRetries,
     };
 
+    setBtnLoading(submitBtn, true, '执行中');
+    setResultState(out, '');
     try{
       const r = await fetch('/api/decision/execute', {
         method:'POST',
@@ -146,11 +180,16 @@ document.addEventListener('DOMContentLoaded', ()=>{
       });
       const j = await parseMaybeJSONResponse(r);
       setText('exec-result', JSON.stringify(j, null, 2));
+      if (j?.ok) setResultState(out, 'result-ok');
+      else setResultState(out, 'result-error');
       loadActions();
       loadAudit();
       loadCircuit();
     }catch(e){
       setText('exec-result', String(e));
+      setResultState(out, 'result-error');
+    } finally {
+      setBtnLoading(submitBtn, false);
     }
   });
 
@@ -161,6 +200,8 @@ document.addEventListener('DOMContentLoaded', ()=>{
     const requestId = document.getElementById('batch-request-id')?.value?.trim() || '';
     const timeoutMs = toInt(document.getElementById('batch-timeout-ms')?.value, 1500);
     const maxRetries = toInt(document.getElementById('batch-max-retries')?.value, 1);
+    const submitBtn = ev.target.querySelector('button[type="submit"]');
+    const out = document.getElementById('batch-exec-result');
 
     let actions = [];
     try{
@@ -169,6 +210,7 @@ document.addEventListener('DOMContentLoaded', ()=>{
       actions = parsed;
     }catch(e){
       setText('batch-exec-result', '批量 JSON 解析失败: ' + e);
+      setResultState(out, 'result-error');
       return;
     }
 
@@ -179,6 +221,8 @@ document.addEventListener('DOMContentLoaded', ()=>{
       max_retries: maxRetries,
     };
 
+    setBtnLoading(submitBtn, true, '批量执行中');
+    setResultState(out, '');
     try{
       const r = await fetch('/api/decision/execute', {
         method:'POST',
@@ -187,11 +231,17 @@ document.addEventListener('DOMContentLoaded', ()=>{
       });
       const j = await parseMaybeJSONResponse(r);
       setText('batch-exec-result', JSON.stringify(j, null, 2));
+      if (j?.ok === true) setResultState(out, 'result-ok');
+      else if (j?.partial) setResultState(out, 'result-warn');
+      else setResultState(out, 'result-error');
       loadActions();
       loadAudit();
       loadCircuit();
     }catch(e){
       setText('batch-exec-result', String(e));
+      setResultState(out, 'result-error');
+    } finally {
+      setBtnLoading(submitBtn, false);
     }
   });
 
