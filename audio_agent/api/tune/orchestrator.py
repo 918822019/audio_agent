@@ -110,6 +110,17 @@ def _call_numeric_step_compat(
         raise
 
 
+def _ensure_thought(thought: Any, *, llm_used: bool, llm_tool_name: str) -> str:
+    t = ""
+    if thought is not None:
+        t = str(thought).strip()
+    if t:
+        return t
+    if llm_used:
+        return f"LLM 未返回推理过程，已按工具 {llm_tool_name} 执行。"
+    return "数值公式调参。"
+
+
 def run_agent_tuning(
     *,
     audio_data: np.ndarray,
@@ -253,7 +264,7 @@ def run_agent_tuning(
                 time.sleep((step_min_ms - step_elapsed_ms) / 1000.0)
                 step_elapsed_ms = (time.perf_counter() - step_started_at) * 1000.0
             history[-1]["step_elapsed_ms"] = round(step_elapsed_ms, 2)
-            history[-1]["thought"] = step_thought
+            history[-1]["thought"] = _ensure_thought(step_thought, llm_used=False, llm_tool_name="numeric")
             emit_event_fn(
                 event_type="upload_tune_step",
                 request_id=request_id,
@@ -264,7 +275,7 @@ def run_agent_tuning(
                     "fit": evaluation.get("fit"),
                     "error_db": evaluation.get("error_db"),
                     "combined_score": round(float(combined_score), 4),
-                    "thought": step_thought,
+                    "thought": history[-1]["thought"],
                     "step_elapsed_ms": round(step_elapsed_ms, 2),
                 },
             )
@@ -287,7 +298,7 @@ def run_agent_tuning(
                 time.sleep((step_min_ms - step_elapsed_ms) / 1000.0)
                 step_elapsed_ms = (time.perf_counter() - step_started_at) * 1000.0
             history[-1]["step_elapsed_ms"] = round(step_elapsed_ms, 2)
-            history[-1]["thought"] = step_thought
+            history[-1]["thought"] = _ensure_thought(step_thought, llm_used=False, llm_tool_name="numeric")
             emit_event_fn(
                 event_type="upload_tune_step",
                 request_id=request_id,
@@ -298,7 +309,7 @@ def run_agent_tuning(
                     "fit": evaluation.get("fit"),
                     "error_db": evaluation.get("error_db"),
                     "combined_score": round(float(combined_score), 4),
-                    "thought": step_thought,
+                    "thought": history[-1]["thought"],
                     "step_elapsed_ms": round(step_elapsed_ms, 2),
                 },
             )
@@ -318,8 +329,8 @@ def run_agent_tuning(
                 api_key_override=request_api_key,
             )
             next_profile = llm_result["next_profile"]
-            step_thought = llm_result["thought"]
-            step_llm_used = llm_result["llm_used"]
+            step_thought = llm_result.get("thought", "")
+            step_llm_used = bool(llm_result.get("llm_used", False))
             llm_tool_name = llm_result.get("tool_name", "adjust_all")
             llm_tool_args = llm_result.get("tool_args", {})
             llm_error_code = llm_result.get("error_code")
@@ -336,6 +347,7 @@ def run_agent_tuning(
             llm_tool_args = {}
             llm_error_code = None
 
+        step_thought = _ensure_thought(step_thought, llm_used=step_llm_used, llm_tool_name=llm_tool_name)
         history[-1]["thought"] = step_thought
         history[-1]["llm_used"] = step_llm_used
 
