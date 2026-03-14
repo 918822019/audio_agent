@@ -41,7 +41,7 @@ def _compute_combined_score(
         if rms_db is not None:
             error_db = float(target_center) - rms_db
         else:
-            error_db = 60.0  # 无法提特征时给高惩罚
+            error_db = 60.0
 
     loudness_term = abs(float(error_db))
 
@@ -51,7 +51,7 @@ def _compute_combined_score(
 
     peak_term = 0.0
     if peak_db is not None and peak_db > -1.0:
-        peak_term = peak_db + 1.0  # >0 触发惩罚，越接近/超过 0dBFS 越大
+        peak_term = peak_db + 1.0
 
     score = (
         w_loudness * loudness_term
@@ -77,7 +77,7 @@ def run_agent_tuning(
     apply_profile_fn: Callable[[np.ndarray, dict[str, float]], np.ndarray],
     extract_features_fn: Callable[[np.ndarray, int], dict[str, Any]],
     evaluate_step_fn: Callable[[dict[str, Any], float], dict[str, Any]],
-    numeric_step_fn: Callable[[dict[str, float], dict[str, Any], float], dict[str, float]],
+    numeric_step_fn: Callable[..., dict[str, float]],
     llm_step_fn: Callable[..., dict[str, Any]],
     default_profile_fn: Callable[[], dict[str, float]],
     emit_event_fn: Callable[..., None],
@@ -192,7 +192,7 @@ def run_agent_tuning(
             llm_tool_args = llm_result.get("tool_args", {})
             llm_error_code = llm_result.get("error_code")
         else:
-            next_profile = numeric_step_fn(profile, features, target_center)
+            next_profile = numeric_step_fn(profile, features, target_center, history=history)
             step_thought = f"数值公式调参：error_db={evaluation.get('error_db')}"
             llm_tool_name = "numeric"
             llm_tool_args = {}
