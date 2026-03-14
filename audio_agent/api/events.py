@@ -6,6 +6,7 @@ from fastapi import WebSocket
 
 _connections: Set[WebSocket] = set()
 _lock = asyncio.Lock()
+_loop: asyncio.AbstractEventLoop | None = None
 
 
 def _normalize_event(event: Any) -> dict:
@@ -56,8 +57,13 @@ def _normalize_event(event: Any) -> dict:
 
 
 async def register(ws: WebSocket) -> None:
+    global _loop
     async with _lock:
         _connections.add(ws)
+    try:
+        _loop = asyncio.get_running_loop()
+    except Exception:
+        pass
 
 
 async def unregister(ws: WebSocket) -> None:
@@ -84,8 +90,24 @@ async def broadcast(event: Any) -> None:
 
 def notify(event: Any) -> None:
     """Schedule an async broadcast of the event. Safe to call from sync code."""
+    global _loop
+    try:
+        loop = asyncio.get_running_loop()
+        loop.create_task(broadcast(event))
+        return
+    except Exception:
+        pass
+
+    if _loop is not None and _loop.is_running():
+        try:
+            asyncio.run_coroutine_threadsafe(broadcast(event), _loop)
+            return
+        except Exception:
+            pass
+
     try:
         loop = asyncio.get_event_loop()
-        loop.create_task(broadcast(event))
-    except RuntimeError:
+        if loop.is_running():
+            loop.create_task(broadcast(event))
+    except Exception:
         pass

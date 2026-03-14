@@ -30,6 +30,7 @@ class Application:
         self._probe_cache: dict[str, Any] = {}
         self._log_buffer: deque = deque(maxlen=self.settings.log_buffer_size)
         self._log_handler = None
+        self._prev_root_level = None
 
     @property
     def status(self) -> str:
@@ -164,17 +165,29 @@ class Application:
                     }
                 )
 
+        root = logging.getLogger()
+        self._prev_root_level = root.level
+        if root.level > logging.INFO:
+            root.setLevel(logging.INFO)
+
         handler = _BufferHandler(self._log_buffer)
         formatter = logging.Formatter("%(asctime)s %(levelname)s %(name)s: %(message)s")
         handler.setFormatter(formatter)
-        logging.getLogger().addHandler(handler)
+        root.addHandler(handler)
         self._log_handler = handler
 
     def _detach_log_handler(self):
         if self._log_handler is None:
             return
+        root = logging.getLogger()
         try:
-            logging.getLogger().removeHandler(self._log_handler)
+            root.removeHandler(self._log_handler)
         except Exception:
             pass
+        if self._prev_root_level is not None:
+            try:
+                root.setLevel(self._prev_root_level)
+            except Exception:
+                pass
+        self._prev_root_level = None
         self._log_handler = None
