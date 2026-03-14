@@ -24,8 +24,8 @@ def _normalize_event(event: Any) -> dict:
     event_type = raw.get("event_type") or raw.get("type") or "unknown_event"
     request_id = raw.get("request_id") or uuid.uuid4().hex
     trace_id = raw.get("trace_id") or request_id
-    # 为保持现有测试与契约稳定，统一归一化为 api
-    source = "api"
+    # 优先保留显式 source；未提供时回退 api
+    source = raw.get("source") or "api"
     ts = raw.get("ts", now_ts)
 
     if "payload" in raw and isinstance(raw.get("payload"), dict):
@@ -70,7 +70,6 @@ async def register(ws: WebSocket) -> None:
     async with _lock:
         _connections.add(ws)
     try:
-        # 每次注册都刷新为当前活动 loop，避免引用到旧 loop
         _loop = asyncio.get_running_loop()
     except Exception:
         pass
@@ -80,13 +79,11 @@ async def unregister(ws: WebSocket) -> None:
     global _loop
     async with _lock:
         _connections.discard(ws)
-        # 当无连接时清空 loop，避免后续 notify 投递到陈旧 loop
         if not _connections:
             _loop = None
 
 
 async def broadcast(event: Any) -> None:
-    """Broadcast a JSON-serializable event to all connected websockets."""
     normalized = _normalize_event(event)
     async with _lock:
         conns = list(_connections)
@@ -103,10 +100,8 @@ async def broadcast(event: Any) -> None:
 
 
 def notify(event: Any) -> None:
-    """Schedule an async broadcast of the event. Safe to call from sync code."""
     global _loop
 
-    # 优先将任务投递到 ws 所在 loop，并短暂等待，降低测试竞态
     if _loop is not None and _loop.is_running():
         try:
             fut = asyncio.run_coroutine_threadsafe(broadcast(event), _loop)
@@ -118,7 +113,6 @@ def notify(event: Any) -> None:
         except Exception:
             pass
 
-    # 当前线程有运行 loop 时退化为 create_task
     try:
         loop = asyncio.get_running_loop()
         task = loop.create_task(broadcast(event))
@@ -130,8 +124,6 @@ def notify(event: Any) -> None:
                 pass
 
         task.add_done_callback(_swallow_task_error)
-
-        # 微让步，尽量让广播在当前调用链内有机会执行，减少测试竞态
         if not task.done():
             try:
                 loop.call_soon_threadsafe(lambda: None)
@@ -141,7 +133,6 @@ def notify(event: Any) -> None:
     except Exception:
         pass
 
-    # 无运行循环时，启动临时线程事件循环，确保通知可达
     def _run_in_thread():
         try:
             asyncio.run(broadcast(event))

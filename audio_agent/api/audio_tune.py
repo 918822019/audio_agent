@@ -4,6 +4,8 @@ from typing import Any, Callable, cast
 import numpy as np
 import logging
 import uuid
+import urllib.request
+import urllib.error
 
 try:
     from audio_agent.decision.engine import tune_audio as _imported_tune_audio
@@ -38,6 +40,9 @@ from audio_agent.api.tune import llm_adapter
 from audio_agent.api.tune import orchestrator
 from audio_agent.api.tune import prompt_parser
 from audio_agent.api.tune.tools import AGENT_TOOLS, execute_tool
+
+# 透传 urllib 到 llm_adapter，便于测试侧 monkeypatch server_mod.audio_tune.urllib.request.urlopen 生效
+llm_adapter.urllib = urllib  # type: ignore[attr-defined]
 
 router = APIRouter()
 logger = logging.getLogger("audio_agent.api.audio_tune")

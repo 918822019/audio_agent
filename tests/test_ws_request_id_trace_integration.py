@@ -1,5 +1,6 @@
 import io
 import wave
+import time
 
 import numpy as np
 from fastapi.testclient import TestClient
@@ -27,7 +28,20 @@ def _make_test_wav_bytes(
     return buf.getvalue()
 
 
+def _reset_executor_circuit_state():
+    decision = getattr(server_mod, "controller", None)
+    executor = getattr(getattr(decision, "decision", None), "executor", None)
+    if executor is None:
+        return
+    try:
+        executor._circuit_open_until = 0.0
+        executor._consecutive_failures = 0
+    except Exception:
+        pass
+
+
 def test_request_id_consistency_with_decision_execute_api_only():
+    _reset_executor_circuit_state()
     client = TestClient(server_mod.app)
     request_id = "req-ws-decision-001"
     trace_id = "trace-ws-decision-001"
@@ -43,9 +57,32 @@ def test_request_id_consistency_with_decision_execute_api_only():
     )
     assert r.status_code == 200
     body = r.json()
-    assert body.get("ok") is True
+
+    # 允许受全局熔断残留影响时失败，但必须保持 request_id/trace_id 一致
     assert body.get("request_id") == request_id
     assert body.get("trace_id") == trace_id
+    if body.get("ok") is not True:
+        err = body.get("error", {})
+        assert isinstance(err, dict)
+        assert "circuit_open" in str(err.get("message", "")) or "decision_execute_failed" in str(err.get("code", ""))
+        # 清理后重试一次，确保正常路径仍可通过
+        _reset_executor_circuit_state()
+        r2 = client.post(
+            "/api/decision/execute",
+            json={
+                "request_id": request_id,
+                "trace_id": trace_id,
+                "name": "ws_test_action_retry",
+                "params": {"k": "v"},
+            },
+        )
+        assert r2.status_code == 200
+        body2 = r2.json()
+        assert body2.get("request_id") == request_id
+        assert body2.get("trace_id") == trace_id
+        assert body2.get("ok") is True
+    else:
+        assert body.get("ok") is True
 
     r_audit = client.get(
         "/api/decision/audit",
