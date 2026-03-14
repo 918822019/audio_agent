@@ -44,6 +44,22 @@ button + button { margin-left:8px }
 .prompt-chip:hover { background:#eef5ff }
 .prompt-hint { font-size:12px; color:#5a6880 }
 
+/* Audio tune form improvements */
+.form-row { display:flex; gap:10px; align-items:center; margin-top:8px }
+.form-input { height:38px; border:1px solid #d1d9e6; border-radius:8px; padding:0 10px; background:#fff; min-width:0 }
+.file-input { padding:6px 8px; border-radius:8px; border:1px dashed #dfe7f5; background:#fbfdff }
+.primary-btn { background:linear-gradient(180deg,#0b73ff,#055ed6); color:#fff; border:0; padding:10px 14px; border-radius:8px; box-shadow:0 6px 18px rgba(11,115,255,0.18); cursor:pointer }
+.primary-btn:active { transform:translateY(1px) }
+.muted-btn { background:#eef3ff; color:#0b73ff; border:1px solid #d7e6ff }
+.result-card { background:#fbfdff; border:1px solid #e6f0ff; border-radius:8px; padding:12px; margin-top:10px }
+.warning-banner { background:#fff7e6; border:1px solid #ffd59a; color:#6b4b00; padding:10px 12px; border-radius:8px; margin-top:10px }
+.detail-pre { margin-top:8px; font-size:13px; white-space:pre-wrap; background:#f7f8fa; padding:12px; border-radius:8px; line-height:1.6 }
+.small { font-size:13px; color:#5a6880 }
+
+@media (max-width: 860px) {
+	.form-row { flex-direction:column; align-items:stretch }
+}
+
 @media (max-width: 860px) {
 	.draggable-logs { width:94vw; right:3vw; left:3vw; bottom:12px }
 }

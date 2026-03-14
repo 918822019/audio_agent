@@ -12,7 +12,7 @@
     e.preventDefault();
     const file = fileInput.files[0];
     const prompt = promptInput && promptInput.value ? promptInput.value.trim() : '';
-    const useLlm = !!(useLlmInput && useLlmInput.checked);
+    const useLlm = useLlmInput ? !!useLlmInput.checked : true;
     const llmApiKey = llmApiKeyInput && llmApiKeyInput.value ? llmApiKeyInput.value.trim() : '';
     if (!file) return;
     progress.style.display = 'block';
@@ -79,10 +79,16 @@
               const fitText = evalObj && evalObj.fit ? evalObj.fit : 'unknown';
               const stepMs = item && item.step_elapsed_ms != null ? Number(item.step_elapsed_ms).toFixed(1) : '-';
               const action = actionMap.get(step);
-              const actionText = action && action.action ? action.action : 'evaluate';
-              return `#${step} action=${actionText}, fit=${fitText}, error_db=${err}, step_ms=${stepMs}`;
+              const actionText = action
+                ? (action.tool && action.tool !== 'numeric' ? action.tool : action.action)
+                : 'evaluate';
+              const llmTag = item && item.llm_used ? '🤖LLM' : '📐数值';
+              const thought = item && item.thought ? item.thought : '';
+              let row = `#${step} [${llmTag}] action=${actionText}, fit=${fitText}, error_db=${err}, step_ms=${stepMs}`;
+              if (thought) row += `\n   💭 ${thought}`;
+              return row;
             });
-            detailHtml = `<pre style="margin-top:8px; font-size:12px; white-space:pre-wrap; background:#f7f8fa; padding:8px; border-radius:6px;">${detailRows.join('\n')}</pre>`;
+            detailHtml = `<pre style="margin-top:8px; font-size:12px; white-space:pre-wrap; background:#f7f8fa; padding:8px; border-radius:6px; line-height:1.6;">${detailRows.join('\n')}</pre>`;
           }
           result.innerHTML = `<a href="${url}" download="tuned_${file.name.replace(/\.[^.]+$/, '.wav')}">下载调优后音频</a>${fallbackHtml}${requestHtml}${promptHtml}${profileHtml}${iterationHtml}${detailHtml}`;
           if (window.devLog) window.devLog(`audio_tune_ok resolved_mode=${reqMeta.resolved_mode || 'n/a'} prompt_reason=${payload.prompt&&payload.prompt.reason?payload.prompt.reason:'n/a'} steps=${Array.isArray(payload.history)?payload.history.length:0} fit=${payload.evaluation&&payload.evaluation.fit?payload.evaluation.fit:'unknown'}`);

@@ -3,3 +3,11 @@ __pycache__/
 .venv/
 site/
 docs_sphinx/_build/
+.aider*
+.env
+.env
+.env
+.env
+.env
+.env
+.env
