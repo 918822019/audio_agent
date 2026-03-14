@@ -2,14 +2,7 @@ from fastapi import APIRouter, UploadFile, File, Form
 from audio_agent.analysis import fft, dynamics
 from typing import Any, Callable, cast
 import numpy as np
-import time
-import json
-import re
-import urllib.request
-import urllib.error
 import logging
-import random
-import socket
 import uuid
 
 try:
@@ -25,7 +18,6 @@ except Exception:
     )
 import tempfile
 import os
-from pathlib import Path
 
 try:
     from audio_agent.api import events as api_events
@@ -40,10 +32,11 @@ except Exception:
 from scipy.io import wavfile  # type: ignore[import-untyped]
 import base64
 
-from audio_agent.api.tune.contracts import STYLE_TARGET_CENTER_DB, STYLE_PROMPT_HINTS
+from audio_agent.api.tune.contracts import STYLE_TARGET_CENTER_DB
 from audio_agent.api.tune import profile_optimizer as profile_opt
 from audio_agent.api.tune import llm_adapter
 from audio_agent.api.tune import orchestrator
+from audio_agent.api.tune import prompt_parser
 from audio_agent.api.tune.tools import AGENT_TOOLS, execute_tool
 
 router = APIRouter()
@@ -88,10 +81,6 @@ def _err(code: str, message: str, *, request_id: str | None = None, trace_id: st
     return body
 
 
-def _maybe_load_env_file() -> None:
-    llm_adapter.maybe_load_env_file()
-
-
 def _parse_bool_form(value: Any, default: bool = True) -> bool:
     if value is None:
         return default
@@ -103,79 +92,8 @@ def _parse_bool_form(value: Any, default: bool = True) -> bool:
     return default
 
 
-def _extract_first_json_object(text: str) -> str | None:
-    return llm_adapter.extract_first_json_object(text)
-
-
-def _extract_last_json_object(text: str) -> str | None:
-    return llm_adapter.extract_last_json_object(text)
-
-
-def _parse_llm_json_object(content: str) -> dict[str, Any]:
-    return llm_adapter.parse_llm_json_object(content)
-
-
-def _parse_llm_profile_from_text(content: str) -> dict[str, Any] | None:
-    return llm_adapter.parse_llm_profile_from_text(content)
-
-
-def _extract_llm_message_content(response_text: str) -> str:
-    return llm_adapter.extract_llm_message_content(response_text)
-
-
 def _style_from_prompt(prompt: str) -> dict[str, Any]:
-    text = str(prompt or "").strip().lower()
-    if not text:
-        return {
-            "style_id": "natural_chat",
-            "confidence": 0.0,
-            "reason": "empty_prompt_fallback",
-            "matched": [],
-            "scores": {key: 0.0 for key in STYLE_PROMPT_HINTS.keys()},
-            "llm_trace": [
-                {
-                    "attempted": False,
-                    "source": "keyword_fallback",
-                    "reason": "empty_prompt_fallback",
-                    "elapsed_ms": 0.0,
-                }
-            ],
-        }
-
-    scores = {key: 0.0 for key in STYLE_PROMPT_HINTS.keys()}
-    matched = []
-    for style_id, meta in STYLE_PROMPT_HINTS.items():
-        weight = float(meta.get("weight", 1.0))
-        for keyword in meta.get("keywords", []):
-            if keyword and keyword in text:
-                scores[style_id] += weight
-                matched.append({"style_id": style_id, "keyword": keyword})
-
-    best_style = max(scores, key=lambda item: scores[item])
-    top = float(scores.get(best_style, 0.0))
-    sorted_scores = sorted(scores.values(), reverse=True)
-    second = float(sorted_scores[1]) if len(sorted_scores) > 1 else 0.0
-    confidence = min(1.0, (top - second + 1.0) / (top + 1.0)) if top > 0 else 0.0
-    reason = "keyword_match"
-    if top <= 0:
-        best_style = "natural_chat"
-        reason = "no_keyword_fallback"
-
-    return {
-        "style_id": best_style,
-        "confidence": round(confidence, 3),
-        "reason": reason,
-        "matched": matched,
-        "scores": scores,
-        "llm_trace": [
-            {
-                "attempted": False,
-                "source": "keyword_fallback",
-                "reason": reason,
-                "elapsed_ms": 0.0,
-            }
-        ],
-    }
+    return prompt_parser.style_from_prompt(prompt)
 
 
 def _llm_parse_prompt(
@@ -202,18 +120,6 @@ def _safe_float(value: Any) -> float | None:
 
 def _default_agent_profile() -> dict[str, float]:
     return profile_opt.default_agent_profile()
-
-
-def _normalize_agent_profile(profile: dict[str, Any]) -> dict[str, float]:
-    return profile_opt.normalize_agent_profile(profile)
-
-
-def _apply_soft_compressor(
-    audio: np.ndarray,
-    ratio: float,
-    threshold_db: float,
-) -> np.ndarray:
-    return profile_opt.apply_soft_compressor(audio, ratio, threshold_db)
 
 
 def _apply_agent_profile(
