@@ -99,31 +99,35 @@ async def broadcast(event: Any) -> None:
 def notify(event: Any) -> None:
     """Schedule an async broadcast of the event. Safe to call from sync code."""
     global _loop
-    try:
-        loop = asyncio.get_running_loop()
-        task = loop.create_task(broadcast(event))
-        # 尽量降低测试竞态：短暂等待任务完成（不阻塞太久）
-        # 如果当前上下文不允许等待，则忽略。
-        try:
-            # 仅在 task 已快速完成时拿结果，避免阻塞主流程
-            if task.done():
-                task.result()
-        except Exception:
-            pass
-        return
-    except Exception:
-        pass
 
+    # 优先将任务投递到 ws 所在 loop，并短暂等待，降低测试竞态
     if _loop is not None and _loop.is_running():
         try:
             fut = asyncio.run_coroutine_threadsafe(broadcast(event), _loop)
             try:
-                fut.result(timeout=0.2)
+                fut.result(timeout=0.5)
             except Exception:
+                # 超时/发送异常不影响主流程
                 pass
             return
         except Exception:
             pass
+
+    # 当前线程有运行 loop 时退化为 create_task（不阻塞）
+    try:
+        loop = asyncio.get_running_loop()
+        task = loop.create_task(broadcast(event))
+
+        def _swallow_task_error(t: asyncio.Task):
+            try:
+                t.result()
+            except Exception:
+                pass
+
+        task.add_done_callback(_swallow_task_error)
+        return
+    except Exception:
+        pass
 
     # 无运行循环时，启动临时线程事件循环，确保通知可达
     def _run_in_thread():
@@ -137,6 +141,6 @@ def notify(event: Any) -> None:
 
         t = threading.Thread(target=_run_in_thread, daemon=True)
         t.start()
-        t.join(timeout=0.2)
+        t.join(timeout=0.5)
     except Exception:
         pass
