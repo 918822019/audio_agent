@@ -38,7 +38,7 @@
 
 ### Phase 3（策略层升级）
 
-状态：**进行中（P3-1 已完成）**
+状态：**进行中（P3-1 / P3-2 已完成）**
 
 已完成（P3-1）：
 
@@ -48,10 +48,15 @@
 - 实现同名动作冲突消解（保留最高优先级）
 - `audio_agent/decision/__init__.py` 已导出 `ContextAwarePolicy`
 
-待完成（P3-2 / P3-3）：
+已完成（P3-2）：
 
-- [ ] 在 `ApplicationFactory` 增加策略选择开关
-- [ ] 支持环境变量灰度切换 `SimplePolicy/ContextAwarePolicy`
+- 在 `ApplicationFactory` 增加策略选择开关
+- 支持环境变量切换 `SimplePolicy/ContextAwarePolicy`
+- 支持策略参数环境变量：`DECISION_MAX_ACTIONS`、`DECISION_DEFAULT_COOLDOWN_SECONDS`
+- 默认保持 `SimplePolicy`，实现灰度兼容
+
+待完成（P3-3）：
+
 - [ ] 统一 history 时间字段语义（`timestamp`）并增强结构一致性
 
 ### Phase 2.5（调音 Agent 精度优化）
@@ -152,6 +157,7 @@
   - 默认后端候选
   - 硬件能力探测
   - 决策引擎实例化
+  - 策略构建与环境变量切换（P3-2 已接入）
 - `Application` 负责：
   - start/stop 生命周期
   - probe 信息缓存
@@ -186,7 +192,7 @@
 ## 4. 当前主要风险点（架构层）
 
 1. `audio_tune.py` 单文件职责过重（编排 + LLM + 工具路由 + profile优化混在一起）。
-2. policy 目前较“静态”，历史与能力约束利用不充分（P3-1 已完成基础能力，P3-2/P3-3 待收尾）。
+2. policy 目前较“静态”，历史与能力约束利用仍可增强（P3-1/P3-2 已完成，P3-3 待收尾）。
 3. 部分观测字段语义可继续统一（例如决策历史的时间字段可结构化）。
 4. API 与 decision 的事件模型还可进一步标准化（便于前端和日志系统消费）。
 
@@ -409,9 +415,9 @@
 
 #### P3-2 配置化与灰度
 
-- [ ] 在 `ApplicationFactory` 增加策略选择开关
-- [ ] 支持按配置切换 `SimplePolicy/ContextAwarePolicy`
-- [ ] 提供灰度策略：默认旧策略，新策略按环境变量启用
+- [x] 在 `ApplicationFactory` 增加策略选择开关
+- [x] 支持按配置切换 `SimplePolicy/ContextAwarePolicy`
+- [x] 提供灰度策略：默认旧策略，新策略按环境变量启用
 
 #### P3-3 语义修正
 
@@ -425,7 +431,7 @@
 - [ ] 单测：capabilities 不支持的动作被过滤
 - [ ] 单测：冲突动作只保留最终动作
 - [x] 回归：默认配置下行为与旧版一致（默认策略未切换）
-- [ ] 灰度：切换策略后输出稳定、无异常放大
+- [x] 灰度：策略切换能力与工厂配置测试已覆盖（`tests/test_application_factory_policy_switch.py`）
 
 ---
 
@@ -491,10 +497,11 @@
 
 ### M3（完成 Phase 3）
 
-- [~] ContextAwarePolicy 已实现，待灰度接入
+- [x] ContextAwarePolicy 已实现并完成策略开关接入
 - [x] 能力过滤和 cooldown 逻辑已落地
 - [x] 默认策略回归通过（默认仍为 SimplePolicy）
-- [ ] 策略灰度与配置化切换完成
+- [x] 策略灰度与配置化切换完成（环境变量切换）
+- [ ] history 语义统一（P3-3）待完成
 
 ### M4（持续 Phase 4）
 
@@ -506,5 +513,5 @@
 
 ## 8. 本文档对应当前“是否立即改代码”的结论
 
-结论：**Phase 1 已完成；Phase 2-3（异常治理）已完成，Phase 2 进入最终收尾（主要剩余 llm_adapter 模块级单测）；Phase 3-1（ContextAwarePolicy）已落地，建议下一步推进 P3-2（策略灰度开关）与 P3-3（history 语义统一）。**  
-原因：策略核心能力（cooldown/capability/冲突消解）已具备，但尚未完成配置化接入与灰度切换，暂不建议直接默认切换全量新策略。
+结论：**Phase 1 已完成；Phase 2-3（异常治理）已完成，Phase 2 进入最终收尾（主要剩余 llm_adapter 模块级单测）；Phase 3-1/3-2 已完成，下一步建议推进 P3-3（history 语义统一）。**  
+原因：策略能力与灰度开关已具备，默认策略兼容性仍保持；当前主要增量风险集中在 history 语义与观测字段一致性收敛。

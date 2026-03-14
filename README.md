@@ -37,9 +37,10 @@ uvicorn audio_agent.api.server:app --host 127.0.0.1 --port 9000
   - 事件模型统一、request_id/trace_id 贯通、统一错误结构落地
 - **Phase 2：收尾中**
   - `audio_tune` 已模块化拆分，异常治理完成，待补部分模块级单测
-- **Phase 3：进行中（P3-1 已完成）**
+- **Phase 3：进行中（P3-1/P3-2 已完成）**
   - 已新增 `ContextAwarePolicy`（cooldown / capabilities 过滤 / 冲突消解）
-  - 默认策略仍可保持 `SimplePolicy`，待完成策略灰度配置（P3-2）与 history 语义统一（P3-3）
+  - 已支持通过环境变量灰度切换策略（`DECISION_POLICY`）
+  - 默认策略仍保持 `SimplePolicy`，待完成 history 语义统一（P3-3）
 - **Phase 2.5：计划中**
   - 调音精度优化（多目标评分、自适应步长、最佳步回滚等）
 
