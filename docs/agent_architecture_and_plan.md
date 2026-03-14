@@ -164,27 +164,27 @@
 
 ### 实施清单（可直接转 Issue）
 #### P1-1 统一事件模型
-- [ ] 在执行与广播链路统一字段：`event_type / ts / request_id / trace_id / source / payload`
-- [ ] `ActionExecutor._emit` 中历史 `type` 字段迁移为 `event_type`（兼容期可双写）
-- [ ] `audio_agent/api/events.py` 在广播前补齐缺省字段（至少 `event_type`、`ts`）
+- [x] 在执行与广播链路统一字段：`event_type / ts / request_id / trace_id / source / payload`
+- [x] `ActionExecutor._emit` 中历史 `type` 字段迁移为 `event_type`（兼容期双写）
+- [x] `audio_agent/api/events.py` 在广播前补齐缺省字段（至少 `event_type`、`ts`）
 - [ ] `/api/audio/tune` 的 started/step/completed 事件改为统一结构
 
 #### P1-2 链路 ID 贯通
-- [ ] `/api/decision/execute`：缺失 request_id 时自动生成并回传
-- [ ] `ActionExecutor.execute` 审计记录补 `trace_id`
+- [x] `/api/decision/execute`：缺失 request_id 时自动生成并回传
+- [x] `ActionExecutor.execute` 审计记录补 `trace_id`
 - [ ] `/api/audio/tune` 支持外部传入 request_id（可选）
-- [ ] WebSocket 广播事件始终包含 request_id
+- [x] WebSocket 广播事件始终包含 request_id
 
 #### P1-3 审计字段标准化
-- [ ] 统一状态枚举：`started / succeeded / failed / rejected / deduplicated / retrying`
+- [x] 统一状态枚举：`started / succeeded / failed / rejected / deduplicated / retrying`
 - [ ] 统一错误结构：`error.code / error.message`
-- [ ] 审计项补充 `duration_ms`
+- [x] 审计项补充 `duration_ms`
 - [ ] `/api/decision/audit` 输出字段稳定化（便于前端和测试断言）
 
 #### P1-4 文档与契约
-- [ ] 新增事件字典文档（字段定义、枚举、示例）
+- [x] 新增事件字典文档（字段定义、枚举、示例）
 - [ ] 新增错误码文档（circuit_open、llm_parse_failed 等）
-- [ ] 标注稳定字段 vs 可扩展字段
+- [x] 标注稳定字段 vs 可扩展字段
 
 ### Phase 1 测试检查清单
 - [ ] 单测：ActionExecutor 事件字段完整性
@@ -192,6 +192,29 @@
 - [ ] API 测试：`/api/decision/execute` 返回 request_id
 - [ ] 集成测试：一次调用中 request_id 在 API 返回、审计、WS 事件中一致
 - [ ] 异常测试：circuit_open / timeout / retry 事件与审计一致
+
+### Phase 1 当前进度说明（本次已完成）
+
+#### 已完成（代码侧）
+1. **事件标准化落地（events 广播层）**
+   - `audio_agent/api/events.py` 增加归一化逻辑。
+   - 对任意事件补齐 `event_type/ts/request_id/trace_id/source/payload`。
+   - 保留 `type` 字段用于前端兼容。
+
+2. **执行器事件标准化**
+   - `ActionExecutor._emit` 统一输出标准字段。
+   - 熔断/重试/失败/成功事件均带上 request_id、trace_id。
+   - 审计日志新增 `trace_id` 与 `duration_ms`。
+
+3. **决策执行 API 链路 ID 贯通**
+   - `/api/decision/execute` 缺失 `request_id` 自动生成。
+   - 响应体回传 `request_id` 与 `trace_id`。
+   - 批量执行默认继承同一请求级 request_id（可被子项覆盖）。
+
+#### 尚未完成（下一步）
+1. `audio_tune` 事件统一结构与 request_id 透传
+2. 错误码字典与统一错误结构
+3. Phase 1 对应测试用例补齐
 
 ---
 
@@ -372,4 +395,3 @@
 
 结论：**当前可先不改业务行为，先进入 Phase 1（可观测性统一）**。  
 原因：风险最低、收益最高，且为后续拆分和策略升级打基础。
-
