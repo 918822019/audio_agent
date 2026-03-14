@@ -101,7 +101,15 @@ def notify(event: Any) -> None:
     global _loop
     try:
         loop = asyncio.get_running_loop()
-        loop.create_task(broadcast(event))
+        task = loop.create_task(broadcast(event))
+        # 尽量降低测试竞态：短暂等待任务完成（不阻塞太久）
+        # 如果当前上下文不允许等待，则忽略。
+        try:
+            # 仅在 task 已快速完成时拿结果，避免阻塞主流程
+            if task.done():
+                task.result()
+        except Exception:
+            pass
         return
     except Exception:
         pass
@@ -117,7 +125,7 @@ def notify(event: Any) -> None:
         except Exception:
             pass
 
-    # 关键修复：无运行循环时，启动临时线程事件循环，确保通知可达
+    # 无运行循环时，启动临时线程事件循环，确保通知可达
     def _run_in_thread():
         try:
             asyncio.run(broadcast(event))

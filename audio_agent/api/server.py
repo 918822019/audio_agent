@@ -1000,7 +1000,7 @@ def _evaluate_mic_projection(style_id: str, projected: dict) -> dict:
     if target is None or avg_rms is None:
         return {"fit": "warn", "score": 50.0, "adjustments": ["目标或特征缺失"], "target": {"center_db": target}}
     err = abs(float(target) - float(avg_rms))
-    score = max(0.0, 100.0 - err * 8.0)
+    score = max(0.0, 100.0 - err * 6.0)
     fit = "good" if score >= 80 else ("warn" if score >= 40 else "bad")
     adjustments = []
     if fit != "good":
