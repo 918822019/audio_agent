@@ -90,6 +90,26 @@ def _profile_changed_significantly(
     return False
 
 
+def _call_numeric_step_compat(
+    numeric_step_fn: Callable[..., dict[str, float]],
+    profile: dict[str, float],
+    features: dict[str, Any],
+    target_center: float,
+    history: list[dict[str, Any]],
+) -> dict[str, float]:
+    """兼容 numeric_step_fn 新旧签名：
+    - 新版：fn(profile, features, target_center, history=history)
+    - 旧版：fn(profile, features, target_center)
+    """
+    try:
+        return numeric_step_fn(profile, features, target_center, history=history)
+    except TypeError as e:
+        msg = str(e)
+        if "unexpected keyword argument 'history'" in msg:
+            return numeric_step_fn(profile, features, target_center)
+        raise
+
+
 def run_agent_tuning(
     *,
     audio_data: np.ndarray,
@@ -304,7 +324,9 @@ def run_agent_tuning(
             llm_tool_args = llm_result.get("tool_args", {})
             llm_error_code = llm_result.get("error_code")
         else:
-            next_profile = numeric_step_fn(profile, features, target_center, history=history)
+            next_profile = _call_numeric_step_compat(
+                numeric_step_fn, profile, features, target_center, history
+            )
             if use_llm and llm_cooldown_left > 0:
                 llm_cooldown_left -= 1
                 step_thought = f"LLM 冷却中，数值公式调参：error_db={evaluation.get('error_db')}"
@@ -364,7 +386,9 @@ def run_agent_tuning(
         changed = _profile_changed_significantly(profile, next_profile)
         if not changed:
             if step == 1:
-                forced_numeric = numeric_step_fn(profile, features, target_center, history=history)
+                forced_numeric = _call_numeric_step_compat(
+                    numeric_step_fn, profile, features, target_center, history
+                )
                 forced_changed = _profile_changed_significantly(profile, forced_numeric)
                 if forced_changed:
                     forced_numeric_count += 1
