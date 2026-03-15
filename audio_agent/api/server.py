@@ -6,7 +6,7 @@ import logging
 
 import numpy as np
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Body
 from fastapi import WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
@@ -833,7 +833,49 @@ async def decision_audit(limit: int = 200, status: str | None = None, action_nam
     ),
     tags=["decision"],
 )
-async def decision_execute(action: dict):
+async def decision_execute(
+    action: dict = Body(
+        ...,
+        examples={
+            "single_basic": {
+                "summary": "单条执行（最简）",
+                "description": "执行一个动作，服务端自动生成 request_id/trace_id。",
+                "value": {
+                    "name": "set_gain",
+                    "params": {"db": 2}
+                }
+            },
+            "single_with_governance": {
+                "summary": "单条执行（带治理参数）",
+                "description": "带 request_id/trace_id/timeout/max_retries/idempotency_key。",
+                "value": {
+                    "request_id": "req_decision_001",
+                    "trace_id": "trace_decision_001",
+                    "name": "set_eq",
+                    "params": {"eq_low_db": 1.5, "eq_presence_db": 0.8},
+                    "timeout_ms": 1500,
+                    "max_retries": 1,
+                    "idempotency_key": "decide-eq-001"
+                }
+            },
+            "batch_execute": {
+                "summary": "批量执行",
+                "description": "一次执行多条动作，返回 partial 和逐条结果。",
+                "value": {
+                    "request_id": "req_batch_001",
+                    "trace_id": "trace_batch_001",
+                    "timeout_ms": 1200,
+                    "max_retries": 1,
+                    "actions": [
+                        {"name": "set_gain", "params": {"db": 1}},
+                        {"name": "set_compressor", "params": {"ratio": 2.5}},
+                        {"name": "set_noise_gate", "params": {"gate_db": -55}}
+                    ]
+                }
+            }
+        }
+    )
+):
     req = action if isinstance(action, dict) else {}
     request_id = str(req.get("request_id") or uuid.uuid4().hex)
     trace_id = str(req.get("trace_id") or request_id)
@@ -922,7 +964,27 @@ async def hardware_info():
     description="在虚拟音频后端执行采样并返回 RMS/Peak/频带结果。",
     tags=["hardware"],
 )
-async def hardware_virtual_test(payload: dict):
+async def hardware_virtual_test(
+    payload: dict = Body(
+        ...,
+        examples={
+            "virtual_sine_test": {
+                "summary": "虚拟设备测试（正弦波）",
+                "description": "用于快速验证采样链路与频带分析。",
+                "value": {
+                    "waveform": "sine",
+                    "amplitude": 0.1,
+                    "freq": 1000.0,
+                    "sweep_end": 8000.0,
+                    "samplerate": 48000,
+                    "channels": 1,
+                    "frames_per_block": 4800,
+                    "loops": 5
+                }
+            }
+        }
+    )
+):
     try:
         return _run_virtual_test(payload or {})
     except Exception as e:
@@ -935,7 +997,24 @@ async def hardware_virtual_test(payload: dict):
     description="对真实输入设备做短时采样测试并返回统计结果。",
     tags=["hardware"],
 )
-async def hardware_mic_test(payload: dict):
+async def hardware_mic_test(
+    payload: dict = Body(
+        ...,
+        examples={
+            "mic_default_device_test": {
+                "summary": "真实麦克风测试（默认设备）",
+                "description": "使用系统默认输入设备做短时采样。",
+                "value": {
+                    "samplerate": 48000,
+                    "channels": 1,
+                    "frames_per_block": 2048,
+                    "loops": 3,
+                    "device_id": "default"
+                }
+            }
+        }
+    )
+):
     try:
         return _run_mic_test(payload or {})
     except Exception as e:
@@ -958,7 +1037,30 @@ async def hardware_get_mic_profile():
     description="写入并应用麦克风调优配置，同时记录动作事件。",
     tags=["hardware"],
 )
-async def hardware_set_mic_profile(payload: dict | None = None):
+async def hardware_set_mic_profile(
+    payload: dict | None = Body(
+        default=None,
+        examples={
+            "set_profile": {
+                "summary": "设置麦克风调优参数",
+                "description": "手动写入当前麦克风 profile。",
+                "value": {
+                    "request_id": "req_mic_profile_001",
+                    "trace_id": "trace_mic_profile_001",
+                    "profile": {
+                        "gain_db": 2.0,
+                        "eq_low_db": 0.5,
+                        "eq_presence_db": 1.2,
+                        "compressor_ratio": 2.4,
+                        "compressor_threshold_db": -20.0,
+                        "noise_reduction": 0.2,
+                        "gate_db": -58.0
+                    }
+                }
+            }
+        }
+    )
+):
     body = payload or {}
     profile = body.get("profile") or {}
     req_id = str(body.get("request_id") or uuid.uuid4().hex)
@@ -986,7 +1088,26 @@ async def hardware_set_mic_profile(payload: dict | None = None):
     description="仅回显预览配置，不写入全局状态。",
     tags=["hardware"],
 )
-async def hardware_preview_mic_profile(payload: dict | None = None):
+async def hardware_preview_mic_profile(
+    payload: dict | None = Body(
+        default=None,
+        examples={
+            "preview_profile": {
+                "summary": "预览 profile",
+                "description": "不落库，仅用于前端试听前确认。",
+                "value": {
+                    "profile": {
+                        "gain_db": 1.5,
+                        "eq_low_db": 0.2,
+                        "eq_presence_db": 0.9,
+                        "compressor_ratio": 2.2,
+                        "compressor_threshold_db": -19.0
+                    }
+                }
+            }
+        }
+    )
+):
     body = payload or {}
     profile = body.get("profile") or {}
     return {"ok": True, "preview": profile}
@@ -1009,7 +1130,24 @@ async def hardware_revert_mic_profile():
     description="执行预检（当前包含 mic_test），返回 ready/checks/advice。",
     tags=["hardware"],
 )
-async def hardware_preflight(payload: dict | None = None):
+async def hardware_preflight(
+    payload: dict | None = Body(
+        default=None,
+        examples={
+            "preflight_default": {
+                "summary": "开播前预检（默认设备）",
+                "description": "执行基础采样检查，判断是否 ready。",
+                "value": {
+                    "samplerate": 48000,
+                    "channels": 1,
+                    "frames_per_block": 2048,
+                    "loops": 2,
+                    "device_id": "default"
+                }
+            }
+        }
+    )
+):
     body = payload or {}
     mic = _run_mic_test(body)
     checks = [{"name": "mic_test", "ok": bool(mic.get("ok")), "detail": mic.get("summary") if mic.get("ok") else mic.get("error")}]
@@ -1040,7 +1178,26 @@ async def backend_status():
     description="切换后端（如 auto/virtual）并可传入虚拟后端配置。",
     tags=["backend"],
 )
-async def backend_select(payload: dict | None = None):
+async def backend_select(
+    payload: dict | None = Body(
+        default=None,
+        examples={
+            "switch_to_virtual": {
+                "summary": "切换到虚拟后端",
+                "description": "设置虚拟后端参数，便于离线调试。",
+                "value": {
+                    "mode": "virtual",
+                    "virtual_config": {
+                        "waveform": "sine",
+                        "amplitude": 0.1,
+                        "freq": 1000.0,
+                        "sweep_end": 8000.0
+                    }
+                }
+            }
+        }
+    )
+):
     body = payload or {}
     mode = str(body.get("mode") or "auto")
     virtual_config = body.get("virtual_config") or None
@@ -1067,7 +1224,24 @@ async def styles():
     description="在虚拟后端按 style 配置执行一次采样并给出评估结果。",
     tags=["style"],
 )
-async def styles_virtual_preview(payload: dict | None = None):
+async def styles_virtual_preview(
+    payload: dict | None = Body(
+        default=None,
+        examples={
+            "preview_radio_host": {
+                "summary": "风格虚拟预览（radio_host）",
+                "description": "按预设风格做一次虚拟采样并返回评估。",
+                "value": {
+                    "style_id": "radio_host",
+                    "samplerate": 48000,
+                    "channels": 1,
+                    "frames_per_block": 2048,
+                    "loops": 3
+                }
+            }
+        }
+    )
+):
     body = payload or {}
     style_id = str(body.get("style_id") or "natural_chat")
     preset = _get_style_preset(style_id)
@@ -1086,7 +1260,26 @@ async def styles_virtual_preview(payload: dict | None = None):
     description="基于 style 目标执行多轮自动调优（虚拟后端），返回 history 与 final_config。",
     tags=["style"],
 )
-async def styles_auto_tune(payload: dict | None = None):
+async def styles_auto_tune(
+    payload: dict | None = Body(
+        default=None,
+        examples={
+            "auto_tune_virtual": {
+                "summary": "虚拟自动调优",
+                "description": "按目标风格循环调优 amplitude 等参数。",
+                "value": {
+                    "style_id": "clear_bright",
+                    "max_steps": 4,
+                    "apply_backend": False,
+                    "samplerate": 48000,
+                    "channels": 1,
+                    "frames_per_block": 2048,
+                    "loops": 2
+                }
+            }
+        }
+    )
+):
     body = payload or {}
     style_id = str(body.get("style_id") or "natural_chat")
     preset = _get_style_preset(style_id)
@@ -1138,7 +1331,27 @@ async def styles_auto_tune(payload: dict | None = None):
     description="先解析 prompt 为 style_id，再执行虚拟自动调优。",
     tags=["style"],
 )
-async def styles_auto_tune_by_prompt(payload: dict | None = None):
+async def styles_auto_tune_by_prompt(
+    payload: dict | None = Body(
+        default=None,
+        examples={
+            "prompt_auto_tune_virtual": {
+                "summary": "按 Prompt 自动调优（虚拟）",
+                "description": "输入自然语言目标，自动解析风格并调优。",
+                "value": {
+                    "prompt": "我想要电台主持感，清晰稳定",
+                    "llm_api_key": "",
+                    "max_steps": 4,
+                    "apply_backend": False,
+                    "samplerate": 48000,
+                    "channels": 1,
+                    "frames_per_block": 2048,
+                    "loops": 2
+                }
+            }
+        }
+    )
+):
     body = payload or {}
     prompt = str(body.get("prompt") or "")
     parsed = _llm_parse_prompt(prompt, api_key_override=body.get("llm_api_key"))
@@ -1166,7 +1379,26 @@ async def styles_auto_tune_by_prompt(payload: dict | None = None):
     ),
     tags=["audio"],
 )
-async def audio_ab_judge(payload: dict | None = None):
+async def audio_ab_judge(
+    payload: dict | None = Body(
+        default=None,
+        examples={
+            "ab_judge_basic": {
+                "summary": "A/B 评测（基础示例）",
+                "description": "before/after 传 base64 音频，模型返回 winner 与置信度。",
+                "value": {
+                    "request_id": "req_ab_001",
+                    "trace_id": "trace_ab_001",
+                    "prompt": "更清晰、更贴耳，像电台主持人",
+                    "before_audio_base64": "UklGRiQAAABXQVZFZm10IBAAAAABAAEAESsAACJWAAACABAAZGF0YQAAAAA=",
+                    "after_audio_base64": "UklGRiQAAABXQVZFZm10IBAAAAABAAEAESsAACJWAAACABAAZGF0YQAAAAA=",
+                    "mime_type": "audio/wav",
+                    "llm_api_key": ""
+                }
+            }
+        }
+    )
+):
     body = payload or {}
     request_id = str(body.get("request_id") or uuid.uuid4().hex)
     trace_id = str(body.get("trace_id") or request_id)
@@ -1341,7 +1573,27 @@ def _next_mic_profile(profile: dict, style_id: str, projected: dict) -> dict:
     description="基于真实麦克风采样循环调优 profile，返回 history/evaluation。",
     tags=["hardware"],
 )
-async def hardware_mic_auto_tune(payload: dict | None = None):
+async def hardware_mic_auto_tune(
+    payload: dict | None = Body(
+        default=None,
+        examples={
+            "mic_auto_tune": {
+                "summary": "真实麦克风自动调优",
+                "description": "按目标风格迭代调整麦克风 profile。",
+                "value": {
+                    "style_id": "radio_host",
+                    "max_steps": 4,
+                    "apply_profile": True,
+                    "samplerate": 48000,
+                    "channels": 1,
+                    "frames_per_block": 2048,
+                    "loops": 3,
+                    "device_id": "default"
+                }
+            }
+        }
+    )
+):
     body = payload or {}
     style_id = str(body.get("style_id") or "natural_chat")
     max_steps = max(1, min(10, int(body.get("max_steps", 4))))
@@ -1395,7 +1647,28 @@ async def hardware_mic_auto_tune(payload: dict | None = None):
     description="先解析 prompt 为 style_id，再执行真实麦克风自动调优。",
     tags=["hardware"],
 )
-async def hardware_mic_auto_tune_by_prompt(payload: dict | None = None):
+async def hardware_mic_auto_tune_by_prompt(
+    payload: dict | None = Body(
+        default=None,
+        examples={
+            "mic_auto_tune_by_prompt": {
+                "summary": "按 Prompt 自动调优（真实麦克风）",
+                "description": "先解析 prompt，再执行真实麦克风自动调优。",
+                "value": {
+                    "prompt": "我想要电台主持风格，稳定而专业",
+                    "llm_api_key": "",
+                    "max_steps": 4,
+                    "apply_profile": True,
+                    "samplerate": 48000,
+                    "channels": 1,
+                    "frames_per_block": 2048,
+                    "loops": 3,
+                    "device_id": "default"
+                }
+            }
+        }
+    )
+):
     body = payload or {}
     prompt = str(body.get("prompt") or "")
     parsed = _llm_parse_prompt(prompt, api_key_override=body.get("llm_api_key"))
@@ -1422,7 +1695,25 @@ async def hardware_mic_auto_tune_by_prompt(payload: dict | None = None):
     description="读取 wav_path 并模拟麦克风特征，执行自动调优流程。",
     tags=["hardware"],
 )
-async def hardware_mic_auto_tune_from_wav(payload: dict | None = None):
+async def hardware_mic_auto_tune_from_wav(
+    payload: dict | None = Body(
+        default=None,
+        examples={
+            "mic_auto_tune_from_wav": {
+                "summary": "从 WAV 自动调优",
+                "description": "离线读取 wav 文件并执行自动调优。",
+                "value": {
+                    "wav_path": "/tmp/demo.wav",
+                    "style_id": "clear_bright",
+                    "max_steps": 3,
+                    "apply_profile": False,
+                    "loops": 1,
+                    "frames_per_block": 1024
+                }
+            }
+        }
+    )
+):
     body = payload or {}
     style_id = str(body.get("style_id") or "natural_chat")
     max_steps = max(1, min(10, int(body.get("max_steps", 4))))
@@ -1476,7 +1767,26 @@ async def hardware_mic_auto_tune_from_wav(payload: dict | None = None):
     description="先解析 prompt 为 style_id，再对 wav_path 执行自动调优流程。",
     tags=["hardware"],
 )
-async def hardware_mic_auto_tune_from_wav_by_prompt(payload: dict | None = None):
+async def hardware_mic_auto_tune_from_wav_by_prompt(
+    payload: dict | None = Body(
+        default=None,
+        examples={
+            "mic_auto_tune_from_wav_by_prompt": {
+                "summary": "按 Prompt 从 WAV 自动调优",
+                "description": "先解析 prompt，再离线调优 WAV。",
+                "value": {
+                    "wav_path": "/tmp/demo.wav",
+                    "prompt": "我想要主持人电台感，稳定、专业",
+                    "llm_api_key": "",
+                    "max_steps": 3,
+                    "apply_profile": False,
+                    "loops": 1,
+                    "frames_per_block": 1024
+                }
+            }
+        }
+    )
+):
     body = payload or {}
     prompt = str(body.get("prompt") or "")
     parsed = _llm_parse_prompt(prompt, api_key_override=body.get("llm_api_key"))
@@ -1513,7 +1823,21 @@ async def live_control_status():
     description="启动实时控制任务（按 interval 周期执行），可指定 style_id。",
     tags=["live_control"],
 )
-async def live_control_start(payload: dict | None = None):
+async def live_control_start(
+    payload: dict | None = Body(
+        default=None,
+        examples={
+            "start_live_control": {
+                "summary": "启动实时控制",
+                "description": "设置风格与周期并启动。",
+                "value": {
+                    "style_id": "radio_host",
+                    "interval": 2.0
+                }
+            }
+        }
+    )
+):
     body = payload or {}
     live = _state.setdefault("live_control", {"running": False, "style_id": "natural_chat", "interval": 2.0})
     live["running"] = True
