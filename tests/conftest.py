@@ -32,15 +32,15 @@ def make_test_wav_bytes(
 
 
 def _auto_markers_for_path(path_str: str) -> set[str]:
-    p = path_str.lower()
+    p = path_str.lower().replace("\\", "/")
     marks = set()
 
     # 维度一：测试层级（先按目录，再按文件名）
-    if "/tests/contract/" in p or "\\tests\\contract\\" in p:
+    if "/tests/contract/" in p:
         marks.add("contract")
-    elif "/tests/integration/" in p or "\\tests\\integration\\" in p:
+    elif "/tests/integration/" in p:
         marks.add("integration")
-    elif "/tests/unit/" in p or "\\tests\\unit\\" in p:
+    elif "/tests/unit/" in p:
         marks.add("unit")
     elif "contract" in p or "snapshot" in p:
         marks.add("contract")
@@ -50,14 +50,14 @@ def _auto_markers_for_path(path_str: str) -> set[str]:
         marks.add("unit")
 
     # 维度二：领域标签
-    if "audio_tune" in p or "tune_" in p:
-        marks.add("tune")
-    if "decision" in p:
-        marks.add("decision")
-    if "hardware" in p or "backend" in p or "mic_" in p:
-        marks.add("hardware")
-    if "api" in p or "server" in p or "ws_" in p:
+    if "/tests/api/" in p or "test_api_" in p or "/api/" in p or "server" in p or "ws_" in p:
         marks.add("api")
+    if "/tests/decision/" in p or "decision" in p:
+        marks.add("decision")
+    if "/tests/tune/" in p or "audio_tune" in p or "tune_" in p:
+        marks.add("tune")
+    if "/tests/hardware/" in p or "hardware" in p or "backend" in p or "mic_" in p:
+        marks.add("hardware")
     if "events" in p:
         marks.add("events")
     if "style_" in p:
