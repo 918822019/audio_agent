@@ -1,32 +1,10 @@
-import io
-import wave
-import numpy as np
 from fastapi.testclient import TestClient
 
 from audio_agent.api import server as server_mod
+from tests.conftest import make_test_wav_bytes
 
 
 client = TestClient(server_mod.app)
-
-
-def _make_test_wav_bytes(
-    samplerate: int = 16000,
-    duration_sec: float = 0.12,
-    freq_hz: float = 220.0,
-    amplitude: float = 0.05,
-) -> bytes:
-    frames = int(samplerate * duration_sec)
-    t = np.arange(frames, dtype=np.float64) / float(samplerate)
-    signal = amplitude * np.sin(2.0 * np.pi * freq_hz * t)
-    pcm = np.clip(signal * 32767.0, -32768, 32767).astype(np.int16)
-
-    buf = io.BytesIO()
-    with wave.open(buf, "wb") as wf:
-        wf.setnchannels(1)
-        wf.setsampwidth(2)
-        wf.setframerate(samplerate)
-        wf.writeframes(pcm.tobytes())
-    return buf.getvalue()
 
 
 def test_ab_judge_full_api_smoke(monkeypatch):
@@ -45,8 +23,8 @@ def test_ab_judge_full_api_smoke(monkeypatch):
         },
     )
 
-    before_wav = _make_test_wav_bytes(freq_hz=220.0)
-    after_wav = _make_test_wav_bytes(freq_hz=330.0)
+    before_wav = make_test_wav_bytes(duration_sec=0.08, freq_hz=220.0)
+    after_wav = make_test_wav_bytes(duration_sec=0.08, freq_hz=330.0)
 
     resp = client.post(
         "/api/audio/ab_judge",
