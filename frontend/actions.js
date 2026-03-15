@@ -1,4 +1,3 @@
-// actions.js - load and show actions, capabilities and execute form
 document.addEventListener('DOMContentLoaded', ()=>{
   const {
     parseMaybeJSONResponse,
@@ -7,6 +6,12 @@ document.addEventListener('DOMContentLoaded', ()=>{
     setBtnLoading,
     setResultState
   } = window.UIHelpers || {};
+
+  const {
+    fetchJSON,
+    requestJSON,
+    buildQuery
+  } = window.APIClient || {};
 
   async function loadCapabilities(){
     try{
@@ -65,14 +70,15 @@ document.addEventListener('DOMContentLoaded', ()=>{
     const actionName = (document.getElementById('audit-action-name')?.value || '').trim();
     const requestId = (document.getElementById('audit-request-id')?.value || '').trim();
 
-    const q = new URLSearchParams();
-    q.set('limit', String(limit));
-    if (status) q.set('status', status);
-    if (actionName) q.set('action_name', actionName);
-    if (requestId) q.set('request_id', requestId);
+    const qs = buildQuery({
+      limit: String(limit),
+      status,
+      action_name: actionName,
+      request_id: requestId,
+    });
 
     try{
-      const j = await fetchJSON(`/api/decision/audit?${q.toString()}`);
+      const j = await fetchJSON(`/api/decision/audit?${qs}`);
       out.textContent = JSON.stringify(j, null, 2);
     }catch(e){
       out.textContent = String(e);
@@ -144,12 +150,11 @@ document.addEventListener('DOMContentLoaded', ()=>{
     setBtnLoading(submitBtn, true, '执行中');
     setResultState(out, '');
     try{
-      const r = await fetch('/api/decision/execute', {
+      const j = await requestJSON('/api/decision/execute', {
         method:'POST',
         headers:{'Content-Type':'application/json'},
         body: JSON.stringify(payload),
       });
-      const j = await parseMaybeJSONResponse(r);
       setText('exec-result', JSON.stringify(j, null, 2));
       if (j?.ok) setResultState(out, 'result-ok');
       else setResultState(out, 'result-error');
@@ -195,12 +200,11 @@ document.addEventListener('DOMContentLoaded', ()=>{
     setBtnLoading(submitBtn, true, '批量执行中');
     setResultState(out, '');
     try{
-      const r = await fetch('/api/decision/execute', {
+      const j = await requestJSON('/api/decision/execute', {
         method:'POST',
         headers:{'Content-Type':'application/json'},
         body: JSON.stringify(payload),
       });
-      const j = await parseMaybeJSONResponse(r);
       setText('batch-exec-result', JSON.stringify(j, null, 2));
       if (j?.ok === true) setResultState(out, 'result-ok');
       else if (j?.partial) setResultState(out, 'result-warn');
