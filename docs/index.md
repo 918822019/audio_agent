@@ -2,36 +2,30 @@
 title: audio_agent 文档
 ---
 
-# audio_agent
+# audio_agent 文档入口
 
-![docs badge](https://img.shields.io/badge/docs-stable-brightgreen) ![python badge](https://img.shields.io/badge/python-3.8%2B-blue)
+为降低阅读成本，文档已收敛为「一条主线 + 按需深入」。
 
-`audio_agent` 是一个用于声卡诊断与调优的工具箱，包含：
-
-- 跨平台音频设备访问（硬件抽象层）
-- 实时及离线信号分析（频谱、动态范围、延迟测量）
-- 规则与策略驱动的自动决策引擎
-
-快速上手示例：
-
-```bash
-python -m pip install -r requirements.txt
-PYTHONPATH=$PWD python examples/analyze_usage.py
-```
-
-推荐阅读顺序：
+## 推荐阅读路径（只看这几篇）
 
 1. [快速开始](getting-started.md)
-2. [Windows 部署](windows-deployment.md)
+2. [文档与示例导航中枢](docs_and_examples_guide.md)
 3. [架构](agent_architecture.md)
-4. 模块说明：`硬件抽象层` / `信号分析层` / `决策引擎`
-5. [开发与维护](development.md)
+4. 主题文档（按需）
+   - [硬件抽象层](hardware.md)
+   - [信号分析层](analysis.md)
+   - [决策引擎](decision.md)
+   - [音频调优 API](audio_tune.md)
+5. 契约文档
+   - [事件结构](event_schema.md)
+   - [错误码](error_codes.md)
+6. 维护与计划
+   - [开发与维护](development.md)
+   - [项目结构索引](project_structure.md)
+   - [计划](plan.md)
+   - [已完成](plan_completed.md)
+   - [待办](plan_pending.md)
 
-> Windows 用户建议优先阅读 [Windows 部署](windows-deployment.md)。
+---
 
-如果需要在本地预览（需要安装 mkdocs-material）：
-
-```bash
-python -m pip install mkdocs-material
-python -m mkdocs serve
-```
+> 说明：部分历史文档已合并，避免重复维护与交叉阅读负担。

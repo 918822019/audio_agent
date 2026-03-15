@@ -18,13 +18,23 @@ markdown_extensions:
 nav:
   - 首页: index.md
   - 快速开始: getting-started.md
+  - 文档与示例导航: docs_and_examples_guide.md
   - Windows 部署: windows-deployment.md
   - 架构: agent_architecture.md
   - 模块说明:
     - 硬件抽象层: hardware.md
     - 信号分析层: analysis.md
     - 决策引擎: decision.md
+    - 音频调优 API: audio_tune.md
+  - 契约:
+    - 事件结构: event_schema.md
+    - 错误码: error_codes.md
   - 开发与维护: development.md
+  - 项目结构: project_structure.md
+  - 计划:
+    - 计划总览: plan.md
+    - 已完成: plan_completed.md
+    - 待办: plan_pending.md
 
 extra:
   social:
