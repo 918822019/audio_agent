@@ -9,7 +9,7 @@
   const fileInput = document.getElementById('audio-file-input');
   const promptInput = document.getElementById('audio-tune-prompt');
   const useLlmInput = document.getElementById('audio-tune-use-llm');
-  const llmApiKeyInput = document.getElementById('llm-api-key');
+  const llmApiKeyInput = document.getElementById('audio-tune-llm-api-key');
   const progress = document.getElementById('audio-tune-progress');
   const result = document.getElementById('audio-tune-result');
 

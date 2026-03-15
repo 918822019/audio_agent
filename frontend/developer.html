@@ -6,200 +6,39 @@
     <title>开发者平台 — Agent 控制层</title>
     <link rel="stylesheet" href="/static/styles.css" />
     <link rel="stylesheet" href="/static/control.css" />
+    <script src="/static/fragment_include.js"></script>
   </head>
   <body>
     <div class="container">
       <h1>开发者平台 — Agent 控制层</h1>
 
-      <div id="capabilities" class="card">
-        <h2 class="card-title"><span class="icon">🧩</span><span class="text">硬件能力</span></h2>
-        <p class="help">展示当前硬件后端能力与可用设备信息，便于确认设备支持与配置。</p>
-        <hr class="card-divider" />
-        <pre id="capabilities-json">加载中...</pre>
-      </div>
+      <script>
+        window.FragmentInclude.include('/static/developer_advanced_block.html');
+      </script>
 
-      <div id="hwinfo" class="card">
-        <h2 class="card-title"><span class="icon">🖥️</span><span class="text">决策层硬件信息</span></h2>
-        <p class="help">显示决策引擎检测到的硬件配置、状态与已注册的设备信息。</p>
-        <hr class="card-divider" />
-        <pre id="hwinfo-json">加载中...</pre>
-      </div>
-
-      <div id="actions" class="card">
-        <h2 class="card-title"><span class="icon">📜</span><span class="text">已执行动作</span></h2>
-        <p class="help">列出最近由决策引擎触发或手动执行的动作；点击“刷新”获取最新记录。</p>
-        <hr class="card-divider" />
-        <button id="refresh-actions">刷新</button>
-        <ul id="actions-list"></ul>
-      </div>
-
-      <div id="execute" class="card">
-        <h2 class="card-title"><span class="icon">⚙️</span><span class="text">手动执行动作（治理参数）</span></h2>
-        <p class="help">支持 request_id / idempotency_key / timeout_ms / max_retries。</p>
-        <hr class="card-divider" />
-        <form id="execute-form">
-          <label>动作名: <input id="action-name" required /></label>
-          <label>参数(JSON): <input id="action-params" placeholder='{"foo": "bar"}' /></label>
-          <label>request_id: <input id="action-request-id" placeholder="可选，不填则后端生成" /></label>
-          <label>idempotency_key: <input id="action-idempotency-key" placeholder="可选，不填则按动作内容计算" /></label>
-          <label>timeout_ms: <input id="action-timeout-ms" type="number" value="1500" /></label>
-          <label>max_retries: <input id="action-max-retries" type="number" value="1" /></label>
-          <button type="submit">执行</button>
-        </form>
-        <pre id="exec-result"></pre>
-      </div>
-
-      <div id="execute-batch" class="card">
-        <h2 class="card-title"><span class="icon">🗂️</span><span class="text">批量执行动作</span></h2>
-        <p class="help">POST /api/decision/execute，传 actions 数组，返回 partial 结果。</p>
-        <hr class="card-divider" />
-        <form id="execute-batch-form">
-          <label>actions(JSON数组)</label>
-          <textarea id="batch-actions-json" style="width:100%;height:140px;font-family:monospace;">[
-  {"name":"demo_action_1","params":{"x":1}},
-  {"name":"demo_action_2","params":{"x":2}}
-]</textarea>
-          <label>request_id: <input id="batch-request-id" placeholder="可选，批量共享请求ID" /></label>
-          <label>timeout_ms: <input id="batch-timeout-ms" type="number" value="1500" /></label>
-          <label>max_retries: <input id="batch-max-retries" type="number" value="1" /></label>
-          <button type="submit">批量执行</button>
-        </form>
-        <pre id="batch-exec-result"></pre>
-      </div>
-
-      <div id="decision-circuit" class="card">
-        <h2 class="card-title"><span class="icon">🛡️</span><span class="text">熔断状态</span></h2>
-        <p class="help">查看当前决策执行熔断器状态与剩余打开时间。</p>
-        <hr class="card-divider" />
-        <button id="refresh-circuit">刷新熔断状态</button>
-        <pre id="decision-circuit-json">加载中...</pre>
-      </div>
-
-      <div id="decision-audit" class="card">
-        <h2 class="card-title"><span class="icon">🔎</span><span class="text">执行审计日志</span></h2>
-        <p class="help">支持按 status / action_name / request_id 筛选。</p>
-        <div style="display:grid;grid-template-columns:repeat(4,minmax(120px,1fr));gap:8px;">
-          <label>limit <input id="audit-limit" type="number" value="100" /></label>
-          <label>status <input id="audit-status" placeholder="succeeded/failed/rejected/deduplicated" /></label>
-          <label>action_name <input id="audit-action-name" placeholder="动作名" /></label>
-          <label>request_id <input id="audit-request-id" placeholder="请求ID" /></label>
-        </div>
-        <div style="margin-top:8px;">
-          <button id="refresh-audit">刷新审计</button>
-        </div>
-        <pre id="decision-audit-json">加载中...</pre>
-      </div>
-
-      <div id="tuning" class="card">
-        <h2 class="card-title"><span class="icon">🎛️</span><span class="text">大模型调优（预配置）</span></h2>
-        <p class="help">在开播前，使用 Prompt 调用自动调优流程（可耗时），建议先使用虚拟预览，再对真实麦克风执行调优。</p>
-        <hr class="card-divider" />
-        <label>LLM API Key: <input id="llm-api-key" type="password" placeholder="在页面填写，不写入 .env" /></label>
-        <label>Prompt: <input id="tune-prompt" placeholder="例如：温暖、磁性电台主播" /></label>
-        <div style="display:flex; gap:8px; margin-top:6px">
-          <button id="tune-virtual">虚拟预览并调优</button>
-          <button id="tune-real">对真实麦克风调优</button>
-        </div>
-        <pre id="tune-result"></pre>
-      </div>
-
-      <div id="ab-judge" class="card">
-        <h2 class="card-title"><span class="icon">🧪</span><span class="text">AB 听感评测（Gemini 2.5 Pro）</span></h2>
-        <p class="help">上传“调整前/调整后”两段音频，结合 Prompt 让模型判定哪个更符合目标（文件直传，不使用 base64 传输）。</p>
-        <hr class="card-divider" />
-        <form id="ab-judge-form">
-          <label>目标 Prompt:
-            <input id="ab-prompt" placeholder="例如：更有御姐气场、低沉稳重、贴耳有掌控力" />
-          </label>
-          <div class="form-row">
-            <label style="flex:1;">调整前音频:
-              <input type="file" id="ab-before-file" accept="audio/*" />
-            </label>
-            <label style="flex:1;">调整后音频:
-              <input type="file" id="ab-after-file" accept="audio/*" />
-            </label>
-          </div>
-          <div class="form-row">
-            <input id="ab-mime-type" class="form-input" value="audio/wav" placeholder="mime_type，例如 audio/wav" />
-            <input id="ab-llm-api-key" class="form-input" type="password" placeholder="可选：评测 API Key（优先于环境变量）" />
-            <button type="submit" id="ab-judge-submit" class="primary-btn">开始 AB 评测</button>
-          </div>
-        </form>
-        <div id="ab-judge-progress" style="display:none;margin-top:8px;">评测中...</div>
-        <div id="ab-judge-result" class="result-card" style="margin-top:8px;"></div>
-      </div>
-
-      <div id="live-control" class="card">
-        <h2 class="card-title"><span class="icon">📡</span><span class="text">直播小模型实时控制</span></h2>
-        <p class="help">启动后端后台循环，周期性采样并进行小步自适应调整（不会替换完整配置）。</p>
-        <hr class="card-divider" />
-        <label>Style: <select id="live-style"><option value="natural_chat">自然聊天</option><option value="clear_bright">清晰通透</option><option value="warm_close">厚重贴耳</option><option value="radio_host">电台感</option></select></label>
-        <div style="display:flex; gap:8px; margin-top:6px">
-          <button id="live-start">启动实时控制</button>
-          <button id="live-stop">停止实时控制</button>
-          <span id="live-status" class="badge">未运行</span>
-        </div>
-      </div>
-
-      <div id="dev-log" class="card">
-        <h2 class="card-title"><span class="icon">🧪</span><span class="text">开发调试日志</span></h2>
-        <p class="help">统一展示前端请求、WebSocket 状态与后端调度事件，含 retry/open_circuit 可视化。</p>
-        <hr class="card-divider" />
-        <div style="display:flex; gap:8px; align-items:center; margin-bottom:6px;">
-          <span>WS:</span>
-          <span id="ws-status" class="badge">连接中</span>
-        </div>
-        <pre id="dev-panel-log">初始化中...</pre>
-      </div>
-
-      <div id="audio-tune-section" class="card" style="margin-top:2em;">
-        <h2 class="card-title"><span class="icon">🎵</span><span class="text">音频调优（上传音频，下载结果）</span></h2>
-        <hr class="card-divider" />
-        <form id="audio-tune-form">
-          <div class="form-row">
-            <input id="audio-tune-prompt" class="form-input" placeholder="例如：温暖、贴耳、电台主持感" />
-            <label class="small" style="display:flex;align-items:center;gap:8px;"><input type="checkbox" id="audio-tune-use-llm" checked /> 使用LLM解析Prompt</label>
-          </div>
-          <div class="form-row">
-            <input type="file" id="audio-file-input" class="file-input" accept="audio/*" required />
-            <input id="llm-api-key" type="password" placeholder="可选：在此填写 LLM API Key" class="form-input" />
-            <button type="submit" class="primary-btn">上传并调优</button>
-          </div>
-        </form>
-        <div id="audio-tune-progress" style="margin-top:1em;display:none;">处理中...</div>
-        <div id="audio-tune-result" class="result-card"></div>
-      </div>
+      <script>
+        window.FragmentInclude.include('/static/developer_basic_block.html');
+      </script>
     </div>
 
-    <div id="radar" class="card">
-      <h2 class="card-title"><span class="icon">📈</span><span class="text">实时匹配雷达</span></h2>
-      <p class="help">展示多个关键指标（存在感、温暖度、动态、响度）的匹配程度。点击“模拟更新”查看动画效果。</p>
-      <hr class="card-divider" />
-      <div class="radar-wrap">
-        <canvas id="radar-canvas" width="480" height="360"></canvas>
-        <div class="radar-legend" id="radar-legend"></div>
-      </div>
-      <div style="margin-top:8px">
-        <button id="radar-random">模拟更新</button>
-      </div>
-    </div>
+    <script defer src="/static/control_core.js"></script>
+    <script defer src="/static/ui_helpers.js"></script>
+    <script defer src="/static/api_client.js"></script>
+    <script defer src="/static/live_shared.js"></script>
+    <script defer src="/static/tuning_shared.js"></script>
+    <script defer src="/static/actions.js"></script>
+    <script defer src="/static/tuning_trace.js"></script>
+    <script defer src="/static/tuning_page.js"></script>
+    <script defer src="/static/audio_tune.js"></script>
+    <script defer src="/static/live_control.js"></script>
+    <script defer src="/static/control_radar.js"></script>
+    <script defer src="/static/ab_judge.js"></script>
 
-    <script src="/static/control_core.js"></script>
-    <script src="/static/ui_helpers.js"></script>
-    <script src="/static/api_client.js"></script>
-    <script src="/static/tuning_shared.js"></script>
-    <script src="/static/actions.js"></script>
-    <script src="/static/tuning.js"></script>
-    <script src="/static/audio_tune.js"></script>
-    <script src="/static/live_control.js"></script>
-    <script src="/static/control_radar.js"></script>
-    <script src="/static/ab_judge.js"></script>
-
-    <div id="suggestion-editor" style="display:none;position:fixed;left:50%;top:50%;transform:translate(-50%,-50%);background:#fff;border:1px solid #ccc;padding:12px;z-index:999;max-width:90%;width:720px;box-shadow:0 6px 24px rgba(0,0,0,0.2)">
+    <div id="suggestion-editor" class="suggestion-editor-modal">
       <h3>编辑并应用建议的调优配置</h3>
       <p class="small">你可以在此处编辑 LLM 建议的 JSON，然后点击“应用”将其发布为当前麦克风配置。</p>
-      <textarea id="suggestion-json" style="width:100%;height:240px;font-family:monospace;font-size:13px"></textarea>
-      <div style="display:flex;gap:8px;margin-top:8px;justify-content:flex-end">
+      <textarea id="suggestion-json" class="suggestion-json-input" aria-label="编辑建议调优参数 JSON"></textarea>
+      <div class="suggestion-editor-actions">
         <button id="suggestion-cancel">取消</button>
         <button id="suggestion-preview">试听（预览）</button>
         <button id="suggestion-revert">回退</button>

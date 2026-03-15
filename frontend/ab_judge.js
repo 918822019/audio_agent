@@ -1,23 +1,7 @@
 (function () {
-  function setBtnLoading(btn, loading, loadingText) {
-    if (!btn) return;
-    if (loading) {
-      if (!btn.dataset.rawText) btn.dataset.rawText = btn.textContent || '';
-      btn.classList.add('btn-loading');
-      btn.disabled = true;
-      if (loadingText) btn.textContent = loadingText;
-    } else {
-      btn.classList.remove('btn-loading');
-      btn.disabled = false;
-      btn.textContent = btn.dataset.rawText || btn.textContent;
-    }
-  }
-
-  function setResultState(el, type) {
-    if (!el) return;
-    el.classList.remove('result-ok', 'result-warn', 'result-error');
-    if (type) el.classList.add(type);
-  }
+  const helpers = window.UIHelpers || {};
+  const setBtnLoading = helpers.setBtnLoading || function () {};
+  const setResultState = helpers.setResultState || function () {};
 
   const form = document.getElementById('ab-judge-form');
   if (!form) return;

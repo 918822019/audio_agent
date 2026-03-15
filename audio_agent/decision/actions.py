@@ -160,7 +160,9 @@ class ActionExecutor:
             "name": action.get("name", "unnamed"),
             "params": action.get("params", {}) or {},
         }
-        raw = json.dumps(payload, sort_keys=True, ensure_ascii=False, separators=(",", ":"))
+        raw = json.dumps(
+            payload, sort_keys=True, ensure_ascii=False, separators=(",", ":")
+        )
         return hashlib.sha256(raw.encode("utf-8")).hexdigest()
 
     def _cleanup_idem_cache(self) -> None:
@@ -288,7 +290,229 @@ class ActionExecutor:
         self.history.append(a)
         return a
 
-    def execute(self, action: Dict[str, Any], options: Optional[Dict[str, Any]] = None) -> Action:
+    def _resolve_execute_options(
+        self,
+        action: Dict[str, Any],
+        options: Dict[str, Any],
+    ) -> Dict[str, Any]:
+        request_id = str(options.get("request_id") or uuid.uuid4().hex)
+        trace_id = str(options.get("trace_id") or request_id)
+        timeout_ms = self._safe_int(
+            options.get("timeout_ms"),
+            self.default_timeout_ms,
+            100,
+        )
+        max_retries = self._safe_int(
+            options.get("max_retries"),
+            self.default_max_retries,
+            0,
+        )
+        idem_key = str(options.get("idempotency_key") or self._stable_hash(action))
+        return {
+            "request_id": request_id,
+            "trace_id": trace_id,
+            "timeout_ms": timeout_ms,
+            "max_retries": max_retries,
+            "idempotency_key": idem_key,
+        }
+
+    def _reject_when_circuit_open(
+        self,
+        *,
+        request_id: str,
+        trace_id: str,
+        idem_key: str,
+        action: Dict[str, Any],
+        started_at: float,
+    ) -> None:
+        if not self._circuit_is_open():
+            return
+        err = "circuit_open"
+        self._record_audit(
+            {
+                "ts": self._now(),
+                "request_id": request_id,
+                "trace_id": trace_id,
+                "idempotency_key": idem_key,
+                "action": action,
+                "status": "rejected",
+                "reason": err,
+                "duration_ms": round((self._now() - started_at) * 1000.0, 2),
+            }
+        )
+        raise RuntimeError(err)
+
+    def _get_deduplicated_action(
+        self,
+        *,
+        idem_key: str,
+        action: Dict[str, Any],
+        request_id: str,
+        trace_id: str,
+        started_at: float,
+    ) -> Optional[Action]:
+        with self._lock:
+            cached = self._idem_cache.get(idem_key)
+        if cached is None:
+            return None
+
+        result_action = Action(
+            cached.get("name", action.get("name", "unnamed")),
+            cached.get("params", action.get("params", {})),
+        )
+        self._record_audit(
+            {
+                "ts": self._now(),
+                "request_id": request_id,
+                "trace_id": trace_id,
+                "idempotency_key": idem_key,
+                "action": action,
+                "status": "deduplicated",
+                "attempts": 0,
+                "duration_ms": round((self._now() - started_at) * 1000.0, 2),
+            }
+        )
+        return result_action
+
+    def _on_execute_success(
+        self,
+        *,
+        result: Action,
+        idem_key: str,
+        request_id: str,
+        trace_id: str,
+        action: Dict[str, Any],
+        attempts: int,
+        timeout_ms: int,
+        max_retries: int,
+        started_at: float,
+    ) -> None:
+        with self._lock:
+            self._idem_cache[idem_key] = {
+                "ts": self._now(),
+                "name": result.name,
+                "params": result.params,
+            }
+
+        self._consecutive_failures = 0
+
+        self._record_audit(
+            {
+                "ts": self._now(),
+                "request_id": request_id,
+                "trace_id": trace_id,
+                "idempotency_key": idem_key,
+                "action": action,
+                "status": "succeeded",
+                "attempts": attempts,
+                "timeout_ms": timeout_ms,
+                "max_retries": max_retries,
+                "duration_ms": round((self._now() - started_at) * 1000.0, 2),
+            }
+        )
+
+        self._emit(
+            {
+                "event_type": "action_executed",
+                "request_id": request_id,
+                "trace_id": trace_id,
+                "payload": {
+                    "action": {"name": result.name, "params": result.params},
+                    "attempts": attempts,
+                },
+            }
+        )
+
+    def _on_execute_failure(
+        self,
+        *,
+        attempt_index: int,
+        max_retries: int,
+        attempts: int,
+        last_error: str,
+        request_id: str,
+        trace_id: str,
+    ) -> None:
+        self._consecutive_failures += 1
+
+        self._emit(
+            {
+                "event_type": (
+                    "action_retrying"
+                    if attempt_index < max_retries
+                    else "action_failed"
+                ),
+                "request_id": request_id,
+                "trace_id": trace_id,
+                "payload": {
+                    "attempt": attempts,
+                    "max_retries": max_retries,
+                    "error": last_error,
+                },
+            }
+        )
+
+        if self._consecutive_failures >= self._circuit_fail_threshold:
+            self._open_circuit(request_id=request_id, trace_id=trace_id)
+
+        if attempt_index < max_retries:
+            backoff = min(0.8, 0.1 * (2**attempt_index))
+            time.sleep(backoff)
+
+    def _emit_action_started(
+        self,
+        *,
+        request_id: str,
+        trace_id: str,
+        action: Dict[str, Any],
+    ) -> None:
+        self._emit(
+            {
+                "event_type": "action_started",
+                "request_id": request_id,
+                "trace_id": trace_id,
+                "payload": {
+                    "action": {
+                        "name": action.get("name"),
+                        "params": action.get("params", {}),
+                    }
+                },
+            }
+        )
+
+    def _raise_execute_failed(
+        self,
+        *,
+        request_id: str,
+        trace_id: str,
+        idem_key: str,
+        action: Dict[str, Any],
+        attempts: int,
+        last_error: str | None,
+        timeout_ms: int,
+        max_retries: int,
+        started_at: float,
+    ) -> None:
+        self._record_audit(
+            {
+                "ts": self._now(),
+                "request_id": request_id,
+                "trace_id": trace_id,
+                "idempotency_key": idem_key,
+                "action": action,
+                "status": "failed",
+                "attempts": attempts,
+                "error": last_error,
+                "timeout_ms": timeout_ms,
+                "max_retries": max_retries,
+                "duration_ms": round((self._now() - started_at) * 1000.0, 2),
+            }
+        )
+        raise RuntimeError(last_error or "action_execute_failed")
+
+    def execute(
+        self, action: Dict[str, Any], options: Optional[Dict[str, Any]] = None
+    ) -> Action:
         """
         执行动作（带治理能力的主入口）。
 
@@ -319,64 +543,41 @@ class ActionExecutor:
           - RuntimeError(last_error)：重试耗尽后
         """
         options = options or {}
-        request_id = str(options.get("request_id") or uuid.uuid4().hex)
-        trace_id = str(options.get("trace_id") or request_id)
-        timeout_ms = self._safe_int(options.get("timeout_ms"), self.default_timeout_ms, 100)
-        max_retries = self._safe_int(options.get("max_retries"), self.default_max_retries, 0)
-        idem_key = str(options.get("idempotency_key") or self._stable_hash(action))
+        resolved = self._resolve_execute_options(action, options)
+        request_id = str(resolved["request_id"])
+        trace_id = str(resolved["trace_id"])
+        timeout_ms = int(resolved["timeout_ms"])
+        max_retries = int(resolved["max_retries"])
+        idem_key = str(resolved["idempotency_key"])
 
         started_at = self._now()
         self._cleanup_idem_cache()
 
         # 1) 熔断检查
-        if self._circuit_is_open():
-            err = "circuit_open"
-            self._record_audit(
-                {
-                    "ts": self._now(),
-                    "request_id": request_id,
-                    "trace_id": trace_id,
-                    "idempotency_key": idem_key,
-                    "action": action,
-                    "status": "rejected",
-                    "reason": err,
-                    "duration_ms": round((self._now() - started_at) * 1000.0, 2),
-                }
-            )
-            raise RuntimeError(err)
+        self._reject_when_circuit_open(
+            request_id=request_id,
+            trace_id=trace_id,
+            idem_key=idem_key,
+            action=action,
+            started_at=started_at,
+        )
 
         # 2) 幂等检查
-        with self._lock:
-            cached = self._idem_cache.get(idem_key)
-        if cached is not None:
-            result_action = Action(
-                cached.get("name", action.get("name", "unnamed")),
-                cached.get("params", action.get("params", {})),
-            )
-            self._record_audit(
-                {
-                    "ts": self._now(),
-                    "request_id": request_id,
-                    "trace_id": trace_id,
-                    "idempotency_key": idem_key,
-                    "action": action,
-                    "status": "deduplicated",
-                    "attempts": 0,
-                    "duration_ms": round((self._now() - started_at) * 1000.0, 2),
-                }
-            )
-            return result_action
+        dedup = self._get_deduplicated_action(
+            idem_key=idem_key,
+            action=action,
+            request_id=request_id,
+            trace_id=trace_id,
+            started_at=started_at,
+        )
+        if dedup is not None:
+            return dedup
 
         # 3) 开始执行事件
-        self._emit(
-            {
-                "event_type": "action_started",
-                "request_id": request_id,
-                "trace_id": trace_id,
-                "payload": {
-                    "action": {"name": action.get("name"), "params": action.get("params", {})}
-                },
-            }
+        self._emit_action_started(
+            request_id=request_id,
+            trace_id=trace_id,
+            action=action,
         )
 
         last_error = None
@@ -387,89 +588,39 @@ class ActionExecutor:
             attempts = i + 1
             try:
                 result = self._execute_once(action, timeout_ms=timeout_ms)
-
-                # 成功后写入幂等缓存
-                with self._lock:
-                    self._idem_cache[idem_key] = {
-                        "ts": self._now(),
-                        "name": result.name,
-                        "params": result.params,
-                    }
-
-                # 成功后重置连续失败计数
-                self._consecutive_failures = 0
-
-                # 记审计
-                self._record_audit(
-                    {
-                        "ts": self._now(),
-                        "request_id": request_id,
-                        "trace_id": trace_id,
-                        "idempotency_key": idem_key,
-                        "action": action,
-                        "status": "succeeded",
-                        "attempts": attempts,
-                        "timeout_ms": timeout_ms,
-                        "max_retries": max_retries,
-                        "duration_ms": round((self._now() - started_at) * 1000.0, 2),
-                    }
-                )
-
-                # 成功事件
-                self._emit(
-                    {
-                        "event_type": "action_executed",
-                        "request_id": request_id,
-                        "trace_id": trace_id,
-                        "payload": {
-                            "action": {"name": result.name, "params": result.params},
-                            "attempts": attempts,
-                        },
-                    }
+                self._on_execute_success(
+                    result=result,
+                    idem_key=idem_key,
+                    request_id=request_id,
+                    trace_id=trace_id,
+                    action=action,
+                    attempts=attempts,
+                    timeout_ms=timeout_ms,
+                    max_retries=max_retries,
+                    started_at=started_at,
                 )
                 return result
 
             except Exception as exc:
                 last_error = str(exc)
-                self._consecutive_failures += 1
-
-                # 重试中/失败事件
-                self._emit(
-                    {
-                        "event_type": "action_retrying" if i < max_retries else "action_failed",
-                        "request_id": request_id,
-                        "trace_id": trace_id,
-                        "payload": {
-                            "attempt": attempts,
-                            "max_retries": max_retries,
-                            "error": last_error,
-                        },
-                    }
+                self._on_execute_failure(
+                    attempt_index=i,
+                    max_retries=max_retries,
+                    attempts=attempts,
+                    last_error=last_error,
+                    request_id=request_id,
+                    trace_id=trace_id,
                 )
 
-                # 连续失败达到阈值则打开熔断
-                if self._consecutive_failures >= self._circuit_fail_threshold:
-                    self._open_circuit(request_id=request_id, trace_id=trace_id)
-
-                # 若还有重试机会，指数退避（上限 0.8s）
-                if i < max_retries:
-                    backoff = min(0.8, 0.1 * (2**i))
-                    time.sleep(backoff)
-
         # 5) 全部失败，写失败审计并抛错
-        self._record_audit(
-            {
-                "ts": self._now(),
-                "request_id": request_id,
-                "trace_id": trace_id,
-                "idempotency_key": idem_key,
-                "action": action,
-                "status": "failed",
-                "attempts": attempts,
-                "error": last_error,
-                "timeout_ms": timeout_ms,
-                "max_retries": max_retries,
-                "duration_ms": round((self._now() - started_at) * 1000.0, 2),
-            }
+        self._raise_execute_failed(
+            request_id=request_id,
+            trace_id=trace_id,
+            idem_key=idem_key,
+            action=action,
+            attempts=attempts,
+            last_error=last_error,
+            timeout_ms=timeout_ms,
+            max_retries=max_retries,
+            started_at=started_at,
         )
-        raise RuntimeError(last_error or "action_execute_failed")

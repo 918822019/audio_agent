@@ -5,6 +5,10 @@
     parseMaybeJSONResponse,
   } = global.UIHelpers || {};
 
+  const {
+    requestJSON,
+  } = global.APIClient || {};
+
   function defaultParseJSON(text) {
     try {
       return JSON.parse(text);
@@ -13,7 +17,10 @@
     }
   }
 
-  function fetchJSON(path, init) {
+  function apiRequestJSON(path, init) {
+    if (requestJSON) {
+      return requestJSON(path, init);
+    }
     return fetch(path, init).then(async (r) => {
       const text = await r.text();
       const parsed = defaultParseJSON(text);
@@ -103,7 +110,7 @@
       try {
         const parsed = parseEditorJSON();
         if (!parsed) return;
-        const j2 = await fetchJSON("/api/hardware/mic_profile", {
+        const j2 = await apiRequestJSON("/api/hardware/mic_profile", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ profile: parsed }),
@@ -131,7 +138,7 @@
       try {
         const parsed = parseEditorJSON();
         if (!parsed) return;
-        const j2 = await fetchJSON("/api/hardware/mic_profile/preview", {
+        const j2 = await apiRequestJSON("/api/hardware/mic_profile/preview", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ profile: parsed }),
@@ -156,7 +163,7 @@
       if (!revertBtn) return;
       setBtnLoading && setBtnLoading(revertBtn, true, "回退中");
       try {
-        const j3 = await fetchJSON("/api/hardware/mic_profile/revert", { method: "POST" });
+        const j3 = await apiRequestJSON("/api/hardware/mic_profile/revert", { method: "POST" });
         if (j3 && j3.ok) {
           revertBtn.textContent = "已回退";
           setTimeout(() => {

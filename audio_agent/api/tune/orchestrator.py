@@ -92,11 +92,7 @@ def _compute_combined_score(
         peak_term = peak_db + 1.0
 
     # 线性可解释的加权和：便于调权、调试与在线观测。
-    score = (
-        w_loudness * loudness_term
-        + w_dynamic * dynamic_term
-        + w_peak * peak_term
-    )
+    score = w_loudness * loudness_term + w_dynamic * dynamic_term + w_peak * peak_term
     return float(score)
 
 
@@ -160,15 +156,39 @@ def _profile_changed_significantly(
         except Exception:
             return float(default)
 
-    if abs(_f(new_profile, "gain_db", 0.0) - _f(old_profile, "gain_db", 0.0)) > eps_gain_db:
+    if (
+        abs(_f(new_profile, "gain_db", 0.0) - _f(old_profile, "gain_db", 0.0))
+        > eps_gain_db
+    ):
         return True
-    if abs(_f(new_profile, "compressor_ratio", 2.0) - _f(old_profile, "compressor_ratio", 2.0)) > eps_ratio:
+    if (
+        abs(
+            _f(new_profile, "compressor_ratio", 2.0)
+            - _f(old_profile, "compressor_ratio", 2.0)
+        )
+        > eps_ratio
+    ):
         return True
-    if abs(_f(new_profile, "compressor_threshold_db", -18.0) - _f(old_profile, "compressor_threshold_db", -18.0)) > eps_threshold_db:
+    if (
+        abs(
+            _f(new_profile, "compressor_threshold_db", -18.0)
+            - _f(old_profile, "compressor_threshold_db", -18.0)
+        )
+        > eps_threshold_db
+    ):
         return True
-    if abs(_f(new_profile, "eq_low_db", 0.0) - _f(old_profile, "eq_low_db", 0.0)) > eps_eq_db:
+    if (
+        abs(_f(new_profile, "eq_low_db", 0.0) - _f(old_profile, "eq_low_db", 0.0))
+        > eps_eq_db
+    ):
         return True
-    if abs(_f(new_profile, "eq_presence_db", 0.0) - _f(old_profile, "eq_presence_db", 0.0)) > eps_eq_db:
+    if (
+        abs(
+            _f(new_profile, "eq_presence_db", 0.0)
+            - _f(old_profile, "eq_presence_db", 0.0)
+        )
+        > eps_eq_db
+    ):
         return True
     return False
 
@@ -227,6 +247,179 @@ def _ensure_thought(thought: Any, *, llm_used: bool, llm_tool_name: str) -> str:
     return "数值公式调参。"
 
 
+def _compute_step_elapsed_ms(step_started_at: float, step_min_ms: int) -> float:
+    """计算单步耗时并执行最小时长钳制，返回保留两位小数的毫秒值。"""
+    step_elapsed_ms = (time.perf_counter() - step_started_at) * 1000.0
+    if step_min_ms > 0 and step_elapsed_ms < step_min_ms:
+        time.sleep((step_min_ms - step_elapsed_ms) / 1000.0)
+        step_elapsed_ms = (time.perf_counter() - step_started_at) * 1000.0
+    return round(step_elapsed_ms, 2)
+
+
+def _emit_upload_tune_step(
+    *,
+    emit_event_fn: Callable[..., None],
+    request_id: str,
+    trace_id: str,
+    step: int,
+    action: str,
+    fit: Any,
+    error_db: Any,
+    combined_score: float,
+    thought: str,
+    step_elapsed_ms: float,
+    llm_used: bool | None = None,
+    error_code: Any = None,
+    include_llm_used: bool = False,
+    include_error_code: bool = False,
+) -> None:
+    """统一发送 `upload_tune_step` 事件，按调用方要求控制可选字段。"""
+    payload: dict[str, Any] = {
+        "step": step,
+        "action": action,
+        "fit": fit,
+        "error_db": error_db,
+        "combined_score": round(float(combined_score), 4),
+        "thought": thought,
+        "step_elapsed_ms": round(float(step_elapsed_ms), 2),
+    }
+    if include_llm_used:
+        payload["llm_used"] = bool(llm_used)
+    if include_error_code:
+        payload["error_code"] = error_code
+
+    emit_event_fn(
+        event_type="upload_tune_step",
+        request_id=request_id,
+        trace_id=trace_id,
+        payload=payload,
+    )
+
+
+def _finalize_step_and_emit(
+    *,
+    history: list[dict[str, Any]],
+    step_started_at: float,
+    step_min_ms: int,
+    thought: str,
+    emit_event_fn: Callable[..., None],
+    request_id: str,
+    trace_id: str,
+    step: int,
+    action: str,
+    evaluation: dict[str, Any],
+    combined_score: float,
+    llm_used: bool | None = None,
+    error_code: Any = None,
+    include_llm_used: bool = False,
+    include_error_code: bool = False,
+) -> float:
+    """统一处理单步收尾：补齐 history 耗时/思路并发送 step 事件。"""
+    step_elapsed_ms = _compute_step_elapsed_ms(step_started_at, step_min_ms)
+    history[-1]["step_elapsed_ms"] = step_elapsed_ms
+    history[-1]["thought"] = thought
+    if llm_used is not None:
+        history[-1]["llm_used"] = bool(llm_used)
+
+    _emit_upload_tune_step(
+        emit_event_fn=emit_event_fn,
+        request_id=request_id,
+        trace_id=trace_id,
+        step=step,
+        action=action,
+        fit=evaluation.get("fit"),
+        error_db=evaluation.get("error_db"),
+        combined_score=combined_score,
+        thought=thought,
+        step_elapsed_ms=step_elapsed_ms,
+        llm_used=llm_used,
+        error_code=error_code,
+        include_llm_used=include_llm_used,
+        include_error_code=include_error_code,
+    )
+    return step_elapsed_ms
+
+
+def _stop_iteration(
+    *,
+    actions: list[dict[str, Any]],
+    history: list[dict[str, Any]],
+    step: int,
+    action_name: str,
+    reason: str,
+    combined_score: float,
+    thought: str,
+    step_started_at: float,
+    step_min_ms: int,
+    emit_event_fn: Callable[..., None],
+    request_id: str,
+    trace_id: str,
+    evaluation: dict[str, Any],
+    llm_used: bool | None = None,
+    error_code: Any = None,
+    include_error_code: bool = False,
+    extra_action_fields: dict[str, Any] | None = None,
+) -> str:
+    """统一处理停止分支：记录 action 并完成当前步收尾事件。"""
+    action_item: dict[str, Any] = {
+        "step": step,
+        "action": action_name,
+        "reason": reason,
+        "combined_score": round(float(combined_score), 4),
+    }
+    if extra_action_fields:
+        action_item.update(extra_action_fields)
+    actions.append(action_item)
+
+    _finalize_step_and_emit(
+        history=history,
+        step_started_at=step_started_at,
+        step_min_ms=step_min_ms,
+        thought=thought,
+        emit_event_fn=emit_event_fn,
+        request_id=request_id,
+        trace_id=trace_id,
+        step=step,
+        action=action_name,
+        evaluation=evaluation,
+        combined_score=combined_score,
+        llm_used=llm_used,
+        error_code=error_code,
+        include_error_code=include_error_code,
+    )
+    return reason
+
+
+def _early_stop_decision(
+    *,
+    evaluation: dict[str, Any],
+    good_small_fluct_count: int,
+    no_improve_count: int,
+) -> tuple[str, str, str] | None:
+    """集中处理 A/B 两类早停判定，返回 (action, reason, thought)。"""
+    if evaluation.get("fit") == "good":
+        if good_small_fluct_count >= 1:
+            return (
+                "stop_early_good_stable",
+                "early_stop_good_stable",
+                "拟合已达标且分数波动很小，提前停止。",
+            )
+        return (
+            "stop_fit_good",
+            "fit_reached",
+            "当前拟合已达标，停止迭代。",
+        )
+
+    if no_improve_count >= 3:
+        return (
+            "stop_early_no_improve",
+            "early_stop_no_improve",
+            "连续多轮无明显改进，提前停止并回滚最佳步。",
+        )
+
+    return None
+
+
 def run_agent_tuning(
     *,
     audio_data: np.ndarray,
@@ -278,8 +471,8 @@ def run_agent_tuning(
     profile = default_profile_fn()
 
     # history：每一步“观测快照”；actions：每一步“决策动作”。
-    history = []
-    actions = []
+    history: list[dict[str, Any]] = []
+    actions: list[dict[str, Any]] = []
 
     # 初始化最终结果占位，确保即便 0 次有效更新也有可返回值。
     applied = np.asarray(audio_data, dtype=np.float64)
@@ -314,6 +507,9 @@ def run_agent_tuning(
         "llm_invalid_tool_args",
         "llm_parse_failed",
     }
+
+    # 仅当显式启用且提供了有效 key 时，才允许进入 LLM 决策路径。
+    llm_enabled = bool(use_llm and str(request_api_key or "").strip())
 
     # 发送开始事件，便于前端/日志建立一次完整调音会话。
     emit_event_fn(
@@ -405,88 +601,34 @@ def run_agent_tuning(
         final_evaluation = evaluation
 
         # =========================
-        # 停止条件 A：fit 达标
+        # 停止条件 A/B：达标早停、连续无改进早停
         # =========================
-        if evaluation.get("fit") == "good":
-            # 达标后若又检测到“改善极小”，选择“稳定早停”语义。
-            if good_small_fluct_count >= 1:
-                action_name = "stop_early_good_stable"
-                stop_reason = "early_stop_good_stable"
-                step_thought = "拟合已达标且分数波动很小，提前停止。"
-            else:
-                action_name = "stop_fit_good"
-                stop_reason = "fit_reached"
-                step_thought = "当前拟合已达标，停止迭代。"
-
-            actions.append(
-                {
-                    "step": step,
-                    "action": action_name,
-                    "reason": stop_reason,
-                    "combined_score": round(float(combined_score), 4),
-                }
+        early_stop = _early_stop_decision(
+            evaluation=evaluation,
+            good_small_fluct_count=good_small_fluct_count,
+            no_improve_count=no_improve_count,
+        )
+        if early_stop is not None:
+            action_name, stop_reason, step_thought = early_stop
+            thought = _ensure_thought(
+                step_thought,
+                llm_used=False,
+                llm_tool_name="numeric",
             )
-
-            # 统一最小时长控制：避免前端进度过快闪烁，提升可读性。
-            step_elapsed_ms = (time.perf_counter() - step_started_at) * 1000.0
-            if step_min_ms > 0 and step_elapsed_ms < step_min_ms:
-                time.sleep((step_min_ms - step_elapsed_ms) / 1000.0)
-                step_elapsed_ms = (time.perf_counter() - step_started_at) * 1000.0
-
-            history[-1]["step_elapsed_ms"] = round(step_elapsed_ms, 2)
-            history[-1]["thought"] = _ensure_thought(step_thought, llm_used=False, llm_tool_name="numeric")
-
-            emit_event_fn(
-                event_type="upload_tune_step",
+            stop_reason = _stop_iteration(
+                actions=actions,
+                history=history,
+                step=step,
+                action_name=action_name,
+                reason=stop_reason,
+                combined_score=combined_score,
+                thought=thought,
+                step_started_at=step_started_at,
+                step_min_ms=step_min_ms,
+                emit_event_fn=emit_event_fn,
                 request_id=request_id,
                 trace_id=trace_id,
-                payload={
-                    "step": step,
-                    "action": action_name,
-                    "fit": evaluation.get("fit"),
-                    "error_db": evaluation.get("error_db"),
-                    "combined_score": round(float(combined_score), 4),
-                    "thought": history[-1]["thought"],
-                    "step_elapsed_ms": round(step_elapsed_ms, 2),
-                },
-            )
-            break
-
-        # =========================
-        # 停止条件 B：连续无改进
-        # =========================
-        if no_improve_count >= 3:
-            # 连续多轮未改进，继续迭代的期望收益低，提前结束并后续回滚到 best。
-            action_name = "stop_early_no_improve"
-            stop_reason = "early_stop_no_improve"
-            step_thought = "连续多轮无明显改进，提前停止并回滚最佳步。"
-            actions.append(
-                {
-                    "step": step,
-                    "action": action_name,
-                    "reason": stop_reason,
-                    "combined_score": round(float(combined_score), 4),
-                }
-            )
-            step_elapsed_ms = (time.perf_counter() - step_started_at) * 1000.0
-            if step_min_ms > 0 and step_elapsed_ms < step_min_ms:
-                time.sleep((step_min_ms - step_elapsed_ms) / 1000.0)
-                step_elapsed_ms = (time.perf_counter() - step_started_at) * 1000.0
-            history[-1]["step_elapsed_ms"] = round(step_elapsed_ms, 2)
-            history[-1]["thought"] = _ensure_thought(step_thought, llm_used=False, llm_tool_name="numeric")
-            emit_event_fn(
-                event_type="upload_tune_step",
-                request_id=request_id,
-                trace_id=trace_id,
-                payload={
-                    "step": step,
-                    "action": action_name,
-                    "fit": evaluation.get("fit"),
-                    "error_db": evaluation.get("error_db"),
-                    "combined_score": round(float(combined_score), 4),
-                    "thought": history[-1]["thought"],
-                    "step_elapsed_ms": round(step_elapsed_ms, 2),
-                },
+                evaluation=evaluation,
             )
             break
 
@@ -498,7 +640,7 @@ def run_agent_tuning(
         llm_error_code = None
 
         # 若启用 LLM 且不在冷却期：优先使用 LLM 决策（策略更灵活）。
-        if use_llm and llm_cooldown_left <= 0:
+        if llm_enabled and llm_cooldown_left <= 0:
             llm_result = llm_step_fn(
                 profile=profile,
                 features=features,
@@ -518,9 +660,11 @@ def run_agent_tuning(
             next_profile = _call_numeric_step_compat(
                 numeric_step_fn, profile, features, target_center, history
             )
-            if use_llm and llm_cooldown_left > 0:
+            if llm_enabled and llm_cooldown_left > 0:
                 llm_cooldown_left -= 1
-                step_thought = f"LLM 冷却中，数值公式调参：error_db={evaluation.get('error_db')}"
+                step_thought = (
+                    f"LLM 冷却中，数值公式调参：error_db={evaluation.get('error_db')}"
+                )
             else:
                 step_thought = f"数值公式调参：error_db={evaluation.get('error_db')}"
             llm_tool_name = "numeric"
@@ -528,7 +672,9 @@ def run_agent_tuning(
             llm_error_code = None
 
         # 统一兜底 thought，防止空文案影响前端展示。
-        step_thought = _ensure_thought(step_thought, llm_used=step_llm_used, llm_tool_name=llm_tool_name)
+        step_thought = _ensure_thought(
+            step_thought, llm_used=step_llm_used, llm_tool_name=llm_tool_name
+        )
         history[-1]["thought"] = step_thought
         history[-1]["llm_used"] = step_llm_used
 
@@ -547,38 +693,31 @@ def run_agent_tuning(
         # =========================
         # 停止条件 C：LLM 主动 finish
         # =========================
-        if use_llm and llm_tool_name == "finish":
+        if llm_enabled and llm_tool_name == "finish":
             action_name = "stop_llm_finish"
             stop_reason = "llm_finish"
-            actions.append(
-                {
-                    "step": step,
-                    "action": action_name,
+            stop_reason = _stop_iteration(
+                actions=actions,
+                history=history,
+                step=step,
+                action_name=action_name,
+                reason=stop_reason,
+                combined_score=combined_score,
+                thought=step_thought,
+                step_started_at=step_started_at,
+                step_min_ms=step_min_ms,
+                emit_event_fn=emit_event_fn,
+                request_id=request_id,
+                trace_id=trace_id,
+                evaluation=evaluation,
+                llm_used=step_llm_used,
+                error_code=llm_error_code,
+                include_error_code=True,
+                extra_action_fields={
                     "tool": llm_tool_name,
                     "reason": str(llm_tool_args.get("reason", "LLM 主动判断达标")),
                     "thought": step_thought,
                     "llm_used": step_llm_used,
-                    "error_code": llm_error_code,
-                    "combined_score": round(float(combined_score), 4),
-                }
-            )
-            step_elapsed_ms = (time.perf_counter() - step_started_at) * 1000.0
-            if step_min_ms > 0 and step_elapsed_ms < step_min_ms:
-                time.sleep((step_min_ms - step_elapsed_ms) / 1000.0)
-                step_elapsed_ms = (time.perf_counter() - step_started_at) * 1000.0
-            history[-1]["step_elapsed_ms"] = round(step_elapsed_ms, 2)
-            emit_event_fn(
-                event_type="upload_tune_step",
-                request_id=request_id,
-                trace_id=trace_id,
-                payload={
-                    "step": step,
-                    "action": action_name,
-                    "fit": evaluation.get("fit"),
-                    "error_db": evaluation.get("error_db"),
-                    "combined_score": round(float(combined_score), 4),
-                    "thought": step_thought,
-                    "step_elapsed_ms": round(step_elapsed_ms, 2),
                     "error_code": llm_error_code,
                 },
             )
@@ -616,27 +755,21 @@ def run_agent_tuning(
                     )
                     profile = forced_numeric
 
-                    step_elapsed_ms = (time.perf_counter() - step_started_at) * 1000.0
-                    if step_min_ms > 0 and step_elapsed_ms < step_min_ms:
-                        time.sleep((step_min_ms - step_elapsed_ms) / 1000.0)
-                        step_elapsed_ms = (time.perf_counter() - step_started_at) * 1000.0
-                    history[-1]["step_elapsed_ms"] = round(step_elapsed_ms, 2)
-                    history[-1]["thought"] = "首步LLM无变化，已切换数值步进。"
-
-                    emit_event_fn(
-                        event_type="upload_tune_step",
+                    _finalize_step_and_emit(
+                        history=history,
+                        step_started_at=step_started_at,
+                        step_min_ms=step_min_ms,
+                        thought="首步LLM无变化，已切换数值步进。",
+                        emit_event_fn=emit_event_fn,
                         request_id=request_id,
                         trace_id=trace_id,
-                        payload={
-                            "step": step,
-                            "action": "fallback_numeric_update",
-                            "fit": evaluation.get("fit"),
-                            "error_db": evaluation.get("error_db"),
-                            "combined_score": round(float(combined_score), 4),
-                            "thought": "首步LLM无变化，已切换数值步进。",
-                            "step_elapsed_ms": round(step_elapsed_ms, 2),
-                            "error_code": llm_error_code,
-                        },
+                        step=step,
+                        action="fallback_numeric_update",
+                        evaluation=evaluation,
+                        combined_score=combined_score,
+                        llm_used=False,
+                        error_code=llm_error_code,
+                        include_error_code=True,
                     )
                     continue
 
@@ -649,34 +782,26 @@ def run_agent_tuning(
                 action_name = "stop_profile_limit_reached"
                 stop_reason = "profile_limit_reached"
 
-            actions.append(
-                {
-                    "step": step,
-                    "action": action_name,
-                    "reason": stop_reason,
-                    "thought": step_thought,
-                    "llm_used": step_llm_used,
-                    "error_code": llm_error_code,
-                    "combined_score": round(float(combined_score), 4),
-                }
-            )
-            step_elapsed_ms = (time.perf_counter() - step_started_at) * 1000.0
-            if step_min_ms > 0 and step_elapsed_ms < step_min_ms:
-                time.sleep((step_min_ms - step_elapsed_ms) / 1000.0)
-                step_elapsed_ms = (time.perf_counter() - step_started_at) * 1000.0
-            history[-1]["step_elapsed_ms"] = round(step_elapsed_ms, 2)
-            emit_event_fn(
-                event_type="upload_tune_step",
+            stop_reason = _stop_iteration(
+                actions=actions,
+                history=history,
+                step=step,
+                action_name=action_name,
+                reason=stop_reason,
+                combined_score=combined_score,
+                thought=step_thought,
+                step_started_at=step_started_at,
+                step_min_ms=step_min_ms,
+                emit_event_fn=emit_event_fn,
                 request_id=request_id,
                 trace_id=trace_id,
-                payload={
-                    "step": step,
-                    "action": action_name,
-                    "fit": evaluation.get("fit"),
-                    "error_db": evaluation.get("error_db"),
-                    "combined_score": round(float(combined_score), 4),
+                evaluation=evaluation,
+                llm_used=step_llm_used,
+                error_code=llm_error_code,
+                include_error_code=True,
+                extra_action_fields={
                     "thought": step_thought,
-                    "step_elapsed_ms": round(step_elapsed_ms, 2),
+                    "llm_used": step_llm_used,
                     "error_code": llm_error_code,
                 },
             )
@@ -685,7 +810,9 @@ def run_agent_tuning(
         # =========================
         # 正常更新 profile，进入下一轮
         # =========================
-        action_name = llm_tool_name if use_llm and step_llm_used else "numeric_update"
+        action_name = (
+            llm_tool_name if llm_enabled and step_llm_used else "numeric_update"
+        )
         actions.append(
             {
                 "step": step,
@@ -704,28 +831,23 @@ def run_agent_tuning(
         profile = next_profile
 
         # 控制单步最小耗时，保持可视化节奏稳定。
-        step_elapsed_ms = (time.perf_counter() - step_started_at) * 1000.0
-        if step_min_ms > 0 and step_elapsed_ms < step_min_ms:
-            time.sleep((step_min_ms - step_elapsed_ms) / 1000.0)
-            step_elapsed_ms = (time.perf_counter() - step_started_at) * 1000.0
-        history[-1]["step_elapsed_ms"] = round(step_elapsed_ms, 2)
-
         # 发出步骤事件：这是前端进度条、步骤列表和调试面板的主要数据源。
-        emit_event_fn(
-            event_type="upload_tune_step",
+        _finalize_step_and_emit(
+            history=history,
+            step_started_at=step_started_at,
+            step_min_ms=step_min_ms,
+            thought=step_thought,
+            emit_event_fn=emit_event_fn,
             request_id=request_id,
             trace_id=trace_id,
-            payload={
-                "step": step,
-                "action": action_name,
-                "fit": evaluation.get("fit"),
-                "error_db": evaluation.get("error_db"),
-                "combined_score": round(float(combined_score), 4),
-                "thought": step_thought,
-                "llm_used": step_llm_used,
-                "step_elapsed_ms": round(step_elapsed_ms, 2),
-                "error_code": llm_error_code,
-            },
+            step=step,
+            action=action_name,
+            evaluation=evaluation,
+            combined_score=combined_score,
+            llm_used=step_llm_used,
+            error_code=llm_error_code,
+            include_llm_used=True,
+            include_error_code=True,
         )
 
     # =========================
@@ -740,7 +862,9 @@ def run_agent_tuning(
                 "action": "rollback_to_best",
                 "reason": "best_checkpoint_selected",
                 "best_step": int(best_step),
-                "best_score": round(float(best_score), 4) if np.isfinite(best_score) else None,
+                "best_score": (
+                    round(float(best_score), 4) if np.isfinite(best_score) else None
+                ),
             }
         )
         profile = dict(best_profile)
@@ -760,7 +884,9 @@ def run_agent_tuning(
         payload={
             "steps": len(history),
             "fit": final_evaluation.get("fit") if final_evaluation else None,
-            "best_score": round(float(best_score), 4) if np.isfinite(best_score) else None,
+            "best_score": (
+                round(float(best_score), 4) if np.isfinite(best_score) else None
+            ),
             "best_step": int(best_step),
             "stop_reason": stop_reason,
             "total_elapsed_ms": round(total_elapsed_ms, 2),

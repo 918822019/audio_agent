@@ -5,6 +5,49 @@ from typing import Any
 from .contracts import STYLE_PROMPT_HINTS
 
 
+def _empty_prompt_result() -> dict[str, Any]:
+    return {
+        "style_id": "natural_chat",
+        "confidence": 0.0,
+        "reason": "empty_prompt_fallback",
+        "matched": [],
+        "scores": {key: 0.0 for key in STYLE_PROMPT_HINTS.keys()},
+        "llm_trace": [
+            {
+                "attempted": False,
+                "source": "keyword_fallback",
+                "reason": "empty_prompt_fallback",
+                "elapsed_ms": 0.0,
+            }
+        ],
+    }
+
+
+def _score_prompt_by_keywords(
+    text: str,
+) -> tuple[dict[str, float], list[dict[str, str]]]:
+    scores = {key: 0.0 for key in STYLE_PROMPT_HINTS.keys()}
+    matched: list[dict[str, str]] = []
+
+    for style_id, meta in STYLE_PROMPT_HINTS.items():
+        weight = float(meta.get("weight", 1.0))
+        for keyword in meta.get("keywords", []):
+            if keyword and keyword in text:
+                scores[style_id] += weight
+                matched.append({"style_id": style_id, "keyword": keyword})
+
+    return scores, matched
+
+
+def _confidence_from_scores(scores: dict[str, float], best_style: str) -> float:
+    top = float(scores.get(best_style, 0.0))
+    sorted_scores = sorted(scores.values(), reverse=True)
+    second = float(sorted_scores[1]) if len(sorted_scores) > 1 else 0.0
+    if top <= 0:
+        return 0.0
+    return min(1.0, (top - second + 1.0) / (top + 1.0))
+
+
 def style_from_prompt(prompt: str) -> dict[str, Any]:
     """
     使用“关键词打分”方式，从自然语言 prompt 推断目标风格。
@@ -47,87 +90,21 @@ def style_from_prompt(prompt: str) -> dict[str, Any]:
       - 这里的 llm_trace 是“统一协议占位”，表示本次走的是关键词回退。
       - 调用方可直接展示 reason 与 confidence，不必区分来源。
     """
-    # -------------------------
-    # 1) 预处理输入文本
-    # -------------------------
     text = str(prompt or "").strip().lower()
 
-    # -------------------------
-    # 2) 空输入快速回退
-    # -------------------------
-    # 教学点：
-    # - 空 prompt 不做复杂推断，直接给默认风格 natural_chat；
-    # - 同时返回完整 scores 结构（全 0），保证调用方字段稳定。
     if not text:
-        return {
-            "style_id": "natural_chat",
-            "confidence": 0.0,
-            "reason": "empty_prompt_fallback",
-            "matched": [],
-            "scores": {key: 0.0 for key in STYLE_PROMPT_HINTS.keys()},
-            "llm_trace": [
-                {
-                    "attempted": False,
-                    "source": "keyword_fallback",
-                    "reason": "empty_prompt_fallback",
-                    "elapsed_ms": 0.0,
-                }
-            ],
-        }
+        return _empty_prompt_result()
 
-    # -------------------------
-    # 3) 初始化得分与命中记录
-    # -------------------------
-    # scores:
-    #   每个风格初始 0 分，后续按关键词命中累加。
-    scores = {key: 0.0 for key in STYLE_PROMPT_HINTS.keys()}
-
-    # matched:
-    #   保存命中细节，便于 UI 展示“为什么判定为该风格”。
-    matched = []
-
-    # -------------------------
-    # 4) 遍历风格词典并打分
-    # -------------------------
-    for style_id, meta in STYLE_PROMPT_HINTS.items():
-        # 每个 style 可配置不同权重：
-        # - 权重越高，命中同样关键词时加分越多。
-        weight = float(meta.get("weight", 1.0))
-
-        # 遍历关键词列表，做最直接的“子串包含”匹配。
-        for keyword in meta.get("keywords", []):
-            if keyword and keyword in text:
-                scores[style_id] += weight
-                matched.append({"style_id": style_id, "keyword": keyword})
-
-    # -------------------------
-    # 5) 选择最高分风格
-    # -------------------------
+    scores, matched = _score_prompt_by_keywords(text)
     best_style = max(scores, key=lambda item: scores[item])
     top = float(scores.get(best_style, 0.0))
-
-    # second 用于评估“领先优势”
-    sorted_scores = sorted(scores.values(), reverse=True)
-    second = float(sorted_scores[1]) if len(sorted_scores) > 1 else 0.0
-
-    # -------------------------
-    # 6) 计算置信度（启发式）
-    # -------------------------
-    # 当 top==0（无命中）时置信度为 0。
-    # 否则使用 (top-second+1)/(top+1) 让数值落在合理范围，并避免 0 除错误。
-    confidence = min(1.0, (top - second + 1.0) / (top + 1.0)) if top > 0 else 0.0
-
-    # 默认认为是关键词命中
+    confidence = _confidence_from_scores(scores, best_style)
     reason = "keyword_match"
 
-    # 若无命中，回退 natural_chat
     if top <= 0:
         best_style = "natural_chat"
         reason = "no_keyword_fallback"
 
-    # -------------------------
-    # 7) 输出统一结构
-    # -------------------------
     return {
         "style_id": best_style,
         "confidence": round(confidence, 3),

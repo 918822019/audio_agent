@@ -307,6 +307,503 @@ def _sanitize_thought_short(text: str, max_len: int = 120) -> str:
     return s
 
 
+def _elapsed_ms(started: float) -> float:
+    """返回从 started 到当前的毫秒耗时（保留两位小数）。"""
+    return round((time.perf_counter() - started) * 1000.0, 2)
+
+
+def _clamp_01(value: Any, default: float = 0.0) -> float:
+    """将输入尽量转换为 float 并钳制到 [0,1]。"""
+    try:
+        v = float(value)
+    except Exception:
+        v = float(default)
+    return max(0.0, min(1.0, v))
+
+
+def _response_preview(content: str, response_text: str, max_len: int = 280) -> str:
+    """构造响应预览文本：优先 content，其次原始 response_text。"""
+    preview_source = content if str(content or "").strip() else response_text
+    return re.sub(r"\s+", " ", str(preview_source or "")).strip()[:max_len] or "<empty>"
+
+
+def _numeric_fallback_result(
+    *,
+    profile: dict[str, float],
+    features: dict[str, Any],
+    target_center_db: float,
+    numeric_step_fn,
+    thought: str,
+    started: float,
+    error_code: str,
+) -> dict[str, Any]:
+    """构造统一的数值回退结果结构。"""
+    fallback = numeric_step_fn(profile, features, target_center_db)
+    return {
+        "next_profile": fallback,
+        "thought": thought,
+        "tool_name": "numeric",
+        "tool_args": {},
+        "llm_used": False,
+        "elapsed_ms": _elapsed_ms(started),
+        "error_code": error_code,
+    }
+
+
+def _build_ab_judge_output(
+    *,
+    parsed: dict[str, Any],
+    started: float,
+    model_name: str,
+    call_url: str,
+    call_tag: str,
+) -> dict[str, Any]:
+    """将 LLM A/B 判定 JSON 归一化为对外稳定返回格式。"""
+    winner = str(parsed.get("winner") or "").strip().lower()
+    if winner not in {"before", "after", "tie"}:
+        raise ValueError("ab_judge_invalid_winner")
+
+    reason = _sanitize_thought_short(str(parsed.get("reason") or ""), max_len=240)
+    scores = parsed.get("scores")
+    if not isinstance(scores, dict):
+        scores = {}
+
+    return {
+        "winner": winner,
+        "confidence": round(_clamp_01(parsed.get("confidence", 0.0)), 4),
+        "reason": reason,
+        "scores": {
+            "before": round(_clamp_01(scores.get("before", 0.0)), 4),
+            "after": round(_clamp_01(scores.get("after", 0.0)), 4),
+        },
+        "elapsed_ms": _elapsed_ms(started),
+        "model": model_name,
+        "api_url": call_url,
+        "request_shape": call_tag,
+    }
+
+
+def _build_ab_judge_payloads(
+    *,
+    model_name: str,
+    user_prompt: str,
+    user_prompt_text_fallback: str,
+    before_audio_base64: str,
+    after_audio_base64: str,
+    mime_type: str,
+) -> dict[str, dict[str, Any]]:
+    """构建 A/B 判定所需的多种请求 payload。"""
+    audio_format = mime_type.split("/")[-1]
+    system_prompt = _ab_judge_system_prompt()
+
+    messages_audio_url = {
+        "model": model_name,
+        "messages": [
+            {"role": "system", "content": system_prompt},
+            {
+                "role": "user",
+                "content": [
+                    {"type": "text", "text": user_prompt},
+                    {
+                        "type": "audio_url",
+                        "audio_url": {
+                            "url": f"data:{mime_type};base64,{before_audio_base64}"
+                        },
+                    },
+                    {
+                        "type": "audio_url",
+                        "audio_url": {
+                            "url": f"data:{mime_type};base64,{after_audio_base64}"
+                        },
+                    },
+                ],
+            },
+        ],
+        "temperature": 0.2,
+        "max_tokens": 800,
+    }
+
+    messages_input_audio = {
+        "model": model_name,
+        "messages": [
+            {"role": "system", "content": system_prompt},
+            {
+                "role": "user",
+                "content": [
+                    {"type": "text", "text": user_prompt},
+                    {
+                        "type": "input_audio",
+                        "input_audio": {
+                            "data": before_audio_base64,
+                            "format": audio_format,
+                        },
+                    },
+                    {
+                        "type": "input_audio",
+                        "input_audio": {
+                            "data": after_audio_base64,
+                            "format": audio_format,
+                        },
+                    },
+                ],
+            },
+        ],
+        "temperature": 0.2,
+        "max_tokens": 800,
+    }
+
+    text_only = {
+        "model": model_name,
+        "messages": [
+            {"role": "system", "content": system_prompt},
+            {"role": "user", "content": user_prompt_text_fallback},
+        ],
+        "temperature": 0.2,
+        "max_tokens": 800,
+    }
+
+    return {
+        "messages.audio_url": messages_audio_url,
+        "messages.input_audio": messages_input_audio,
+        "chat_completions.input_audio": messages_input_audio,
+        "chat_completions.text_only_meta": text_only,
+    }
+
+
+def _build_ab_judge_candidate_calls(
+    api_url: str,
+    payloads: dict[str, dict[str, Any]],
+) -> list[tuple[str, dict[str, Any], str]]:
+    """按 URL 形态生成 A/B 判定的候选调用序列。"""
+    calls: list[tuple[str, dict[str, Any], str]] = [
+        (api_url, payloads["messages.audio_url"], "messages.audio_url"),
+        (api_url, payloads["messages.input_audio"], "messages.input_audio"),
+    ]
+
+    if "/v1/messages" in api_url:
+        cc_url = api_url.replace("/v1/messages", "/v1/chat/completions")
+        calls.append(
+            (
+                cc_url,
+                payloads["chat_completions.input_audio"],
+                "chat_completions.input_audio",
+            )
+        )
+        calls.append(
+            (
+                cc_url,
+                payloads["chat_completions.text_only_meta"],
+                "chat_completions.text_only_meta",
+            )
+        )
+        return calls
+
+    if "/v1/chat/completions" not in api_url:
+        cc_url = api_url.rstrip("/") + "/v1/chat/completions"
+        calls.append(
+            (
+                cc_url,
+                payloads["chat_completions.input_audio"],
+                "chat_completions.input_audio",
+            )
+        )
+        calls.append(
+            (
+                cc_url,
+                payloads["chat_completions.text_only_meta"],
+                "chat_completions.text_only_meta",
+            )
+        )
+    else:
+        calls.append(
+            (
+                api_url,
+                payloads["chat_completions.text_only_meta"],
+                "chat_completions.text_only_meta",
+            )
+        )
+    return calls
+
+
+def _execute_ab_judge_candidate_call(
+    *,
+    call_url: str,
+    payload: dict[str, Any],
+    call_tag: str,
+    headers: dict[str, str],
+    timeout: int,
+    started: float,
+    model_name: str,
+) -> dict[str, Any]:
+    """执行一次 A/B 候选调用并解析结果；HTTPError 交由上层决定是否重试下一个形态。"""
+    response_text = ""
+    try:
+        req = urllib.request.Request(
+            call_url,
+            data=json.dumps(payload, ensure_ascii=False).encode("utf-8"),
+            headers=headers,
+            method="POST",
+        )
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            response_text = resp.read().decode("utf-8", errors="replace")
+
+        content = extract_llm_message_content(response_text)
+        parsed = parse_llm_json_object(content)
+        return _build_ab_judge_output(
+            parsed=parsed,
+            started=started,
+            model_name=model_name,
+            call_url=call_url,
+            call_tag=call_tag,
+        )
+    except urllib.error.HTTPError:
+        raise
+    except urllib.error.URLError as exc:
+        raise RuntimeError(f"ab_judge_network_error:{exc}") from exc
+    except ValueError as exc:
+        preview = _response_preview("", response_text, max_len=280)
+        raise RuntimeError(f"ab_judge_parse_failed:{exc};preview={preview}") from exc
+    except Exception as exc:
+        raise RuntimeError(f"ab_judge_exception:{exc}") from exc
+
+
+def _build_llm_parse_prompt_body(model_name: str, prompt: str) -> dict[str, Any]:
+    """构建 llm_parse_prompt 的请求体。"""
+    return {
+        "model": model_name,
+        "messages": [
+            {
+                "role": "system",
+                "content": (
+                    "Map prompt to one style_id: natural_chat, clear_bright,"
+                    " warm_close, radio_host. Return JSON with style_id, confidence"
+                    " and reason only."
+                ),
+            },
+            {"role": "user", "content": f"Prompt: {prompt}"},
+        ],
+        "temperature": 0.2,
+        "max_tokens": 120,
+    }
+
+
+def _build_llm_parse_prompt_success(
+    *,
+    parsed: dict[str, Any],
+    style_target_center_db: dict[str, float],
+    started: float,
+) -> dict[str, Any]:
+    """构建 llm_parse_prompt 成功返回。"""
+    style_id = str(parsed.get("style_id") or "natural_chat").strip()
+    if style_id not in style_target_center_db:
+        style_id = "natural_chat"
+    return {
+        "style_id": style_id,
+        "confidence": float(parsed.get("confidence") or 0.0),
+        "reason": str(parsed.get("reason") or "llm_parsed"),
+        "matched": [],
+        "scores": {},
+        "llm_trace": [
+            {
+                "attempted": True,
+                "source": "llm",
+                "reason": "llm_success",
+                "elapsed_ms": _elapsed_ms(started),
+            }
+        ],
+    }
+
+
+def _build_llm_parse_prompt_fallback(
+    *,
+    prompt: str,
+    style_fallback_fn,
+    reason: str,
+    trace_reason: str,
+    started: float,
+    error: str | None = None,
+) -> dict[str, Any]:
+    """构建 llm_parse_prompt 回退返回。"""
+    out = style_fallback_fn(prompt)
+    out["reason"] = reason
+    out["llm_trace"] = [
+        {
+            "attempted": True,
+            "source": "keyword_fallback",
+            "reason": trace_reason,
+            "elapsed_ms": _elapsed_ms(started),
+            **({"error": error} if error is not None else {}),
+        }
+    ]
+    return out
+
+
+def _build_llm_step_prompts(
+    *,
+    profile: dict[str, float],
+    features: dict[str, Any],
+    target_center_db: float,
+    style_id: str,
+    history: list[dict[str, Any]],
+    agent_tools: dict[str, dict[str, Any]],
+) -> tuple[str, str]:
+    """构造 llm_step_agent_profile 所需的 system/user prompt。"""
+    recent = history[-3:] if len(history) > 3 else history
+    history_summary = []
+    for item in recent:
+        history_summary.append(
+            {
+                "step": item.get("step"),
+                "error_db": item.get("evaluation", {}).get("error_db"),
+                "fit": item.get("evaluation", {}).get("fit"),
+                "gain_db": item.get("profile", {}).get("gain_db"),
+                "compressor_ratio": item.get("profile", {}).get("compressor_ratio"),
+            }
+        )
+
+    bands_info = {}
+    raw_bands = features.get("bands", {})
+    if isinstance(raw_bands, dict):
+        for key, value in raw_bands.items():
+            if value is not None and isinstance(value, (int, float)):
+                bands_info[key] = round(float(value), 1)
+
+    tools_desc = "\n".join(
+        (
+            f'- {name}: {info["description"]}  参数: '
+            f'{json.dumps(info["params"], ensure_ascii=False)}'
+        )
+        for name, info in agent_tools.items()
+    )
+    system_prompt = (
+        "你是一位专业音频调音师 AI Agent（多工具 ReAct 模式）。\n"
+        "根据当前音频特征，从以下工具中选择 **一个** 执行：\n\n"
+        f"{tools_desc}\n\n"
+        "【重要输出规则】\n"
+        "- 直接输出 JSON，不要在 JSON 前后添加任何说明文字\n"
+        "- thought 字段写在 JSON 内部，简洁（50字内）\n"
+        "- 不要使用 markdown 代码块、不要换行包裹\n\n"
+        "输出格式（只输出这一行 JSON）：\n"
+        '{"thought": "简短推理", "tool": "工具名", "args": {参数键值对}}'
+    )
+
+    user_content = (
+        f"目标风格: {style_id}\n"
+        f"目标响度: {target_center_db} dBFS\n\n"
+        f"当前音频特征:\n"
+        f"  avg_rms_db: {features.get('avg_rms_db')}\n"
+        f"  peak_db: {features.get('peak_db')}\n"
+        f"  dynamic_span_db: {features.get('dynamic_span_db')}\n"
+        f"  频段能量: {json.dumps(bands_info, ensure_ascii=False)}\n\n"
+        f"当前 profile:\n"
+        f"  {json.dumps(profile, ensure_ascii=False)}\n\n"
+        f"历史记录（最近几步）:\n"
+        f"  {json.dumps(history_summary, ensure_ascii=False)}\n\n"
+        f"请分析当前状态，给出下一步调参方案。"
+    )
+    return system_prompt, user_content
+
+
+def _post_json_with_retry(
+    *,
+    api_url: str,
+    body: dict[str, Any],
+    headers: dict[str, str],
+    timeout: int,
+    max_retries: int,
+    backoff_base: float,
+    max_backoff: float,
+) -> str:
+    """执行带指数退避的 JSON POST，返回响应文本。"""
+    encoded = json.dumps(body).encode("utf-8")
+    attempt = 0
+    while True:
+        attempt += 1
+        req = urllib.request.Request(
+            api_url,
+            data=encoded,
+            headers=headers,
+            method="POST",
+        )
+        try:
+            with urllib.request.urlopen(req, timeout=timeout) as resp:
+                return resp.read().decode("utf-8", errors="replace")
+        except urllib.error.HTTPError as exc:
+            if getattr(exc, "code", None) == 429 and attempt < max_retries:
+                wait = min(
+                    backoff_base * (2 ** (attempt - 1)), max_backoff
+                ) + random.uniform(0, 0.5)
+                time.sleep(wait)
+                continue
+            raise
+        except (urllib.error.URLError, socket.timeout):
+            if attempt < max_retries:
+                wait = min(
+                    backoff_base * (2 ** (attempt - 1)), max_backoff
+                ) + random.uniform(0, 0.5)
+                time.sleep(wait)
+                continue
+            raise
+
+
+def _parse_llm_step_decision(content: str) -> dict[str, Any]:
+    """解析 llm_step 响应文本，输出 thought/tool/args 与 parse_reason。"""
+    parsed: dict[str, Any] | None = None
+    parse_reason = "json"
+    try:
+        parsed = parse_llm_json_object(content)
+    except Exception:
+        parsed = parse_llm_profile_from_text(content)
+        parse_reason = "kv_fallback"
+
+    if not isinstance(parsed, dict):
+        raise ValueError("llm_content_not_json_object")
+
+    thought = _sanitize_thought_short(
+        str(parsed.get("thought") or "LLM 未返回推理过程"),
+        max_len=120,
+    )
+
+    tool_name = str(parsed.get("tool") or "").strip()
+    tool_args = parsed.get("args") or {}
+    if not isinstance(tool_args, dict):
+        tool_args = {}
+
+    if not tool_name:
+        legacy_keys = {
+            "gain_db",
+            "compressor_ratio",
+            "compressor_threshold_db",
+            "eq_low_db",
+            "eq_presence_db",
+        }
+        if any(key in parsed for key in legacy_keys):
+            tool_name = "adjust_all"
+            tool_args = {key: parsed.get(key) for key in legacy_keys if key in parsed}
+
+    return {
+        "parse_reason": parse_reason,
+        "thought": thought,
+        "tool_name": tool_name,
+        "tool_args": tool_args,
+    }
+
+
+def _sanitize_llm_tool_decision(
+    tool_name: str,
+    tool_args: dict[str, Any],
+) -> tuple[str, bool, dict[str, Any], bool]:
+    """对 LLM 返回的工具名与参数做白名单归一与过滤。"""
+    from .tools import sanitize_tool_name, sanitize_tool_args
+
+    resolved_tool_name, tool_valid = sanitize_tool_name(tool_name)
+    sanitized_tool_args, has_invalid_arg = sanitize_tool_args(
+        resolved_tool_name,
+        tool_args,
+    )
+    return resolved_tool_name, tool_valid, sanitized_tool_args, has_invalid_arg
+
+
 def _ab_judge_system_prompt() -> str:
     # 系统提示：用于告知 LLM 输出结构化 A/B 判定的约束
     return (
@@ -434,185 +931,28 @@ def llm_ab_judge_audio_pair(
         prompt, before_meta, after_meta
     )
 
-    payload_messages_audio_url = {
-        "model": model_name,
-        "messages": [
-            {"role": "system", "content": _ab_judge_system_prompt()},
-            {
-                "role": "user",
-                "content": [
-                    {"type": "text", "text": user_prompt},
-                    {
-                        "type": "audio_url",
-                        "audio_url": {
-                            "url": f"data:{mime_type};base64,{before_audio_base64}"
-                        },
-                    },
-                    {
-                        "type": "audio_url",
-                        "audio_url": {
-                            "url": f"data:{mime_type};base64,{after_audio_base64}"
-                        },
-                    },
-                ],
-            },
-        ],
-        "temperature": 0.2,
-        "max_tokens": 800,
-    }
-
-    payload_messages_input_audio = {
-        "model": model_name,
-        "messages": [
-            {"role": "system", "content": _ab_judge_system_prompt()},
-            {
-                "role": "user",
-                "content": [
-                    {"type": "text", "text": user_prompt},
-                    {
-                        "type": "input_audio",
-                        "input_audio": {
-                            "data": before_audio_base64,
-                            "format": mime_type.split("/")[-1],
-                        },
-                    },
-                    {
-                        "type": "input_audio",
-                        "input_audio": {
-                            "data": after_audio_base64,
-                            "format": mime_type.split("/")[-1],
-                        },
-                    },
-                ],
-            },
-        ],
-        "temperature": 0.2,
-        "max_tokens": 800,
-    }
-
-    payload_chat_completions = {
-        "model": model_name,
-        "messages": [
-            {"role": "system", "content": _ab_judge_system_prompt()},
-            {
-                "role": "user",
-                "content": [
-                    {"type": "text", "text": user_prompt},
-                    {
-                        "type": "input_audio",
-                        "input_audio": {
-                            "data": before_audio_base64,
-                            "format": mime_type.split("/")[-1],
-                        },
-                    },
-                    {
-                        "type": "input_audio",
-                        "input_audio": {
-                            "data": after_audio_base64,
-                            "format": mime_type.split("/")[-1],
-                        },
-                    },
-                ],
-            },
-        ],
-        "temperature": 0.2,
-        "max_tokens": 800,
-    }
-
-    payload_text_only = {
-        "model": model_name,
-        "messages": [
-            {"role": "system", "content": _ab_judge_system_prompt()},
-            {"role": "user", "content": user_prompt_text_fallback},
-        ],
-        "temperature": 0.2,
-        "max_tokens": 800,
-    }
-
-    candidate_calls: list[tuple[str, dict[str, Any], str]] = [
-        (api_url, payload_messages_audio_url, "messages.audio_url"),
-        (api_url, payload_messages_input_audio, "messages.input_audio"),
-    ]
-    if "/v1/messages" in api_url:
-        cc_url = api_url.replace("/v1/messages", "/v1/chat/completions")
-        candidate_calls.append(
-            (cc_url, payload_chat_completions, "chat_completions.input_audio")
-        )
-        candidate_calls.append(
-            (cc_url, payload_text_only, "chat_completions.text_only_meta")
-        )
-    else:
-        if "/v1/chat/completions" not in api_url:
-            cc_url = api_url.rstrip("/") + "/v1/chat/completions"
-            candidate_calls.append(
-                (cc_url, payload_chat_completions, "chat_completions.input_audio")
-            )
-            candidate_calls.append(
-                (cc_url, payload_text_only, "chat_completions.text_only_meta")
-            )
-        else:
-            candidate_calls.append(
-                (api_url, payload_text_only, "chat_completions.text_only_meta")
-            )
+    payloads = _build_ab_judge_payloads(
+        model_name=model_name,
+        user_prompt=user_prompt,
+        user_prompt_text_fallback=user_prompt_text_fallback,
+        before_audio_base64=before_audio_base64,
+        after_audio_base64=after_audio_base64,
+        mime_type=mime_type,
+    )
+    candidate_calls = _build_ab_judge_candidate_calls(api_url, payloads)
 
     last_http_err: str | None = None
-    response_text = ""
-
     for call_url, payload, call_tag in candidate_calls:
         try:
-            req = urllib.request.Request(
-                call_url,
-                data=json.dumps(payload, ensure_ascii=False).encode("utf-8"),
+            return _execute_ab_judge_candidate_call(
+                call_url=call_url,
+                payload=payload,
+                call_tag=call_tag,
                 headers=headers,
-                method="POST",
+                timeout=timeout,
+                started=started,
+                model_name=model_name,
             )
-            with urllib.request.urlopen(req, timeout=timeout) as resp:
-                response_text = resp.read().decode("utf-8", errors="replace")
-
-            content = extract_llm_message_content(response_text)
-            parsed = parse_llm_json_object(content)
-
-            winner = str(parsed.get("winner") or "").strip().lower()
-            if winner not in {"before", "after", "tie"}:
-                raise ValueError("ab_judge_invalid_winner")
-
-            try:
-                confidence = float(parsed.get("confidence", 0.0))
-            except Exception:
-                confidence = 0.0
-            confidence = max(0.0, min(1.0, confidence))
-
-            reason = _sanitize_thought_short(
-                str(parsed.get("reason") or ""), max_len=240
-            )
-
-            scores = parsed.get("scores")
-            if not isinstance(scores, dict):
-                scores = {}
-            try:
-                before_score = float(scores.get("before", 0.0))
-            except Exception:
-                before_score = 0.0
-            try:
-                after_score = float(scores.get("after", 0.0))
-            except Exception:
-                after_score = 0.0
-            before_score = max(0.0, min(1.0, before_score))
-            after_score = max(0.0, min(1.0, after_score))
-
-            return {
-                "winner": winner,
-                "confidence": round(confidence, 4),
-                "reason": reason,
-                "scores": {
-                    "before": round(before_score, 4),
-                    "after": round(after_score, 4),
-                },
-                "elapsed_ms": round((time.perf_counter() - started) * 1000.0, 2),
-                "model": model_name,
-                "api_url": call_url,
-                "request_shape": call_tag,
-            }
         except urllib.error.HTTPError as exc:
             body = ""
             try:
@@ -626,17 +966,6 @@ def llm_ab_judge_audio_pair(
             preview = re.sub(r"\s+", " ", body).strip()[:280] if body else ""
             last_http_err = f"{exc};shape={call_tag};url={call_url};model={model_name};body={preview}"
             continue
-        except urllib.error.URLError as exc:
-            raise RuntimeError(f"ab_judge_network_error:{exc}") from exc
-        except ValueError as exc:
-            preview = (
-                re.sub(r"\s+", " ", str(response_text or "")).strip()[:280] or "<empty>"
-            )
-            raise RuntimeError(
-                f"ab_judge_parse_failed:{exc};preview={preview}"
-            ) from exc
-        except Exception as exc:
-            raise RuntimeError(f"ab_judge_exception:{exc}") from exc
 
     raise RuntimeError(f"ab_judge_http_error:{last_http_err or 'unknown_http_error'}")
 
@@ -670,22 +999,7 @@ def llm_parse_prompt(
         return out
 
     started = time.perf_counter()
-    body = {
-        "model": model_name,
-        "messages": [
-            {
-                "role": "system",
-                "content": (
-                    "Map prompt to one style_id: natural_chat, clear_bright,"
-                    " warm_close, radio_host. Return JSON with style_id, confidence"
-                    " and reason only."
-                ),
-            },
-            {"role": "user", "content": f"Prompt: {prompt}"},
-        ],
-        "temperature": 0.2,
-        "max_tokens": 120,
-    }
+    body = _build_llm_parse_prompt_body(model_name, prompt)
     headers = {"Content-Type": "application/json", "Authorization": f"Bearer {api_key}"}
 
     try:
@@ -699,50 +1013,29 @@ def llm_parse_prompt(
             response_text = resp.read().decode("utf-8", errors="replace")
         content = extract_llm_message_content(response_text)
         parsed = parse_llm_json_object(content)
-        style_id = str(parsed.get("style_id") or "natural_chat").strip()
-        if style_id not in style_target_center_db:
-            style_id = "natural_chat"
-        return {
-            "style_id": style_id,
-            "confidence": float(parsed.get("confidence") or 0.0),
-            "reason": str(parsed.get("reason") or "llm_parsed"),
-            "matched": [],
-            "scores": {},
-            "llm_trace": [
-                {
-                    "attempted": True,
-                    "source": "llm",
-                    "reason": "llm_success",
-                    "elapsed_ms": round((time.perf_counter() - started) * 1000.0, 2),
-                }
-            ],
-        }
+        return _build_llm_parse_prompt_success(
+            parsed=parsed,
+            style_target_center_db=style_target_center_db,
+            started=started,
+        )
     except urllib.error.HTTPError as exc:
-        out = style_fallback_fn(prompt)
-        out["reason"] = "llm_http_error_fallback"
-        out["llm_trace"] = [
-            {
-                "attempted": True,
-                "source": "keyword_fallback",
-                "reason": "llm_http_error",
-                "error": str(exc),
-                "elapsed_ms": round((time.perf_counter() - started) * 1000.0, 2),
-            }
-        ]
-        return out
+        return _build_llm_parse_prompt_fallback(
+            prompt=prompt,
+            style_fallback_fn=style_fallback_fn,
+            reason="llm_http_error_fallback",
+            trace_reason="llm_http_error",
+            started=started,
+            error=str(exc),
+        )
     except Exception as exc:
-        out = style_fallback_fn(prompt)
-        out["reason"] = "llm_exception_fallback"
-        out["llm_trace"] = [
-            {
-                "attempted": True,
-                "source": "keyword_fallback",
-                "reason": "llm_exception",
-                "error": str(exc),
-                "elapsed_ms": round((time.perf_counter() - started) * 1000.0, 2),
-            }
-        ]
-        return out
+        return _build_llm_parse_prompt_fallback(
+            prompt=prompt,
+            style_fallback_fn=style_fallback_fn,
+            reason="llm_exception_fallback",
+            trace_reason="llm_exception",
+            started=started,
+            error=str(exc),
+        )
 
 
 def llm_step_agent_profile(
@@ -778,64 +1071,21 @@ def llm_step_agent_profile(
     temperature = float(os.environ.get("LLM_TEMPERATURE", "0.2"))
 
     if not api_key:
-        fallback = numeric_step_fn(profile, features, target_center_db)
         return {
-            "next_profile": fallback,
+            "next_profile": numeric_step_fn(profile, features, target_center_db),
             "thought": "无 API Key，使用数值公式调参。",
             "llm_used": False,
             "elapsed_ms": 0.0,
             "error_code": "llm_missing_api_key",
         }
 
-    recent = history[-3:] if len(history) > 3 else history
-    history_summary = []
-    for h in recent:
-        history_summary.append(
-            {
-                "step": h.get("step"),
-                "error_db": h.get("evaluation", {}).get("error_db"),
-                "fit": h.get("evaluation", {}).get("fit"),
-                "gain_db": h.get("profile", {}).get("gain_db"),
-                "compressor_ratio": h.get("profile", {}).get("compressor_ratio"),
-            }
-        )
-
-    bands_info = {}
-    raw_bands = features.get("bands", {})
-    if isinstance(raw_bands, dict):
-        for k, v in raw_bands.items():
-            if v is not None and isinstance(v, (int, float)):
-                bands_info[k] = round(float(v), 1)
-
-    tools_desc = "\n".join(
-        f'- {name}: {info["description"]}  参数: {json.dumps(info["params"], ensure_ascii=False)}'
-        for name, info in agent_tools.items()
-    )
-    system_prompt = (
-        "你是一位专业音频调音师 AI Agent（多工具 ReAct 模式）。\n"
-        "根据当前音频特征，从以下工具中选择 **一个** 执行：\n\n"
-        f"{tools_desc}\n\n"
-        "【重要输出规则】\n"
-        "- 直接输出 JSON，不要在 JSON 前后添加任何说明文字\n"
-        "- thought 字段写在 JSON 内部，简洁（50字内）\n"
-        "- 不要使用 markdown 代码块、不要换行包裹\n\n"
-        "输出格式（只输出这一行 JSON）：\n"
-        '{"thought": "简短推理", "tool": "工具名", "args": {参数键值对}}'
-    )
-
-    user_content = (
-        f"目标风格: {style_id}\n"
-        f"目标响度: {target_center_db} dBFS\n\n"
-        f"当前音频特征:\n"
-        f"  avg_rms_db: {features.get('avg_rms_db')}\n"
-        f"  peak_db: {features.get('peak_db')}\n"
-        f"  dynamic_span_db: {features.get('dynamic_span_db')}\n"
-        f"  频段能量: {json.dumps(bands_info, ensure_ascii=False)}\n\n"
-        f"当前 profile:\n"
-        f"  {json.dumps(profile, ensure_ascii=False)}\n\n"
-        f"历史记录（最近几步）:\n"
-        f"  {json.dumps(history_summary, ensure_ascii=False)}\n\n"
-        f"请分析当前状态，给出下一步调参方案。"
+    system_prompt, user_content = _build_llm_step_prompts(
+        profile=profile,
+        features=features,
+        target_center_db=target_center_db,
+        style_id=style_id,
+        history=history,
+        agent_tools=agent_tools,
     )
 
     max_tokens = int(os.environ.get("LLM_MAX_TOKENS", "1500"))
@@ -856,97 +1106,44 @@ def llm_step_agent_profile(
     max_retries = int(os.environ.get("LLM_MAX_RETRIES", "3"))
     backoff_base = float(os.environ.get("LLM_RETRY_BACKOFF_BASE", "0.8"))
     max_backoff = float(os.environ.get("LLM_RETRY_MAX_BACKOFF", "10.0"))
-    attempt = 0
     try:
-        req = urllib.request.Request(
-            api_url,
-            data=json.dumps(body).encode("utf-8"),
+        response_text = _post_json_with_retry(
+            api_url=api_url,
+            body=body,
             headers=headers,
-            method="POST",
+            timeout=timeout,
+            max_retries=max_retries,
+            backoff_base=backoff_base,
+            max_backoff=max_backoff,
         )
-        while True:
-            attempt += 1
-            try:
-                with urllib.request.urlopen(req, timeout=timeout) as resp:
-                    response_text = resp.read().decode("utf-8", errors="replace")
-                break
-            except urllib.error.HTTPError as he:
-                code = getattr(he, "code", None)
-                if code == 429 and attempt < max_retries:
-                    wait = min(
-                        backoff_base * (2 ** (attempt - 1)), max_backoff
-                    ) + random.uniform(0, 0.5)
-                    time.sleep(wait)
-                    continue
-                raise
-            except (urllib.error.URLError, socket.timeout):
-                if attempt < max_retries:
-                    wait = min(
-                        backoff_base * (2 ** (attempt - 1)), max_backoff
-                    ) + random.uniform(0, 0.5)
-                    time.sleep(wait)
-                    continue
-                raise
 
         content = extract_llm_message_content(response_text)
 
-        parsed: dict[str, Any] | None = None
-        parse_reason = "json"
-
-        try:
-            parsed = parse_llm_json_object(content)
-            parse_reason = "json"
-        except Exception:
-            parsed = parse_llm_profile_from_text(content)
-            parse_reason = "kv_fallback"
-
-        if not isinstance(parsed, dict):
-            raise ValueError("llm_content_not_json_object")
-
-        thought = _sanitize_thought_short(
-            str(parsed.get("thought") or "LLM 未返回推理过程"), max_len=120
-        )
-
-        tool_name = str(parsed.get("tool") or "").strip()
-        tool_args = parsed.get("args") or {}
+        decision = _parse_llm_step_decision(content)
+        parse_reason = str(decision["parse_reason"])
+        thought = str(decision["thought"])
+        tool_name = str(decision["tool_name"])
+        tool_args = decision["tool_args"]
         if not isinstance(tool_args, dict):
             tool_args = {}
 
-        if not tool_name:
-            legacy_keys = {
-                "gain_db",
-                "compressor_ratio",
-                "compressor_threshold_db",
-                "eq_low_db",
-                "eq_presence_db",
-            }
-            has_legacy_profile = any(k in parsed for k in legacy_keys)
-            if has_legacy_profile:
-                tool_name = "adjust_all"
-                tool_args = {k: parsed.get(k) for k in legacy_keys if k in parsed}
-
-        from .tools import sanitize_tool_name, sanitize_tool_args
-
-        resolved_tool_name, tool_valid = sanitize_tool_name(tool_name)
-        sanitized_tool_args, has_invalid_arg = sanitize_tool_args(
-            resolved_tool_name, tool_args
+        resolved_tool_name, tool_valid, sanitized_tool_args, has_invalid_arg = (
+            _sanitize_llm_tool_decision(tool_name, tool_args)
         )
 
         if not tool_valid:
-            fallback = numeric_step_fn(profile, features, target_center_db)
-            elapsed_ms = round((time.perf_counter() - started) * 1000.0, 2)
-            return {
-                "next_profile": fallback,
-                "thought": f"{thought}（工具名无效，已回退数值调参）",
-                "tool_name": "numeric",
-                "tool_args": {},
-                "llm_used": False,
-                "elapsed_ms": elapsed_ms,
-                "error_code": "llm_invalid_tool_name",
-            }
+            return _numeric_fallback_result(
+                profile=profile,
+                features=features,
+                target_center_db=target_center_db,
+                numeric_step_fn=numeric_step_fn,
+                thought=f"{thought}（工具名无效，已回退数值调参）",
+                started=started,
+                error_code="llm_invalid_tool_name",
+            )
 
         if resolved_tool_name == "finish":
-            elapsed_ms = round((time.perf_counter() - started) * 1000.0, 2)
+            elapsed_ms = _elapsed_ms(started)
             return {
                 "next_profile": profile,
                 "thought": thought,
@@ -958,7 +1155,7 @@ def llm_step_agent_profile(
             }
 
         next_profile = execute_tool_fn(resolved_tool_name, sanitized_tool_args, profile)
-        elapsed_ms = round((time.perf_counter() - started) * 1000.0, 2)
+        elapsed_ms = _elapsed_ms(started)
         out = {
             "next_profile": next_profile,
             "thought": thought,
@@ -972,50 +1169,35 @@ def llm_step_agent_profile(
             out["error_code"] = "llm_invalid_tool_args"
         return out
     except urllib.error.HTTPError as exc:
-        elapsed_ms = round((time.perf_counter() - started) * 1000.0, 2)
-        preview_source = content if str(content or "").strip() else response_text
-        preview = (
-            re.sub(r"\s+", " ", str(preview_source or "")).strip()[:280] or "<empty>"
+        preview = _response_preview(content, response_text, max_len=280)
+        return _numeric_fallback_result(
+            profile=profile,
+            features=features,
+            target_center_db=target_center_db,
+            numeric_step_fn=numeric_step_fn,
+            thought=f"LLM HTTP异常（{exc}），回退到数值公式。 原始返回预览：{preview}",
+            started=started,
+            error_code="llm_http_error",
         )
-        fallback = numeric_step_fn(profile, features, target_center_db)
-        return {
-            "next_profile": fallback,
-            "thought": f"LLM HTTP异常（{exc}），回退到数值公式。 原始返回预览：{preview}",
-            "tool_name": "numeric",
-            "tool_args": {},
-            "llm_used": False,
-            "elapsed_ms": elapsed_ms,
-            "error_code": "llm_http_error",
-        }
     except ValueError as exc:
-        elapsed_ms = round((time.perf_counter() - started) * 1000.0, 2)
-        preview_source = content if str(content or "").strip() else response_text
-        preview = (
-            re.sub(r"\s+", " ", str(preview_source or "")).strip()[:280] or "<empty>"
+        preview = _response_preview(content, response_text, max_len=280)
+        return _numeric_fallback_result(
+            profile=profile,
+            features=features,
+            target_center_db=target_center_db,
+            numeric_step_fn=numeric_step_fn,
+            thought=f"LLM 解析失败（{exc}），回退到数值公式。 原始返回预览：{preview}",
+            started=started,
+            error_code="llm_parse_failed",
         )
-        fallback = numeric_step_fn(profile, features, target_center_db)
-        return {
-            "next_profile": fallback,
-            "thought": f"LLM 解析失败（{exc}），回退到数值公式。 原始返回预览：{preview}",
-            "tool_name": "numeric",
-            "tool_args": {},
-            "llm_used": False,
-            "elapsed_ms": elapsed_ms,
-            "error_code": "llm_parse_failed",
-        }
     except Exception as exc:
-        elapsed_ms = round((time.perf_counter() - started) * 1000.0, 2)
-        preview_source = content if str(content or "").strip() else response_text
-        preview = (
-            re.sub(r"\s+", " ", str(preview_source or "")).strip()[:280] or "<empty>"
+        preview = _response_preview(content, response_text, max_len=280)
+        return _numeric_fallback_result(
+            profile=profile,
+            features=features,
+            target_center_db=target_center_db,
+            numeric_step_fn=numeric_step_fn,
+            thought=f"LLM 调用异常（{exc}），回退到数值公式。 原始返回预览：{preview}",
+            started=started,
+            error_code="llm_exception",
         )
-        fallback = numeric_step_fn(profile, features, target_center_db)
-        return {
-            "next_profile": fallback,
-            "thought": f"LLM 调用异常（{exc}），回退到数值公式。 原始返回预览：{preview}",
-            "tool_name": "numeric",
-            "tool_args": {},
-            "llm_used": False,
-            "elapsed_ms": elapsed_ms,
-            "error_code": "llm_exception",
-        }

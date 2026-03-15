@@ -1,0 +1,92 @@
+from __future__ import annotations
+
+from typing import Any
+
+
+STYLE_PRESETS: dict[str, dict[str, Any]] = {
+    "natural_chat": {
+        "name": "自然聊天",
+        "description": "轻处理，优先自然和耐听。",
+        "virtual_config": {
+            "waveform": "sine",
+            "amplitude": 0.08,
+            "freq": 220.0,
+            "sweep_end": 4000.0,
+        },
+        "tuning": {
+            "gain_db": 3,
+            "eq": "低频轻切，高中频基本保持",
+            "compressor": "2:1 轻压缩",
+            "noise_control": "轻度降噪",
+        },
+        "target": {"rms_min_db": -56.0, "rms_max_db": -38.0},
+    },
+    "clear_bright": {
+        "name": "清晰通透",
+        "description": "突出咬字和清晰度，适合聊天与带货。",
+        "virtual_config": {
+            "waveform": "sine",
+            "amplitude": 0.1,
+            "freq": 1800.0,
+            "sweep_end": 6000.0,
+        },
+        "tuning": {
+            "gain_db": 4,
+            "eq": "削 200~350Hz，提 2k~4kHz",
+            "compressor": "3:1 中等压缩",
+            "noise_control": "中度降噪",
+        },
+        "target": {"rms_min_db": -54.0, "rms_max_db": -34.0},
+    },
+    "warm_close": {
+        "name": "厚重贴耳",
+        "description": "强调近讲感和厚度，适合陪伴类直播。",
+        "virtual_config": {
+            "waveform": "sine",
+            "amplitude": 0.12,
+            "freq": 180.0,
+            "sweep_end": 2500.0,
+        },
+        "tuning": {
+            "gain_db": 5,
+            "eq": "补 120~220Hz，压 4kHz 以上尖锐感",
+            "compressor": "4:1 中强压缩",
+            "noise_control": "门限略高，收环境声",
+        },
+        "target": {"rms_min_db": -50.0, "rms_max_db": -30.0},
+    },
+    "radio_host": {
+        "name": "直播电台感",
+        "description": "稳定、贴耳、存在感强，适合主持型播报。",
+        "virtual_config": {
+            "waveform": "sweep",
+            "amplitude": 0.11,
+            "freq": 120.0,
+            "sweep_end": 5000.0,
+        },
+        "tuning": {
+            "gain_db": 4,
+            "eq": "低切 80Hz，提 1.5k~3kHz，轻压齿音",
+            "compressor": "4:1 稳态压缩",
+            "noise_control": "中度降噪 + 轻门限",
+        },
+        "target": {"rms_min_db": -52.0, "rms_max_db": -32.0},
+    },
+}
+
+
+def get_style_preset(style_id: str) -> dict[str, Any] | None:
+    return STYLE_PRESETS.get(style_id)
+
+
+def target_center_db(style_id: str) -> float | None:
+    preset = get_style_preset(style_id)
+    if not isinstance(preset, dict):
+        return None
+    try:
+        target = preset["target"]
+        rms_min = float(target["rms_min_db"])
+        rms_max = float(target["rms_max_db"])
+    except Exception:
+        return None
+    return (rms_min + rms_max) / 2.0

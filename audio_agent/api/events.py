@@ -24,6 +24,49 @@ _lock = asyncio.Lock()
 _loop: asyncio.AbstractEventLoop | None = None
 
 
+def _coerce_event_raw(event: Any) -> dict:
+    if isinstance(event, dict):
+        return dict(event)
+    return {"payload": event}
+
+
+def _extract_payload(raw: dict) -> dict:
+    if "payload" in raw and isinstance(raw.get("payload"), dict):
+        return raw.get("payload") or {}
+    return {
+        k: v
+        for k, v in raw.items()
+        if k
+        not in {
+            "event_type",
+            "type",
+            "ts",
+            "request_id",
+            "trace_id",
+            "source",
+        }
+    }
+
+
+def _mirror_legacy_fields(normalized: dict, payload: dict) -> None:
+    if "action" not in normalized and isinstance(payload.get("action"), dict):
+        normalized["action"] = payload.get("action")
+
+    for key in (
+        "metrics",
+        "evaluation",
+        "projection",
+        "result",
+        "route",
+        "stage",
+        "fit",
+        "reason",
+        "error",
+    ):
+        if key in payload and key not in normalized:
+            normalized[key] = payload[key]
+
+
 def _normalize_event(event: Any) -> dict:
     """
     将任意输入事件归一化为统一结构，确保前后端协议稳定。
@@ -51,14 +94,7 @@ def _normalize_event(event: Any) -> dict:
     """
     # 生成当前时间，用于缺省 ts 填充
     now_ts = time.time()
-
-    # 将输入统一处理为 dict 结构
-    if isinstance(event, dict):
-        # 注意：复制一份，避免调用方后续修改原对象影响广播内容
-        raw = dict(event)
-    else:
-        # 非 dict 输入统一塞进 payload
-        raw = {"payload": event}
+    raw = _coerce_event_raw(event)
 
     # 事件类型优先级：
     # event_type（新） > type（旧） > 默认 unknown_event
@@ -79,22 +115,7 @@ def _normalize_event(event: Any) -> dict:
     # payload 生成规则：
     # - 若 raw["payload"] 是 dict，则直接用它（最标准）
     # - 否则从 raw 中剔除标准元字段，把其余字段全部归并进 payload
-    if "payload" in raw and isinstance(raw.get("payload"), dict):
-        payload = raw.get("payload") or {}
-    else:
-        payload = {
-            k: v
-            for k, v in raw.items()
-            if k
-            not in {
-                "event_type",
-                "type",
-                "ts",
-                "request_id",
-                "trace_id",
-                "source",
-            }
-        }
+    payload = _extract_payload(raw)
 
     # 生成标准化对象
     normalized = {
@@ -114,22 +135,7 @@ def _normalize_event(event: Any) -> dict:
     # 某些旧代码直接读取 data.metrics/data.evaluation 等顶层字段，
     # 而不是 data.payload.metrics。
     # 为兼容历史逻辑，这里把常见字段从 payload 镜像到顶层（若顶层尚无）。
-    if "action" not in normalized and isinstance(payload.get("action"), dict):
-        normalized["action"] = payload.get("action")
-
-    for key in (
-        "metrics",
-        "evaluation",
-        "projection",
-        "result",
-        "route",
-        "stage",
-        "fit",
-        "reason",
-        "error",
-    ):
-        if key in payload and key not in normalized:
-            normalized[key] = payload[key]
+    _mirror_legacy_fields(normalized, payload)
 
     return normalized
 
@@ -211,6 +217,62 @@ async def broadcast(event: Any) -> None:
                 _connections.discard(d)
 
 
+def _try_notify_on_registered_loop(event: Any) -> bool:
+    global _loop
+    if _loop is None or not _loop.is_running():
+        return False
+    try:
+        fut = asyncio.run_coroutine_threadsafe(broadcast(event), _loop)
+        try:
+            fut.result(timeout=0.5)
+        except Exception:
+            pass
+        return True
+    except Exception:
+        return False
+
+
+def _try_notify_on_current_loop(event: Any) -> bool:
+    try:
+        loop = asyncio.get_running_loop()
+    except Exception:
+        return False
+
+    task = loop.create_task(broadcast(event))
+
+    def _swallow_task_error(t: asyncio.Task):
+        try:
+            t.result()
+        except Exception:
+            pass
+
+    task.add_done_callback(_swallow_task_error)
+
+    if not task.done():
+        try:
+            loop.call_soon_threadsafe(lambda: None)
+        except Exception:
+            pass
+    return True
+
+
+def _notify_via_background_thread(event: Any) -> None:
+    def _run_in_thread():
+        try:
+            asyncio.run(broadcast(event))
+        except Exception:
+            pass
+
+    try:
+        import threading
+
+        t = threading.Thread(target=_run_in_thread, daemon=True)
+        t.start()
+        t.join(timeout=0.5)
+    except Exception:
+        pass
+
+
 def notify(event: Any) -> None:
     """
     同步上下文可调用的通知入口（线程安全 best-effort）。
@@ -232,63 +294,8 @@ def notify(event: Any) -> None:
       - 任一步骤异常都吞掉，不向上抛。
     """
     global _loop
-
-    # ====================================
-    # 路径 1：优先向已记录 loop 跨线程投递
-    # ====================================
-    if _loop is not None and _loop.is_running():
-        try:
-            fut = asyncio.run_coroutine_threadsafe(broadcast(event), _loop)
-            try:
-                # 等待极短时间，尽量让错误尽早暴露并被吞掉，避免长期悬挂
-                fut.result(timeout=0.5)
-            except Exception:
-                pass
-            return
-        except Exception:
-            pass
-
-    # ====================================
-    # 路径 2：当前线程已有运行中 loop
-    # ====================================
-    try:
-        loop = asyncio.get_running_loop()
-        task = loop.create_task(broadcast(event))
-
-        # 给 task 挂一个 done callback，吞掉潜在异常，避免 "Task exception was never retrieved"
-        def _swallow_task_error(t: asyncio.Task):
-            try:
-                t.result()
-            except Exception:
-                pass
-
-        task.add_done_callback(_swallow_task_error)
-
-        # 尝试轻量唤醒 loop（best-effort）
-        if not task.done():
-            try:
-                loop.call_soon_threadsafe(lambda: None)
-            except Exception:
-                pass
+    if _try_notify_on_registered_loop(event):
         return
-    except Exception:
-        pass
-
-    # ====================================
-    # 路径 3：无 loop，开线程临时运行
-    # ====================================
-    def _run_in_thread():
-        try:
-            asyncio.run(broadcast(event))
-        except Exception:
-            pass
-
-    try:
-        import threading
-
-        t = threading.Thread(target=_run_in_thread, daemon=True)
-        t.start()
-        # 最多等待 0.5s，避免 notify 长时间阻塞调用方
-        t.join(timeout=0.5)
-    except Exception:
-        pass
+    if _try_notify_on_current_loop(event):
+        return
+    _notify_via_background_thread(event)

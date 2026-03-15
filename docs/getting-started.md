@@ -86,7 +86,7 @@ Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass
 
 ---
 
-## Windows 部署
+## 6. Windows 部署
 
 本文节为已合并的 Windows 部署内容，包含在 Windows 上的快速部署与排障要点。
 

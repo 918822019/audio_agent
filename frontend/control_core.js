@@ -1,9 +1,4 @@
 // control_core.js - shared helpers and websocket glue
-async function fetchJSON(path) {
-  const r = await fetch(path);
-  if (!r.ok) throw new Error(`fetch ${path} failed: ${r.status}`);
-  return r.json();
-}
 
 function _getDevLogEl() {
   return document.getElementById('dev-panel-log');
@@ -84,7 +79,6 @@ document.addEventListener('DOMContentLoaded', ()=>{
 });
 
 // expose utilities
-window.fetchJSON = fetchJSON;
 window.agentWS = _agentWS;
 window.addAgentWSHandler = (fn) => _agentWS.addHandler(fn);
 window.devLog = devLog;

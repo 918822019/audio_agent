@@ -330,3 +330,19 @@ button + button { margin-left: 8px; }
     bottom: 12px;
   }
 }
+
+.landing-body {
+  font-family: Inter, system-ui, 'Segoe UI', Helvetica, Arial, sans-serif;
+  padding: 32px;
+}
+
+.landing-center {
+  max-width: 720px;
+  margin: 0 auto;
+  text-align: center;
+}
+
+.landing-note {
+  margin-top: 24px;
+  color: #666;
+}
