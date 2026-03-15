@@ -1,4 +1,10 @@
 (function(){
+  const {
+    setBtnLoading,
+    setResultState,
+    escapeHtml
+  } = window.UIHelpers || {};
+
   const form = document.getElementById('audio-tune-form');
   const fileInput = document.getElementById('audio-file-input');
   const promptInput = document.getElementById('audio-tune-prompt');
@@ -7,33 +13,8 @@
   const progress = document.getElementById('audio-tune-progress');
   const result = document.getElementById('audio-tune-result');
 
-  function setBtnLoading(btn, loading, loadingText) {
-    if (!btn) return;
-    if (loading) {
-      if (!btn.dataset.rawText) btn.dataset.rawText = btn.textContent || '';
-      btn.classList.add('btn-loading');
-      btn.disabled = true;
-      if (loadingText) btn.textContent = loadingText;
-    } else {
-      btn.classList.remove('btn-loading');
-      btn.disabled = false;
-      btn.textContent = btn.dataset.rawText || btn.textContent;
-    }
-  }
-
-  function setResultState(type) {
-    if (!result) return;
-    result.classList.remove('result-ok', 'result-warn', 'result-error');
-    if (type) result.classList.add(type);
-  }
-
-  function escapeHtml(s) {
-    return String(s == null ? '' : s)
-      .replaceAll('&', '&amp;')
-      .replaceAll('<', '&lt;')
-      .replaceAll('>', '&gt;')
-      .replaceAll('"', '&quot;')
-      .replaceAll("'", '&#39;');
+  function setTuneResultState(type) {
+    setResultState(result, type);
   }
 
   function renderAutoJudge(autoJudge) {
@@ -75,7 +56,7 @@
     if (!file) return;
     progress.style.display = 'block';
     result.innerHTML = '';
-    setResultState('');
+    setTuneResultState('');
     setBtnLoading(submitBtn, true, '调优中');
     const formData = new FormData();
     formData.append('file', file);
@@ -97,7 +78,7 @@
         const blob = await resp.blob();
         const url = URL.createObjectURL(blob);
         result.innerHTML = `<a href="${url}" download="tuned_${file.name.replace(/\.[^.]+$/, '.wav')}">下载调优后音频</a>`;
-        setResultState('result-ok');
+        setTuneResultState('result-ok');
       } else if (resp.ok && contentType.includes('application/json')) {
         const payload = await resp.json();
         if (payload && payload.ok && payload.audio_base64) {
@@ -162,10 +143,10 @@
           result.innerHTML = `<a href="${url}" download="tuned_${file.name.replace(/\.[^.]+$/, '.wav')}">下载调优后音频</a>${fallbackHtml}${requestHtml}${promptHtml}${profileHtml}${iterationHtml}${autoJudgeHtml}${detailHtml}`;
 
           const fit = payload?.evaluation?.fit;
-          if (fit === 'good') setResultState('result-ok');
-          else if (fit === 'warn') setResultState('result-warn');
-          else if (fit === 'bad') setResultState('result-error');
-          else setResultState(payload.fallback ? 'result-warn' : 'result-ok');
+          if (fit === 'good') setTuneResultState('result-ok');
+          else if (fit === 'warn') setTuneResultState('result-warn');
+          else if (fit === 'bad') setTuneResultState('result-error');
+          else setTuneResultState(payload.fallback ? 'result-warn' : 'result-ok');
 
           if (window.devLog) {
             const aj = payload.auto_judge || {};
@@ -175,19 +156,19 @@
           }
         } else {
           result.innerHTML = `<span style="color:red">处理失败：${escapeHtml(JSON.stringify(payload))}</span>`;
-          setResultState('result-error');
+          setTuneResultState('result-error');
           if (window.devLog) window.devLog(`audio_tune_payload_error ${JSON.stringify(payload)}`);
         }
       } else {
         const text = await resp.text();
         result.innerHTML = `<span style="color:red">处理失败：${escapeHtml(text)}</span>`;
-        setResultState('result-error');
+        setTuneResultState('result-error');
         if (window.devLog) window.devLog(`audio_tune_http_error ${text}`);
       }
     }).catch(err => {
       progress.style.display = 'none';
       result.innerHTML = `<span style="color:red">网络错误：${escapeHtml(String(err))}</span>`;
-      setResultState('result-error');
+      setTuneResultState('result-error');
       if (window.devLog) window.devLog(`audio_tune_network_error ${String(err)}`);
     }).finally(() => {
       setBtnLoading(submitBtn, false);

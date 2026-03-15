@@ -4,25 +4,10 @@ function fetchJSON(path){
 }
 
 document.addEventListener('DOMContentLoaded', ()=>{
-  function setBtnLoading(btn, loading, loadingText) {
-    if (!btn) return;
-    if (loading) {
-      if (!btn.dataset.rawText) btn.dataset.rawText = btn.textContent || '';
-      btn.classList.add('btn-loading');
-      btn.disabled = true;
-      if (loadingText) btn.textContent = loadingText;
-    } else {
-      btn.classList.remove('btn-loading');
-      btn.disabled = false;
-      btn.textContent = btn.dataset.rawText || btn.textContent;
-    }
-  }
+  const { setBtnLoading, setResultState } = window.UIHelpers || {};
 
-  function setResultState(type) {
-    const el = document.getElementById('tune-result');
-    if (!el) return;
-    el.classList.remove('result-ok', 'result-warn', 'result-error');
-    if (type) el.classList.add(type);
+  function setTuneResultState(type) {
+    setResultState('tune-result', type);
   }
 
   // radar random
@@ -58,15 +43,15 @@ document.addEventListener('DOMContentLoaded', ()=>{
     const prompt = document.getElementById('tune-prompt').value.trim();
     const el = document.getElementById('tune-result'); el.textContent = '运行中...';
     setBtnLoading(tuneVirtualBtn, true, '预览中');
-    setResultState('');
+    setTuneResultState('');
     try{
       const r = await fetch('/api/styles/auto_tune_by_prompt', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({prompt, use_llm:true})});
       const j = await r.json(); el.textContent = JSON.stringify(j, null, 2);
       const fit = j?.evaluation?.fit;
-      if (fit === 'good') setResultState('result-ok');
-      else if (fit === 'warn') setResultState('result-warn');
-      else if (fit === 'bad') setResultState('result-error');
-      else setResultState(j?.ok ? 'result-ok' : 'result-error');
+      if (fit === 'good') setTuneResultState('result-ok');
+      else if (fit === 'warn') setTuneResultState('result-warn');
+      else if (fit === 'bad') setTuneResultState('result-error');
+      else setTuneResultState(j?.ok ? 'result-ok' : 'result-error');
 
       const suggested2 = (j && j.prompt && j.prompt.suggested_tuning) || j.suggested_tuning || null;
       if (suggested2 && typeof suggested2 === 'object'){
@@ -117,7 +102,7 @@ document.addEventListener('DOMContentLoaded', ()=>{
         apply.removeEventListener('click', apply._cb||(()=>{})); apply._cb = doApply; apply.addEventListener('click', doApply);
         cancel.onclick = ()=>{ modal.style.display='none'; };
       }
-    }catch(e){ el.textContent = String(e); setResultState('result-error'); }
+    }catch(e){ el.textContent = String(e); setTuneResultState('result-error'); }
     finally { setBtnLoading(tuneVirtualBtn, false); }
   });
 
@@ -126,16 +111,16 @@ document.addEventListener('DOMContentLoaded', ()=>{
     const prompt = document.getElementById('tune-prompt').value.trim();
     const el = document.getElementById('tune-result'); el.textContent = '运行中...';
     setBtnLoading(tuneRealBtn, true, '调优中');
-    setResultState('');
+    setTuneResultState('');
     try{
       const r = await fetch('/api/hardware/mic_auto_tune_by_prompt', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({prompt, use_llm:true, loops:3, frames_per_block:2048})});
       const j = await r.json(); el.textContent = JSON.stringify(j, null, 2);
       const fit = j?.evaluation?.fit;
-      if (fit === 'good') setResultState('result-ok');
-      else if (fit === 'warn') setResultState('result-warn');
-      else if (fit === 'bad') setResultState('result-error');
-      else setResultState(j?.ok ? 'result-ok' : 'result-error');
-    }catch(e){ el.textContent = String(e); setResultState('result-error'); }
+      if (fit === 'good') setTuneResultState('result-ok');
+      else if (fit === 'warn') setTuneResultState('result-warn');
+      else if (fit === 'bad') setTuneResultState('result-error');
+      else setTuneResultState(j?.ok ? 'result-ok' : 'result-error');
+    }catch(e){ el.textContent = String(e); setTuneResultState('result-error'); }
     finally { setBtnLoading(tuneRealBtn, false); }
   });
 
