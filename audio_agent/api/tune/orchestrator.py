@@ -7,14 +7,16 @@ import time
 
 def _to_float(value: Any) -> float | None:
     """
-    尝试将任意值转换为有限浮点数（finite float）。
+    将任意输入安全转换为“有限浮点数”。
 
-    返回规则：
-      - 可转换且为有限值（非 NaN / 非 Inf） -> float
-      - 否则 -> None
+    设计动机：
+    - 调音流程会把特征值/评估值写入 history、actions，并参与排序与事件上报；
+    - 若出现 NaN/Inf，常见后果是比较运算失真、JSON 序列化失败或前端展示异常；
+    - 因此在关键数值入口统一做“可解析 + 有限值”校验，避免脏数据扩散。
 
-    作用：
-      避免评分/日志中出现 NaN、Inf 导致排序和 JSON 序列化异常。
+    返回约定：
+    - 成功且 finite：返回 float
+    - 失败或非 finite：返回 None
     """
     try:
         v = float(value)
@@ -32,59 +34,64 @@ def _compute_combined_score(
     target_center: float,
 ) -> float:
     """
-    计算多目标综合评分（越低越好）。
+    计算多目标综合评分（越低越好），用于“跨步可比较”的统一优化目标。
 
-    当前版本由三项组成：
-      1) 响度误差项（主项）: |error_db|
-      2) 动态惩罚项       : max(dynamic_span_db - 18, 0)
-      3) 峰值惩罚项       : peak_db > -1 dBFS 时惩罚（削波风险）
+    为什么要有 combined_score：
+    - 仅看 error_db（响度误差）会忽略动态和峰值安全；
+    - 仅看峰值又会牺牲目标响度；
+    - 因此采用加权和，把“主目标 + 约束目标”映射到单标量，便于：
+      1) 挑选 best checkpoint；
+      2) 触发“连续无改进”早停；
+      3) 终止后执行回滚到最佳步。
 
-    评分公式：
-      score = w_loudness * loudness_term
-            + w_dynamic  * dynamic_term
-            + w_peak     * peak_term
+    当前三项：
+    1) loudness_term = |error_db|                         （主目标）
+    2) dynamic_term  = max(dynamic_span_db - 18, 0)      （超阈值才惩罚）
+    3) peak_term     = peak_db > -1 时的超限量           （削波风险）
 
-    权重说明：
-      - w_loudness = 1.0  ：响度是主目标
-      - w_dynamic  = 0.4  ：动态次目标
-      - w_peak     = 8.0  ：峰值风险权重大（防爆音）
+    权重选择（经验型启发）：
+    - w_loudness = 1.0：保持响度拟合为主驱动；
+    - w_dynamic  = 0.4：动态约束次优先级，避免过度压缩；
+    - w_peak     = 8.0：峰值越界风险高，需强惩罚快速拉回安全区。
 
-    参数:
-      features: 当前特征（avg_rms_db/peak_db/dynamic_span_db）
-      evaluation: 当前评估（可能含 error_db）
-      target_center: 目标响度中心（dBFS）
-
-    返回:
-      综合评分（float，越低越优）。
+    容错策略：
+    - 优先使用 evaluation.error_db（评估层若有更权威定义）；
+    - 若缺失则使用 target_center - avg_rms_db 自算；
+    - 若连 rms 都缺失，给大惩罚 60.0，促使流程尽快离开异常输入状态。
     """
     w_loudness = 1.0
     w_dynamic = 0.4
     w_peak = 8.0
 
+    # 从特征中读取核心量，统一转为“可比较”的有限浮点。
     rms_db = _to_float(features.get("avg_rms_db"))
     peak_db = _to_float(features.get("peak_db"))
     dynamic_span_db = _to_float(features.get("dynamic_span_db"))
 
-    # 优先使用 evaluation 提供的 error_db；没有则用 target-rms 自算
+    # error_db 优先取评估器输出（可能包含更复杂规则），否则退化到目标-实测。
     error_db = _to_float(evaluation.get("error_db"))
     if error_db is None:
         if rms_db is not None:
             error_db = float(target_center) - rms_db
         else:
-            # 连 rms 都没有时给一个大惩罚，推动系统尽快修复输入链路
+            # 输入链路异常时施加强惩罚，让优化器把这类步判定为“明显差”。
             error_db = 60.0
 
+    # 响度项以绝对误差度量，避免“正负抵消”。
     loudness_term = abs(float(error_db))
 
+    # 动态项采用“阈值以上惩罚”，阈值内不额外干预，减少对正常动态的过拟合。
     dynamic_term = 0.0
     if dynamic_span_db is not None and dynamic_span_db > 18.0:
         dynamic_term = dynamic_span_db - 18.0
 
+    # 峰值项同样使用“超限量”思想；> -1 dBFS 时逐步加罚。
     peak_term = 0.0
     if peak_db is not None and peak_db > -1.0:
-        # 例如 peak=-0.5 => 0.5 惩罚
+        # 例：peak=-0.5 => 超限 0.5
         peak_term = peak_db + 1.0
 
+    # 线性可解释的加权和：便于调权、调试与在线观测。
     score = (
         w_loudness * loudness_term
         + w_dynamic * dynamic_term
@@ -97,12 +104,18 @@ def _relative_improve(prev_best: float, current: float) -> float:
     """
     计算相对改善率：(prev_best - current) / |prev_best|。
 
-    语义：
-      - >0 表示变好（分数下降）
-      - <0 表示变差（分数上升）
+    解释：
+    - > 0：当前分数更低，表示改善；
+    - < 0：当前分数更高，表示退化；
+    - 绝对值越大，变化越剧烈。
 
-    保护：
-      prev_best 过小/无穷时做防护，避免除零或异常放大。
+    设计原因：
+    - 绝对分差在不同量级下可比性差（例如 100->99 与 2->1）；
+    - 相对改善率可统一“变化强度”尺度，用于“good 状态下微波动早停”。
+
+    数值防护：
+    - prev_best 非有限时，返回 1.0 视作“可接受改善”；
+    - 分母下限 1e-9，避免除零和异常放大。
     """
     if not np.isfinite(prev_best):
         return 1.0
@@ -120,22 +133,28 @@ def _profile_changed_significantly(
     eps_eq_db: float = 0.03,
 ) -> bool:
     """
-    判断 profile 是否发生“显著变化”。
+    判断前后 profile 是否发生“显著变化”。
 
-    目的：
-      - 避免因浮点抖动触发无意义迭代；
-      - 当参数变化低于阈值时，可认为已收敛/到达边界。
+    为什么需要“显著变化”而非“严格不等”：
+    - 浮点优化中常见微小抖动（例如 1e-12 级差异）；
+    - 若把微抖动当成有效更新，会导致无意义迭代、日志噪声和前端误导；
+    - 因此为关键参数设置工程阈值，低于阈值视为“未变化”。
 
-    参数:
-      old_profile/new_profile: 前后 profile
-      eps_*: 各字段变化阈值
+    参数阈值解释（经验值）：
+    - gain / threshold：0.05 dB 级别，一般已低于可感知影响；
+    - ratio：0.02，避免压缩比细微波动导致循环；
+    - eq：0.03 dB，过滤数值噪声。
 
-    返回:
-      True: 有显著变化
-      False: 变化过小，可视为不变
+    返回：
+    - True：至少一个关键维度变化超过阈值（可继续迭代）
+    - False：可视为收敛或触及边界
     """
 
     def _f(d: dict[str, Any], k: str, default: float) -> float:
+        """
+        内部安全读取器：把 profile 字段转换成 float。
+        作用：即使字段缺失或类型异常，也能回退默认值，保证比较流程不抛错。
+        """
         try:
             return float(d.get(k, default))
         except Exception:
@@ -162,15 +181,18 @@ def _call_numeric_step_compat(
     history: list[dict[str, Any]],
 ) -> dict[str, float]:
     """
-    兼容 numeric_step_fn 新旧签名：
+    兼容 numeric_step_fn 的新旧函数签名。
 
-    支持两种函数签名：
-      - 新版：fn(profile, features, target_center, history=history)
-      - 旧版：fn(profile, features, target_center)
+    背景：
+    - 新版本期望接收 history（用于“带记忆”的策略）；
+    - 旧版本未定义 history 参数；
+    - 编排层需在不破坏旧实现的前提下平滑升级。
 
-    做法：
-      - 先按新版调用；
-      - 若抛出 “unexpected keyword argument 'history'” 则降级旧版调用。
+    策略：
+    1) 先按新版调用（显式传 history）；
+    2) 若 TypeError 且明确是“unexpected keyword argument 'history'”，
+       则降级为旧版调用；
+    3) 其他 TypeError 继续抛出，避免掩盖真实 bug。
     """
     try:
         return numeric_step_fn(profile, features, target_center, history=history)
@@ -183,15 +205,17 @@ def _call_numeric_step_compat(
 
 def _ensure_thought(thought: Any, *, llm_used: bool, llm_tool_name: str) -> str:
     """
-    保证每一步都有可展示的 thought 文本（避免空字符串）。
+    统一保障“每一步都有可展示 thought 文本”。
+
+    设计目的：
+    - 前端时间线和日志系统通常直接展示 thought；
+    - 若为空，需要前端兜底会增加多端复杂度；
+    - 因此在编排层统一填补，确保可观察性一致。
 
     规则：
-      - 若 thought 非空，直接返回；
-      - 若 LLM 路径，返回“LLM 未返回推理过程...”兜底文案；
-      - 若数值路径，返回“数值公式调参”。
-
-    作用：
-      前端/日志可直接展示，不需要再处理空值。
+    - 输入非空字符串：原样使用；
+    - LLM 路径为空：返回“LLM 未返回推理过程...”；
+    - 数值路径为空：返回“数值公式调参。”
     """
     t = ""
     if thought is not None:
@@ -225,50 +249,47 @@ def run_agent_tuning(
     emit_event_fn: Callable[..., None],
 ) -> dict[str, Any]:
     """
-    Agent 调音主编排函数（核心迭代闭环）。
+    Agent 调音主编排函数：实现“应用 -> 测量 -> 评估 -> 决策 -> 迭代”的闭环优化。
 
-    整体流程（每步）：
-      1) 按当前 profile 应用音频
-      2) 提取特征
-      3) 评估 fit/error_db
-      4) 计算 combined_score，维护 best checkpoint
-      5) 触发停止条件（fit达标/无改进早停/无变化停止等）
-      6) 否则生成下一步 profile（LLM 或 数值）
-      7) 发出 step 事件并进入下一轮
+    核心数据流（单步）：
+    1) profile + audio_data --apply_profile_fn--> applied
+    2) applied --extract_features_fn--> features
+    3) features + target_center --evaluate_step_fn--> evaluation
+    4) (features,evaluation) --_compute_combined_score--> combined_score
+    5) 决策层依据 fit/score/change 触发停止或生成 next_profile
 
-    停止策略：
-      - fit_reached
-      - early_stop_good_stable
-      - early_stop_no_improve
-      - profile_converged / profile_limit_reached
-      - llm_finish
-      - max_steps_reached（默认）
+    关键机制：
+    - best checkpoint：在全程保存最优分数对应的 profile/audio/features/evaluation；
+    - 多重早停：fit达标、连续无改进、profile收敛/边界、LLM finish；
+    - 稳定性治理：LLM 连续异常触发冷却，期间强制走数值步进；
+    - 终局回滚：最后一步不一定最佳，必要时 rollback_to_best。
 
-    结束策略：
-      - 若 best_step != 最后一步，执行 rollback_to_best（回滚最佳步结果）
-
-    返回:
-      包含 applied_audio/profile/history/actions/final_features/final_evaluation
-      以及 best_score/best_step/stop_reason/agent_debug 等调试字段。
+    返回值面向两类消费方：
+    - 执行层：applied_audio、profile、final_features/final_evaluation；
+    - 可观测层：history、actions、best_score、stop_reason、agent_debug。
     """
-    # 统一参数钳制，避免外部传入异常值
+    # 对外部入参做钳制，保证运行边界可控：
+    # - steps 限制在 [1,12]，防止超长迭代占用资源；
+    # - step_min_ms 限制在 [0,2000]，避免极端 sleep 配置。
     steps = max(1, min(12, int(max_steps)))
     step_min_ms = max(0, min(2000, int(min_step_ms)))
 
-    # 初始 profile
+    # 初始化 profile（算法起点）。
     profile = default_profile_fn()
 
-    # 过程记录
+    # history：每一步“观测快照”；actions：每一步“决策动作”。
     history = []
     actions = []
 
-    # 初始化最终结果占位
+    # 初始化最终结果占位，确保即便 0 次有效更新也有可返回值。
     applied = np.asarray(audio_data, dtype=np.float64)
     final_features = extract_features_fn(applied, samplerate)
     final_evaluation = evaluate_step_fn(final_features, target_center)
     started_at = time.perf_counter()
 
-    # 最优 checkpoint
+    # 最优 checkpoint 缓存：
+    # - best_score 初始为 +inf，任何有效步都可刷新；
+    # - best_applied 使用 copy，避免后续引用被覆盖。
     best_score = float("inf")
     best_step = 0
     best_profile = dict(profile)
@@ -276,12 +297,15 @@ def run_agent_tuning(
     best_evaluation: dict[str, Any] | None = None
     best_applied = applied.copy()
 
-    # 早停状态计数器
+    # 早停相关计数器。
     no_improve_count = 0
     good_small_fluct_count = 0
     stop_reason = "max_steps_reached"
 
-    # LLM 稳定性治理计数器
+    # LLM 稳定性治理状态：
+    # - llm_invalid_count：连续异常次数；
+    # - llm_cooldown_left：冷却剩余步数（冷却中禁用 LLM）；
+    # - forced_numeric_count：记录“首步无变化时强制数值更新”次数。
     llm_invalid_count = 0
     forced_numeric_count = 0
     llm_cooldown_left = 0
@@ -291,7 +315,7 @@ def run_agent_tuning(
         "llm_parse_failed",
     }
 
-    # 广播开始事件
+    # 发送开始事件，便于前端/日志建立一次完整调音会话。
     emit_event_fn(
         event_type="upload_tune_started",
         request_id=request_id,
@@ -311,16 +335,16 @@ def run_agent_tuning(
     for step in range(1, steps + 1):
         step_started_at = time.perf_counter()
 
-        # 1) 应用 profile
+        # 1) 用当前 profile 处理原始音频，得到当前候选音频。
         applied = apply_profile_fn(audio_data, profile)
 
-        # 2) 提取特征
+        # 2) 从候选音频提取特征（响度、峰值、动态等）。
         features = extract_features_fn(applied, samplerate)
 
-        # 3) 评估当前步
+        # 3) 评估当前步与目标中心的匹配度。
         evaluation = evaluate_step_fn(features, target_center)
 
-        # 4) 综合评分（越低越好）
+        # 4) 将多目标压缩为单分数，供排序和早停判断。
         combined_score = _compute_combined_score(
             features=features,
             evaluation=evaluation,
@@ -331,12 +355,13 @@ def run_agent_tuning(
         step_thought = ""
         step_llm_used = False
 
-        # 5) 最优点维护
+        # 5) 更新 best checkpoint。
         prev_best = best_score
         improved = combined_score < best_score
         improve_ratio = _relative_improve(prev_best, combined_score)
 
         if improved:
+            # 当前步更优：刷新最优快照，并重置“无改进”计数。
             best_score = combined_score
             best_step = step
             best_profile = dict(profile)
@@ -345,9 +370,11 @@ def run_agent_tuning(
             best_applied = applied.copy()
             no_improve_count = 0
         else:
+            # 当前步未改善：累积“连续无改进”。
             no_improve_count += 1
 
-        # good 且提升极小 -> 统计稳定波动
+        # 在 fit=good 时，如果改善比例很小，计入“稳定小波动”；
+        # 连续出现时可认为已进入收益递减区，提前停止更划算。
         if evaluation.get("fit") == "good":
             if abs(improve_ratio) < 0.01:
                 good_small_fluct_count += 1
@@ -356,7 +383,8 @@ def run_agent_tuning(
         else:
             good_small_fluct_count = 0
 
-        # 记录 history（先写基础信息，后续再填 thought/elapsed）
+        # 先把“观测结果”写入 history；
+        # thought/elapsed 会在本步决策完成后回填，保证结构稳定。
         history.append(
             {
                 "step": step,
@@ -372,6 +400,7 @@ def run_agent_tuning(
             }
         )
 
+        # 维护“当前终值”，若后续 break，即以本步结果作为 final 基线。
         final_features = features
         final_evaluation = evaluation
 
@@ -379,6 +408,7 @@ def run_agent_tuning(
         # 停止条件 A：fit 达标
         # =========================
         if evaluation.get("fit") == "good":
+            # 达标后若又检测到“改善极小”，选择“稳定早停”语义。
             if good_small_fluct_count >= 1:
                 action_name = "stop_early_good_stable"
                 stop_reason = "early_stop_good_stable"
@@ -397,6 +427,7 @@ def run_agent_tuning(
                 }
             )
 
+            # 统一最小时长控制：避免前端进度过快闪烁，提升可读性。
             step_elapsed_ms = (time.perf_counter() - step_started_at) * 1000.0
             if step_min_ms > 0 and step_elapsed_ms < step_min_ms:
                 time.sleep((step_min_ms - step_elapsed_ms) / 1000.0)
@@ -425,6 +456,7 @@ def run_agent_tuning(
         # 停止条件 B：连续无改进
         # =========================
         if no_improve_count >= 3:
+            # 连续多轮未改进，继续迭代的期望收益低，提前结束并后续回滚到 best。
             action_name = "stop_early_no_improve"
             stop_reason = "early_stop_no_improve"
             step_thought = "连续多轮无明显改进，提前停止并回滚最佳步。"
@@ -465,7 +497,7 @@ def run_agent_tuning(
         llm_tool_args = {}
         llm_error_code = None
 
-        # 优先走 LLM（若启用且不在冷却期）
+        # 若启用 LLM 且不在冷却期：优先使用 LLM 决策（策略更灵活）。
         if use_llm and llm_cooldown_left <= 0:
             llm_result = llm_step_fn(
                 profile=profile,
@@ -482,7 +514,7 @@ def run_agent_tuning(
             llm_tool_args = llm_result.get("tool_args", {})
             llm_error_code = llm_result.get("error_code")
         else:
-            # 冷却期或关闭 LLM：数值步进
+            # 冷却期或未启用 LLM：回退数值策略，保障系统可持续前进。
             next_profile = _call_numeric_step_compat(
                 numeric_step_fn, profile, features, target_center, history
             )
@@ -495,6 +527,7 @@ def run_agent_tuning(
             llm_tool_args = {}
             llm_error_code = None
 
+        # 统一兜底 thought，防止空文案影响前端展示。
         step_thought = _ensure_thought(step_thought, llm_used=step_llm_used, llm_tool_name=llm_tool_name)
         history[-1]["thought"] = step_thought
         history[-1]["llm_used"] = step_llm_used
@@ -504,9 +537,11 @@ def run_agent_tuning(
         # =========================
         if llm_error_code in llm_invalid_error_codes:
             llm_invalid_count += 1
+            # 两次连续异常后冷却 2 步，减少异常抖动对整体收敛的影响。
             if llm_invalid_count >= 2:
                 llm_cooldown_left = 2
         elif step_llm_used:
+            # 一旦出现成功 LLM 步，重置异常计数（视为恢复健康）。
             llm_invalid_count = 0
 
         # =========================
@@ -549,14 +584,15 @@ def run_agent_tuning(
             )
             break
 
-        # 判断 profile 是否有显著变化
+        # 判断 next_profile 相对当前 profile 是否有“实质更新”。
         changed = _profile_changed_significantly(profile, next_profile)
 
         # =========================
         # 停止条件 D：profile 无变化
         # =========================
         if not changed:
-            # 特殊策略：首步 LLM 没变化，强制数值 fallback 一次
+            # 特殊兜底：若首步 LLM 没有有效改动，强制尝试一次数值步进，
+            # 以避免“起步即停”造成用户体验不佳。
             if step == 1:
                 forced_numeric = _call_numeric_step_compat(
                     numeric_step_fn, profile, features, target_center, history
@@ -604,10 +640,10 @@ def run_agent_tuning(
                     )
                     continue
 
+            # 无变化通常意味着收敛；若误差仍大，视为参数边界受限。
             action_name = "stop_no_profile_change"
             stop_reason = "profile_converged"
 
-            # 若误差仍较大但 profile 不再变化，判为触达参数边界
             error_db = evaluation.get("error_db")
             if isinstance(error_db, (int, float)) and abs(float(error_db)) > 2.0:
                 action_name = "stop_profile_limit_reached"
@@ -667,12 +703,14 @@ def run_agent_tuning(
         )
         profile = next_profile
 
+        # 控制单步最小耗时，保持可视化节奏稳定。
         step_elapsed_ms = (time.perf_counter() - step_started_at) * 1000.0
         if step_min_ms > 0 and step_elapsed_ms < step_min_ms:
             time.sleep((step_min_ms - step_elapsed_ms) / 1000.0)
             step_elapsed_ms = (time.perf_counter() - step_started_at) * 1000.0
         history[-1]["step_elapsed_ms"] = round(step_elapsed_ms, 2)
 
+        # 发出步骤事件：这是前端进度条、步骤列表和调试面板的主要数据源。
         emit_event_fn(
             event_type="upload_tune_step",
             request_id=request_id,
@@ -693,6 +731,8 @@ def run_agent_tuning(
     # =========================
     # 最佳步回滚
     # =========================
+    # 说明：最终一步不必然是最佳步（例如后几步退化后触发早停），
+    # 因此收尾时按 best checkpoint 统一纠偏，确保最终输出质量。
     if best_step > 0 and best_step != len(history):
         actions.append(
             {
@@ -712,7 +752,7 @@ def run_agent_tuning(
 
     total_elapsed_ms = (time.perf_counter() - started_at) * 1000.0
 
-    # 广播完成事件
+    # 广播完成事件，汇总会话结果和关键调试指标。
     emit_event_fn(
         event_type="upload_tune_completed",
         request_id=request_id,
@@ -729,6 +769,10 @@ def run_agent_tuning(
         },
     )
 
+    # 返回完整结果对象：
+    # - 业务结果：applied_audio/profile/final_*
+    # - 过程追踪：history/actions
+    # - 诊断信息：best_*、stop_reason、agent_debug
     return {
         "applied_audio": applied,
         "profile": profile,
