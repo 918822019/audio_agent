@@ -283,3 +283,121 @@ def test_orchestrator_rollback_to_best_when_late_steps_degrade():
     assert out["best_step"] == 2
     assert out["stop_reason"] in {"early_stop_no_improve", "max_steps_reached"}
     assert any(a.get("action") == "rollback_to_best" for a in out["actions"])
+
+
+def test_orchestrator_first_step_llm_no_change_forces_numeric_fallback():
+    audio = np.zeros(512, dtype=np.float64)
+    samplerate = 16000
+
+    def apply_profile_fn(x, profile):
+        _ = profile
+        return np.asarray(x, dtype=np.float64)
+
+    def extract_features_fn(applied, sr):
+        _ = applied, sr
+        return {"avg_rms_db": -58.0, "peak_db": -20.0, "dynamic_span_db": 12.0, "bands": {}}
+
+    def evaluate_step_fn(features, target):
+        _ = target
+        err = -47.0 - float(features["avg_rms_db"])
+        return {"fit": "warn", "error_db": err, "message": "need tune"}
+
+    def numeric_step_fn(profile, features, target, history=None):
+        _ = features, target, history
+        out = dict(profile)
+        out["gain_db"] = float(out.get("gain_db", 0.0)) + 1.0
+        return out
+
+    def llm_step_fn(**kwargs):
+        # 模拟 LLM 返回与当前 profile 一样 -> 首步应触发 fallback_numeric_update
+        return {
+            "next_profile": dict(kwargs["profile"]),
+            "thought": "",
+            "llm_used": True,
+            "tool_name": "adjust_all",
+            "tool_args": {},
+            "error_code": None,
+        }
+
+    out = orchestrator.run_agent_tuning(
+        audio_data=audio,
+        samplerate=samplerate,
+        style_id="natural_chat",
+        target_center=-47.0,
+        max_steps=2,
+        min_step_ms=0,
+        use_llm=True,
+        request_api_key="dummy",
+        request_id="rid-6",
+        trace_id="tid-6",
+        filename="demo.wav",
+        apply_profile_fn=apply_profile_fn,
+        extract_features_fn=extract_features_fn,
+        evaluate_step_fn=evaluate_step_fn,
+        numeric_step_fn=numeric_step_fn,
+        llm_step_fn=llm_step_fn,
+        default_profile_fn=lambda: {"gain_db": 0.0, "compressor_ratio": 2.0, "compressor_threshold_db": -18.0, "eq_low_db": 0.0, "eq_presence_db": 0.0},
+        emit_event_fn=lambda **kwargs: None,
+    )
+
+    assert len(out["actions"]) >= 1
+    assert out["actions"][0]["action"] in {"fallback_numeric_update", "numeric_update"}
+    assert any(a.get("action") == "fallback_numeric_update" for a in out["actions"])
+
+
+def test_orchestrator_thought_fallback_when_empty():
+    audio = np.zeros(256, dtype=np.float64)
+    samplerate = 16000
+
+    def apply_profile_fn(x, profile):
+        _ = profile
+        return np.asarray(x, dtype=np.float64)
+
+    def extract_features_fn(applied, sr):
+        _ = applied, sr
+        return {"avg_rms_db": -58.0, "peak_db": -20.0, "dynamic_span_db": 10.0, "bands": {}}
+
+    def evaluate_step_fn(features, target):
+        _ = target
+        return {"fit": "warn", "error_db": 3.0, "message": "warn"}
+
+    def numeric_step_fn(profile, features, target, history=None):
+        _ = features, target, history
+        out = dict(profile)
+        out["gain_db"] = float(out.get("gain_db", 0.0)) + 0.5
+        return out
+
+    def llm_step_fn(**kwargs):
+        return {
+            "next_profile": dict(kwargs["profile"]),
+            "thought": "",  # 空 thought，应该被兜底文本替代
+            "llm_used": True,
+            "tool_name": "adjust_all",
+            "tool_args": {},
+            "error_code": "llm_parse_failed",
+        }
+
+    out = orchestrator.run_agent_tuning(
+        audio_data=audio,
+        samplerate=samplerate,
+        style_id="natural_chat",
+        target_center=-47.0,
+        max_steps=1,
+        min_step_ms=0,
+        use_llm=True,
+        request_api_key="dummy",
+        request_id="rid-7",
+        trace_id="tid-7",
+        filename="demo.wav",
+        apply_profile_fn=apply_profile_fn,
+        extract_features_fn=extract_features_fn,
+        evaluate_step_fn=evaluate_step_fn,
+        numeric_step_fn=numeric_step_fn,
+        llm_step_fn=llm_step_fn,
+        default_profile_fn=lambda: {"gain_db": 0.0, "compressor_ratio": 2.0, "compressor_threshold_db": -18.0, "eq_low_db": 0.0, "eq_presence_db": 0.0},
+        emit_event_fn=lambda **kwargs: None,
+    )
+
+    assert len(out["history"]) == 1
+    thought = out["history"][0].get("thought", "")
+    assert isinstance(thought, str) and len(thought.strip()) > 0

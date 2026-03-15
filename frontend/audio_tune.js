@@ -36,6 +36,34 @@
       .replaceAll("'", '&#39;');
   }
 
+  function renderAutoJudge(autoJudge) {
+    if (!autoJudge) return '';
+    if (autoJudge.ok === true) {
+      const winner = autoJudge.winner || 'tie';
+      const confidence = (typeof autoJudge.confidence === 'number')
+        ? `${(autoJudge.confidence * 100).toFixed(1)}%`
+        : 'n/a';
+      const scores = autoJudge.scores || {};
+      const winnerText = winner === 'after'
+        ? '✅ 调优后更好'
+        : (winner === 'before' ? '⚠️ 调优前更好' : '➖ 两者相当');
+      return `
+<div style="margin-top:10px; padding:10px 12px; background:#ecfdf3; border:1px solid #a7f3d0; border-radius:8px; color:#065f46;">
+  <div style="font-weight:600;">自动 AB 评价（Gemini 2.5 Pro）</div>
+  <div style="margin-top:4px;">结论：${escapeHtml(winnerText)}</div>
+  <div>置信度：${escapeHtml(confidence)}</div>
+  <div>评分：before=${escapeHtml(scores.before != null ? scores.before : 'n/a')}，after=${escapeHtml(scores.after != null ? scores.after : 'n/a')}</div>
+  <div>说明：${escapeHtml(autoJudge.reason || '无')}</div>
+</div>`;
+    }
+    return `
+<div style="margin-top:10px; padding:10px 12px; background:#fffbeb; border:1px solid #fde68a; border-radius:8px; color:#92400e;">
+  <div style="font-weight:600;">自动 AB 评价</div>
+  <div style="margin-top:4px;">未完成：${escapeHtml(autoJudge.error_code || 'unknown')}</div>
+  <div>${escapeHtml(autoJudge.message || '')}</div>
+</div>`;
+  }
+
   if (!form) return;
   form.addEventListener('submit', function(e) {
     e.preventDefault();
@@ -87,7 +115,6 @@
           let detailHtml = '';
           let promptHtml = '';
           let requestHtml = '';
-          let autoJudgeHtml = '';
 
           if (payload.fallback) {
             fallbackHtml = `<div style="margin:8px 0; padding:10px 14px; background:#fff3cd; border:1px solid #ffc107; border-radius:6px; color:#856404; font-size:13px;">⚠️ Agent 模式出错，已自动回退到 Direct 模式。原因：${escapeHtml(payload.fallback_reason || '未知')}</div>`;
@@ -130,34 +157,7 @@
             detailHtml = `<pre style="margin-top:8px; font-size:12px; white-space:pre-wrap; background:#f7f8fa; padding:8px; border-radius:6px; line-height:1.6;">${escapeHtml(detailRows.join('\n'))}</pre>`;
           }
 
-          const autoJudge = payload.auto_judge || null;
-          if (autoJudge) {
-            if (autoJudge.ok === true) {
-              const winner = autoJudge.winner || 'tie';
-              const confidence = (typeof autoJudge.confidence === 'number')
-                ? `${(autoJudge.confidence * 100).toFixed(1)}%`
-                : 'n/a';
-              const scores = autoJudge.scores || {};
-              const winnerText = winner === 'after'
-                ? '✅ 调优后更好'
-                : (winner === 'before' ? '⚠️ 调优前更好' : '➖ 两者相当');
-              autoJudgeHtml = `
-<div style="margin-top:10px; padding:10px 12px; background:#ecfdf3; border:1px solid #a7f3d0; border-radius:8px; color:#065f46;">
-  <div style="font-weight:600;">自动 AB 评价（Gemini 2.5 Pro）</div>
-  <div style="margin-top:4px;">结论：${escapeHtml(winnerText)}</div>
-  <div>置信度：${escapeHtml(confidence)}</div>
-  <div>评分：before=${escapeHtml(scores.before != null ? scores.before : 'n/a')}，after=${escapeHtml(scores.after != null ? scores.after : 'n/a')}</div>
-  <div>说明：${escapeHtml(autoJudge.reason || '无')}</div>
-</div>`;
-            } else {
-              autoJudgeHtml = `
-<div style="margin-top:10px; padding:10px 12px; background:#fffbeb; border:1px solid #fde68a; border-radius:8px; color:#92400e;">
-  <div style="font-weight:600;">自动 AB 评价</div>
-  <div style="margin-top:4px;">未完成：${escapeHtml(autoJudge.error_code || 'unknown')}</div>
-  <div>${escapeHtml(autoJudge.message || '')}</div>
-</div>`;
-            }
-          }
+          const autoJudgeHtml = renderAutoJudge(payload.auto_judge || null);
 
           result.innerHTML = `<a href="${url}" download="tuned_${file.name.replace(/\.[^.]+$/, '.wav')}">下载调优后音频</a>${fallbackHtml}${requestHtml}${promptHtml}${profileHtml}${iterationHtml}${autoJudgeHtml}${detailHtml}`;
 

@@ -594,3 +594,95 @@ def test_audio_tune_history_actions_step_consistency():
         assert ev["fit"] in {"good", "warn", "bad"}
         if ev.get("error_db") is not None:
             assert isinstance(ev["error_db"], (int, float))
+
+
+def test_audio_tune_auto_judge_success_returns_in_payload(monkeypatch):
+    wav_bytes = _make_test_wav_bytes()
+
+    monkeypatch.setattr(
+        server_mod.audio_tune.llm_adapter,
+        "llm_ab_judge_audio_pair",
+        lambda **kwargs: {
+            "winner": "after",
+            "confidence": 0.88,
+            "reason": "after 更符合目标",
+            "scores": {"before": 0.42, "after": 0.88},
+            "elapsed_ms": 123.4,
+            "model": "Gemini-2.5-pro",
+            "api_url": "https://modelservice.jdcloud.com/v1/messages",
+        },
+    )
+
+    resp = client.post(
+        "/api/audio/tune",
+        files={"file": ("demo.wav", wav_bytes, "audio/wav")},
+        data={
+            "mode": "agent",
+            "max_steps": "1",
+            "use_llm": "false",
+            "prompt": "更清晰更有主持感",
+            "llm_api_key": "dummy-key",
+        },
+    )
+    assert resp.status_code == 200
+    payload = resp.json()
+    assert payload.get("ok") is True
+    assert isinstance(payload.get("auto_judge"), dict)
+    auto = payload["auto_judge"]
+    assert auto.get("enabled") is True
+    assert auto.get("ok") is True
+    assert auto.get("winner") == "after"
+    assert auto.get("scores", {}).get("after") >= auto.get("scores", {}).get("before")
+
+
+def test_audio_tune_auto_judge_prompt_empty_is_skipped():
+    wav_bytes = _make_test_wav_bytes()
+
+    resp = client.post(
+        "/api/audio/tune",
+        files={"file": ("demo.wav", wav_bytes, "audio/wav")},
+        data={
+            "mode": "agent",
+            "max_steps": "1",
+            "use_llm": "false",
+            "prompt": "",
+        },
+    )
+    assert resp.status_code == 200
+    payload = resp.json()
+    assert payload.get("ok") is True
+    auto = payload.get("auto_judge", {})
+    assert auto.get("enabled") is False
+    assert auto.get("ok") is False
+    assert auto.get("error_code") == "ab_judge_prompt_empty"
+
+
+def test_audio_tune_auto_judge_failure_returns_error_code(monkeypatch):
+    wav_bytes = _make_test_wav_bytes()
+
+    def _raise(**kwargs):
+        raise RuntimeError("ab_judge_parse_failed:bad json")
+
+    monkeypatch.setattr(
+        server_mod.audio_tune.llm_adapter,
+        "llm_ab_judge_audio_pair",
+        _raise,
+    )
+
+    resp = client.post(
+        "/api/audio/tune",
+        files={"file": ("demo.wav", wav_bytes, "audio/wav")},
+        data={
+            "mode": "agent",
+            "max_steps": "1",
+            "use_llm": "false",
+            "prompt": "更像御姐",
+        },
+    )
+    assert resp.status_code == 200
+    payload = resp.json()
+    assert payload.get("ok") is True
+    auto = payload.get("auto_judge", {})
+    assert auto.get("enabled") is True
+    assert auto.get("ok") is False
+    assert auto.get("error_code") == "ab_judge_parse_failed"
