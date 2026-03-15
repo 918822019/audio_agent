@@ -25,7 +25,25 @@ from audio_agent.app import create_application
 from audio_agent.api import events as api_events
 from audio_agent.api.tune import llm_adapter
 
-app = FastAPI(title="Audio Agent API")
+app = FastAPI(
+    title="Audio Agent API",
+    description=(
+        "Audio Agent 的统一后端服务，提供硬件探测、决策执行、音频调优（Agent）、"
+        "A/B 听感评测、实时控制与 WebSocket 事件推送能力。"
+        "\n\n"
+        "## 使用说明（Swagger）\n"
+        "- 你可以先用 `/api/health` 与 `/api/status` 验证服务状态。\n"
+        "- 决策链路建议从 `/api/decision/execute` + `/api/decision/audit` 开始。\n"
+        "- 音频调优主入口是 `/api/audio/tune`（multipart/form-data 上传文件）。\n"
+        "- 实时事件订阅可使用 WebSocket `/ws/agent`。\n"
+        "\n"
+        "## 统一返回约定\n"
+        "- 成功：`ok=true`（大多数业务接口）\n"
+        "- 失败：`ok=false` + `error.code/error.message`\n"
+        "- 建议关注 `request_id/trace_id` 便于排障与链路追踪。"
+    ),
+    version="0.1.0",
+)
 logger = logging.getLogger("audio_agent.api.server")
 
 from audio_agent.api import audio_tune
@@ -603,7 +621,12 @@ except Exception:
 if frontend_dir is not None:
     app.mount("/static", StaticFiles(directory=str(frontend_dir), html=True), name="frontend")
 
-    @app.get("/")
+    @app.get(
+        "/",
+        summary="前端首页",
+        description="返回前端控制台入口页面（frontend/index.html）。",
+        tags=["frontend"],
+    )
     async def root_index():
         index_file = frontend_dir / "index.html"
         if index_file.exists():
@@ -611,7 +634,12 @@ if frontend_dir is not None:
         return {"ok": False, "error": "index not found"}
 
 
-@app.post("/api/start")
+@app.post(
+    "/api/start",
+    summary="启动 Agent",
+    description="启动应用生命周期（尝试打开硬件流并进入 running 状态）。",
+    tags=["lifecycle"],
+)
 async def start_agent():
     try:
         controller.start()
@@ -621,7 +649,12 @@ async def start_agent():
         return {"error": str(e)}
 
 
-@app.post("/api/stop")
+@app.post(
+    "/api/stop",
+    summary="停止 Agent",
+    description="停止应用生命周期（尝试关闭硬件流并进入 stopped 状态）。",
+    tags=["lifecycle"],
+)
 async def stop_agent():
     try:
         controller.stop()
@@ -631,17 +664,32 @@ async def stop_agent():
         return {"error": str(e)}
 
 
-@app.get("/api/status")
+@app.get(
+    "/api/status",
+    summary="读取运行状态",
+    description="返回当前 Agent 状态：running / stopped / unknown。",
+    tags=["lifecycle"],
+)
 async def status():
     return {"status": _state.get("status", "unknown")}
 
 
-@app.get("/api/health")
+@app.get(
+    "/api/health",
+    summary="健康检查",
+    description="用于探活与网关检测，返回 `ok=true` 表示服务可达。",
+    tags=["system"],
+)
 async def health():
     return {"ok": True}
 
 
-@app.get("/api/logs")
+@app.get(
+    "/api/logs",
+    summary="读取内存日志",
+    description="读取 Application 环形缓冲中的最近日志（按时间倒序）。",
+    tags=["system"],
+)
 async def get_logs(limit: int = 200):
     try:
         logs = controller.get_logs(limit=limit) if hasattr(controller, "get_logs") else []
@@ -650,7 +698,12 @@ async def get_logs(limit: int = 200):
         return _err("logs_get_failed", str(e))
 
 
-@app.post("/api/logs/clear")
+@app.post(
+    "/api/logs/clear",
+    summary="清空内存日志",
+    description="清空 Application 环形缓冲日志，不影响外部日志文件。",
+    tags=["system"],
+)
 async def clear_logs():
     try:
         if hasattr(controller, "clear_logs"):
@@ -660,7 +713,12 @@ async def clear_logs():
         return _err("logs_clear_failed", str(e))
 
 
-@app.get("/api/decision/capabilities")
+@app.get(
+    "/api/decision/capabilities",
+    summary="读取决策能力",
+    description="返回决策引擎注入的 capabilities（通常来自 MCP 硬件能力探测）。",
+    tags=["decision"],
+)
 async def decision_capabilities():
     try:
         decision = getattr(controller, "decision", None)
@@ -670,7 +728,12 @@ async def decision_capabilities():
         return _err("decision_capabilities_failed", str(e))
 
 
-@app.get("/api/decision/hw_info")
+@app.get(
+    "/api/decision/hw_info",
+    summary="读取决策层硬件信息",
+    description="返回决策引擎缓存的 hw_info（包含设备信息与可选 mcp_capabilities）。",
+    tags=["decision"],
+)
 async def decision_hw_info():
     try:
         decision = getattr(controller, "decision", None)
@@ -680,7 +743,12 @@ async def decision_hw_info():
         return _err("decision_hw_info_failed", str(e))
 
 
-@app.get("/api/decision/actions")
+@app.get(
+    "/api/decision/actions",
+    summary="读取动作历史",
+    description="返回执行器历史动作列表（仅成功动作对象快照）。",
+    tags=["decision"],
+)
 async def decision_actions():
     try:
         decision = getattr(controller, "decision", None)
@@ -697,7 +765,12 @@ async def decision_actions():
         return _err("decision_actions_failed", str(e))
 
 
-@app.get("/api/decision/circuit")
+@app.get(
+    "/api/decision/circuit",
+    summary="读取熔断状态",
+    description="返回执行器熔断器状态（是否打开、剩余时长、连续失败次数等）。",
+    tags=["decision"],
+)
 async def decision_circuit():
     try:
         decision = getattr(controller, "decision", None)
@@ -709,7 +782,15 @@ async def decision_circuit():
         return _err("decision_circuit_failed", str(e))
 
 
-@app.get("/api/decision/audit")
+@app.get(
+    "/api/decision/audit",
+    summary="查询执行审计日志",
+    description=(
+        "按条件查询执行审计日志，支持 limit/status/action_name/request_id 过滤。"
+        "用于排查重试、幂等、熔断与失败原因。"
+    ),
+    tags=["decision"],
+)
 async def decision_audit(limit: int = 200, status: str | None = None, action_name: str | None = None, request_id: str | None = None):
     try:
         decision = getattr(controller, "decision", None)
@@ -740,7 +821,18 @@ async def decision_audit(limit: int = 200, status: str | None = None, action_nam
         return _err("decision_audit_failed", str(e))
 
 
-@app.post("/api/decision/execute")
+@app.post(
+    "/api/decision/execute",
+    summary="执行决策动作",
+    description=(
+        "执行单条或批量动作。\n\n"
+        "- 单条：传 `name/params`（或 `action` 对象）\n"
+        "- 批量：传 `actions` 数组\n"
+        "- 支持治理参数：`request_id/trace_id/timeout_ms/max_retries/idempotency_key`\n"
+        "- 批量场景会返回 `partial` 与每条 `results[index]`。"
+    ),
+    tags=["decision"],
+)
 async def decision_execute(action: dict):
     req = action if isinstance(action, dict) else {}
     request_id = str(req.get("request_id") or uuid.uuid4().hex)
@@ -802,7 +894,12 @@ async def decision_execute(action: dict):
         return _err("decision_execute_failed", str(e), request_id=request_id, trace_id=trace_id)
 
 
-@app.get("/api/hardware")
+@app.get(
+    "/api/hardware",
+    summary="探测硬件信息",
+    description="返回当前硬件层探测结果（devices/card_models）。",
+    tags=["hardware"],
+)
 async def hardware_info():
     try:
         hw = getattr(controller, "hardware", None)
@@ -819,7 +916,12 @@ async def hardware_info():
         return _err("hardware_probe_failed", str(e))
 
 
-@app.post("/api/hardware/virtual_test")
+@app.post(
+    "/api/hardware/virtual_test",
+    summary="虚拟设备采样测试",
+    description="在虚拟音频后端执行采样并返回 RMS/Peak/频带结果。",
+    tags=["hardware"],
+)
 async def hardware_virtual_test(payload: dict):
     try:
         return _run_virtual_test(payload or {})
@@ -827,7 +929,12 @@ async def hardware_virtual_test(payload: dict):
         return _err("virtual_test_failed", str(e))
 
 
-@app.post("/api/hardware/mic_test")
+@app.post(
+    "/api/hardware/mic_test",
+    summary="真实麦克风采样测试",
+    description="对真实输入设备做短时采样测试并返回统计结果。",
+    tags=["hardware"],
+)
 async def hardware_mic_test(payload: dict):
     try:
         return _run_mic_test(payload or {})
@@ -835,12 +942,22 @@ async def hardware_mic_test(payload: dict):
         return _err("mic_test_failed", str(e))
 
 
-@app.get("/api/hardware/mic_profile")
+@app.get(
+    "/api/hardware/mic_profile",
+    summary="读取麦克风配置",
+    description="读取当前生效的麦克风调优配置（mic_tuning_profile）。",
+    tags=["hardware"],
+)
 async def hardware_get_mic_profile():
     return {"ok": True, "profile": _state.get("mic_tuning_profile", _default_mic_profile())}
 
 
-@app.post("/api/hardware/mic_profile")
+@app.post(
+    "/api/hardware/mic_profile",
+    summary="设置麦克风配置",
+    description="写入并应用麦克风调优配置，同时记录动作事件。",
+    tags=["hardware"],
+)
 async def hardware_set_mic_profile(payload: dict | None = None):
     body = payload or {}
     profile = body.get("profile") or {}
@@ -863,20 +980,35 @@ async def hardware_set_mic_profile(payload: dict | None = None):
         return _err("mic_profile_apply_failed", str(e), request_id=req_id, trace_id=trace_id)
 
 
-@app.post("/api/hardware/mic_profile/preview")
+@app.post(
+    "/api/hardware/mic_profile/preview",
+    summary="预览麦克风配置",
+    description="仅回显预览配置，不写入全局状态。",
+    tags=["hardware"],
+)
 async def hardware_preview_mic_profile(payload: dict | None = None):
     body = payload or {}
     profile = body.get("profile") or {}
     return {"ok": True, "preview": profile}
 
 
-@app.post("/api/hardware/mic_profile/revert")
+@app.post(
+    "/api/hardware/mic_profile/revert",
+    summary="回退麦克风配置",
+    description="将麦克风配置回退为默认值。",
+    tags=["hardware"],
+)
 async def hardware_revert_mic_profile():
     _state["mic_tuning_profile"] = _default_mic_profile()
     return {"ok": True, "profile": _state["mic_tuning_profile"]}
 
 
-@app.post("/api/hardware/preflight")
+@app.post(
+    "/api/hardware/preflight",
+    summary="开播前预检",
+    description="执行预检（当前包含 mic_test），返回 ready/checks/advice。",
+    tags=["hardware"],
+)
 async def hardware_preflight(payload: dict | None = None):
     body = payload or {}
     mic = _run_mic_test(body)
@@ -886,7 +1018,12 @@ async def hardware_preflight(payload: dict | None = None):
     return {"ok": True, "ready": ready, "checks": checks, "advice": advice}
 
 
-@app.get("/api/backend")
+@app.get(
+    "/api/backend",
+    summary="读取后端状态",
+    description="读取当前后端模式、运行状态、虚拟配置与后端类名。",
+    tags=["backend"],
+)
 async def backend_status():
     return {
         "ok": True,
@@ -897,7 +1034,12 @@ async def backend_status():
     }
 
 
-@app.post("/api/backend/select")
+@app.post(
+    "/api/backend/select",
+    summary="切换后端模式",
+    description="切换后端（如 auto/virtual）并可传入虚拟后端配置。",
+    tags=["backend"],
+)
 async def backend_select(payload: dict | None = None):
     body = payload or {}
     mode = str(body.get("mode") or "auto")
@@ -906,7 +1048,12 @@ async def backend_select(payload: dict | None = None):
     return await backend_status()
 
 
-@app.get("/api/styles")
+@app.get(
+    "/api/styles",
+    summary="读取风格预设",
+    description="返回内置风格列表（名称、描述、虚拟配置、调优提示）。",
+    tags=["style"],
+)
 async def styles():
     items = []
     for sid, v in STYLE_PRESETS.items():
@@ -914,7 +1061,12 @@ async def styles():
     return {"ok": True, "styles": items}
 
 
-@app.post("/api/styles/virtual_preview")
+@app.post(
+    "/api/styles/virtual_preview",
+    summary="风格虚拟预览",
+    description="在虚拟后端按 style 配置执行一次采样并给出评估结果。",
+    tags=["style"],
+)
 async def styles_virtual_preview(payload: dict | None = None):
     body = payload or {}
     style_id = str(body.get("style_id") or "natural_chat")
@@ -928,7 +1080,12 @@ async def styles_virtual_preview(payload: dict | None = None):
     return {"ok": bool(result.get("ok")), "style": {"id": style_id, "name": preset.get("name")}, "preview": result, "evaluation": evaluation}
 
 
-@app.post("/api/styles/auto_tune")
+@app.post(
+    "/api/styles/auto_tune",
+    summary="风格自动调优（虚拟）",
+    description="基于 style 目标执行多轮自动调优（虚拟后端），返回 history 与 final_config。",
+    tags=["style"],
+)
 async def styles_auto_tune(payload: dict | None = None):
     body = payload or {}
     style_id = str(body.get("style_id") or "natural_chat")
@@ -975,7 +1132,12 @@ async def styles_auto_tune(payload: dict | None = None):
     }
 
 
-@app.post("/api/styles/auto_tune_by_prompt")
+@app.post(
+    "/api/styles/auto_tune_by_prompt",
+    summary="按 Prompt 自动选择风格并调优（虚拟）",
+    description="先解析 prompt 为 style_id，再执行虚拟自动调优。",
+    tags=["style"],
+)
 async def styles_auto_tune_by_prompt(payload: dict | None = None):
     body = payload or {}
     prompt = str(body.get("prompt") or "")
@@ -995,7 +1157,15 @@ async def styles_auto_tune_by_prompt(payload: dict | None = None):
     return res
 
 
-@app.post("/api/audio/ab_judge")
+@app.post(
+    "/api/audio/ab_judge",
+    summary="A/B 听感评测",
+    description=(
+        "输入 prompt 与前后音频（base64），调用 LLM 判断 before/after/tie，"
+        "返回 winner/confidence/reason/scores。"
+    ),
+    tags=["audio"],
+)
 async def audio_ab_judge(payload: dict | None = None):
     body = payload or {}
     request_id = str(body.get("request_id") or uuid.uuid4().hex)
@@ -1165,7 +1335,12 @@ def _next_mic_profile(profile: dict, style_id: str, projected: dict) -> dict:
     return out
 
 
-@app.post("/api/hardware/mic_auto_tune")
+@app.post(
+    "/api/hardware/mic_auto_tune",
+    summary="真实麦克风自动调优",
+    description="基于真实麦克风采样循环调优 profile，返回 history/evaluation。",
+    tags=["hardware"],
+)
 async def hardware_mic_auto_tune(payload: dict | None = None):
     body = payload or {}
     style_id = str(body.get("style_id") or "natural_chat")
@@ -1214,7 +1389,12 @@ async def hardware_mic_auto_tune(payload: dict | None = None):
     }
 
 
-@app.post("/api/hardware/mic_auto_tune_by_prompt")
+@app.post(
+    "/api/hardware/mic_auto_tune_by_prompt",
+    summary="按 Prompt 真实麦克风自动调优",
+    description="先解析 prompt 为 style_id，再执行真实麦克风自动调优。",
+    tags=["hardware"],
+)
 async def hardware_mic_auto_tune_by_prompt(payload: dict | None = None):
     body = payload or {}
     prompt = str(body.get("prompt") or "")
@@ -1236,7 +1416,12 @@ async def hardware_mic_auto_tune_by_prompt(payload: dict | None = None):
     return res
 
 
-@app.post("/api/hardware/mic_auto_tune_from_wav")
+@app.post(
+    "/api/hardware/mic_auto_tune_from_wav",
+    summary="从 WAV 文件自动调优",
+    description="读取 wav_path 并模拟麦克风特征，执行自动调优流程。",
+    tags=["hardware"],
+)
 async def hardware_mic_auto_tune_from_wav(payload: dict | None = None):
     body = payload or {}
     style_id = str(body.get("style_id") or "natural_chat")
@@ -1285,7 +1470,12 @@ async def hardware_mic_auto_tune_from_wav(payload: dict | None = None):
     }
 
 
-@app.post("/api/hardware/mic_auto_tune_from_wav_by_prompt")
+@app.post(
+    "/api/hardware/mic_auto_tune_from_wav_by_prompt",
+    summary="按 Prompt 从 WAV 自动调优",
+    description="先解析 prompt 为 style_id，再对 wav_path 执行自动调优流程。",
+    tags=["hardware"],
+)
 async def hardware_mic_auto_tune_from_wav_by_prompt(payload: dict | None = None):
     body = payload or {}
     prompt = str(body.get("prompt") or "")
@@ -1307,12 +1497,22 @@ async def hardware_mic_auto_tune_from_wav_by_prompt(payload: dict | None = None)
     return res
 
 
-@app.get("/api/hardware/live_control")
+@app.get(
+    "/api/hardware/live_control",
+    summary="读取实时控制状态",
+    description="读取直播实时控制任务状态（running/style_id/interval）。",
+    tags=["live_control"],
+)
 async def live_control_status():
     return {"ok": True, **_state.get("live_control", {"running": False})}
 
 
-@app.post("/api/hardware/live_control/start")
+@app.post(
+    "/api/hardware/live_control/start",
+    summary="启动实时控制",
+    description="启动实时控制任务（按 interval 周期执行），可指定 style_id。",
+    tags=["live_control"],
+)
 async def live_control_start(payload: dict | None = None):
     body = payload or {}
     live = _state.setdefault("live_control", {"running": False, "style_id": "natural_chat", "interval": 2.0})
@@ -1325,7 +1525,12 @@ async def live_control_start(payload: dict | None = None):
     return {"ok": True, **live}
 
 
-@app.post("/api/hardware/live_control/stop")
+@app.post(
+    "/api/hardware/live_control/stop",
+    summary="停止实时控制",
+    description="停止实时控制任务。",
+    tags=["live_control"],
+)
 async def live_control_stop():
     live = _state.setdefault("live_control", {"running": False, "style_id": "natural_chat", "interval": 2.0})
     live["running"] = False
