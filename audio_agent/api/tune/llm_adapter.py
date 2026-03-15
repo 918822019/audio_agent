@@ -256,15 +256,16 @@ def llm_ab_judge_audio_pair(
 
     started = time.perf_counter()
     headers = {"Content-Type": "application/json", "Authorization": f"Bearer {api_key}"}
+    user_prompt = _ab_judge_user_prompt(prompt)
 
-    payload = {
+    payload_messages_audio_url = {
         "model": model_name,
         "messages": [
             {"role": "system", "content": _ab_judge_system_prompt()},
             {
                 "role": "user",
                 "content": [
-                    {"type": "text", "text": _ab_judge_user_prompt(prompt)},
+                    {"type": "text", "text": user_prompt},
                     {"type": "audio_url", "audio_url": {"url": f"data:{mime_type};base64,{before_audio_base64}"}},
                     {"type": "audio_url", "audio_url": {"url": f"data:{mime_type};base64,{after_audio_base64}"}},
                 ],
@@ -274,64 +275,124 @@ def llm_ab_judge_audio_pair(
         "max_tokens": 800,
     }
 
-    response_text = ""
-    try:
-        req = urllib.request.Request(
-            api_url,
-            data=json.dumps(payload, ensure_ascii=False).encode("utf-8"),
-            headers=headers,
-            method="POST",
+    payload_messages_input_audio = {
+        "model": model_name,
+        "messages": [
+            {"role": "system", "content": _ab_judge_system_prompt()},
+            {
+                "role": "user",
+                "content": [
+                    {"type": "text", "text": user_prompt},
+                    {"type": "input_audio", "input_audio": {"data": before_audio_base64, "format": mime_type.split("/")[-1]}},
+                    {"type": "input_audio", "input_audio": {"data": after_audio_base64, "format": mime_type.split("/")[-1]}},
+                ],
+            },
+        ],
+        "temperature": 0.2,
+        "max_tokens": 800,
+    }
+
+    payload_chat_completions = {
+        "model": model_name,
+        "messages": [
+            {"role": "system", "content": _ab_judge_system_prompt()},
+            {
+                "role": "user",
+                "content": [
+                    {"type": "text", "text": user_prompt},
+                    {"type": "input_audio", "input_audio": {"data": before_audio_base64, "format": mime_type.split("/")[-1]}},
+                    {"type": "input_audio", "input_audio": {"data": after_audio_base64, "format": mime_type.split("/")[-1]}},
+                ],
+            },
+        ],
+        "temperature": 0.2,
+        "max_tokens": 800,
+    }
+
+    candidate_calls: list[tuple[str, dict[str, Any], str]] = [
+        (api_url, payload_messages_audio_url, "messages.audio_url"),
+        (api_url, payload_messages_input_audio, "messages.input_audio"),
+    ]
+    if "/v1/messages" in api_url:
+        candidate_calls.append(
+            (api_url.replace("/v1/messages", "/v1/chat/completions"), payload_chat_completions, "chat_completions.input_audio")
         )
-        with urllib.request.urlopen(req, timeout=timeout) as resp:
-            response_text = resp.read().decode("utf-8", errors="replace")
+    elif "/v1/chat/completions" not in api_url:
+        candidate_calls.append(
+            (api_url.rstrip("/") + "/v1/chat/completions", payload_chat_completions, "chat_completions.input_audio")
+        )
 
-        content = extract_llm_message_content(response_text)
-        parsed = parse_llm_json_object(content)
+    last_http_err: str | None = None
+    response_text = ""
 
-        winner = str(parsed.get("winner") or "").strip().lower()
-        if winner not in {"before", "after", "tie"}:
-            raise ValueError("ab_judge_invalid_winner")
-
+    for call_url, payload, call_tag in candidate_calls:
         try:
-            confidence = float(parsed.get("confidence", 0.0))
-        except Exception:
-            confidence = 0.0
-        confidence = max(0.0, min(1.0, confidence))
+            req = urllib.request.Request(
+                call_url,
+                data=json.dumps(payload, ensure_ascii=False).encode("utf-8"),
+                headers=headers,
+                method="POST",
+            )
+            with urllib.request.urlopen(req, timeout=timeout) as resp:
+                response_text = resp.read().decode("utf-8", errors="replace")
 
-        reason = _sanitize_thought_short(str(parsed.get("reason") or ""), max_len=240)
+            content = extract_llm_message_content(response_text)
+            parsed = parse_llm_json_object(content)
 
-        scores = parsed.get("scores")
-        if not isinstance(scores, dict):
-            scores = {}
-        try:
-            before_score = float(scores.get("before", 0.0))
-        except Exception:
-            before_score = 0.0
-        try:
-            after_score = float(scores.get("after", 0.0))
-        except Exception:
-            after_score = 0.0
-        before_score = max(0.0, min(1.0, before_score))
-        after_score = max(0.0, min(1.0, after_score))
+            winner = str(parsed.get("winner") or "").strip().lower()
+            if winner not in {"before", "after", "tie"}:
+                raise ValueError("ab_judge_invalid_winner")
 
-        return {
-            "winner": winner,
-            "confidence": round(confidence, 4),
-            "reason": reason,
-            "scores": {"before": round(before_score, 4), "after": round(after_score, 4)},
-            "elapsed_ms": round((time.perf_counter() - started) * 1000.0, 2),
-            "model": model_name,
-            "api_url": api_url,
-        }
-    except urllib.error.HTTPError as exc:
-        raise RuntimeError(f"ab_judge_http_error:{exc}") from exc
-    except urllib.error.URLError as exc:
-        raise RuntimeError(f"ab_judge_network_error:{exc}") from exc
-    except ValueError as exc:
-        preview = re.sub(r"\s+", " ", str(response_text or "")).strip()[:280] or "<empty>"
-        raise RuntimeError(f"ab_judge_parse_failed:{exc};preview={preview}") from exc
-    except Exception as exc:
-        raise RuntimeError(f"ab_judge_exception:{exc}") from exc
+            try:
+                confidence = float(parsed.get("confidence", 0.0))
+            except Exception:
+                confidence = 0.0
+            confidence = max(0.0, min(1.0, confidence))
+
+            reason = _sanitize_thought_short(str(parsed.get("reason") or ""), max_len=240)
+
+            scores = parsed.get("scores")
+            if not isinstance(scores, dict):
+                scores = {}
+            try:
+                before_score = float(scores.get("before", 0.0))
+            except Exception:
+                before_score = 0.0
+            try:
+                after_score = float(scores.get("after", 0.0))
+            except Exception:
+                after_score = 0.0
+            before_score = max(0.0, min(1.0, before_score))
+            after_score = max(0.0, min(1.0, after_score))
+
+            return {
+                "winner": winner,
+                "confidence": round(confidence, 4),
+                "reason": reason,
+                "scores": {"before": round(before_score, 4), "after": round(after_score, 4)},
+                "elapsed_ms": round((time.perf_counter() - started) * 1000.0, 2),
+                "model": model_name,
+                "api_url": call_url,
+                "request_shape": call_tag,
+            }
+        except urllib.error.HTTPError as exc:
+            body = ""
+            try:
+                body = exc.read().decode("utf-8", errors="replace")
+            except Exception:
+                body = ""
+            preview = re.sub(r"\s+", " ", body).strip()[:280] if body else ""
+            last_http_err = f"{exc};shape={call_tag};url={call_url};body={preview}"
+            continue
+        except urllib.error.URLError as exc:
+            raise RuntimeError(f"ab_judge_network_error:{exc}") from exc
+        except ValueError as exc:
+            preview = re.sub(r"\s+", " ", str(response_text or "")).strip()[:280] or "<empty>"
+            raise RuntimeError(f"ab_judge_parse_failed:{exc};preview={preview}") from exc
+        except Exception as exc:
+            raise RuntimeError(f"ab_judge_exception:{exc}") from exc
+
+    raise RuntimeError(f"ab_judge_http_error:{last_http_err or 'unknown_http_error'}")
 
 
 def llm_parse_prompt(
