@@ -1,0 +1,111 @@
+from __future__ import annotations
+
+from typing import Any
+import base64
+
+
+def build_agent_response(
+    *,
+    request_id: str,
+    trace_id: str,
+    requested_mode: str,
+    resolved_mode: str,
+    use_llm: bool,
+    request_api_key: str,
+    prompt_text: str,
+    parsed_prompt: dict[str, Any],
+    style_id: str,
+    target_center_db: float,
+    steps: int,
+    step_min_ms: int,
+    total_elapsed_ms: float,
+    best_score: float | None,
+    best_step: int | None,
+    stop_reason: str | None,
+    agent_debug: dict[str, Any] | None,
+    history: list[dict[str, Any]],
+    actions: list[dict[str, Any]],
+    tuning_profile: dict[str, Any],
+    features: dict[str, Any],
+    evaluation: dict[str, Any],
+    auto_judge: dict[str, Any] | None,
+    output_wav_bytes: bytes,
+) -> dict[str, Any]:
+    """
+    构建 /api/audio/tune 的 Agent 模式响应（统一结构）。
+    """
+    return {
+        "ok": True,
+        "request_id": request_id,
+        "trace_id": trace_id,
+        "mode": "agent",
+        "style_id": style_id,
+        "target_center_db": target_center_db,
+        "max_steps": steps,
+        "min_step_ms": step_min_ms,
+        "total_elapsed_ms": round(float(total_elapsed_ms), 2),
+        "best_score": round(float(best_score), 4) if isinstance(best_score, (int, float)) else None,
+        "best_step": int(best_step) if isinstance(best_step, int) else None,
+        "stop_reason": str(stop_reason) if isinstance(stop_reason, str) else None,
+        "agent_debug": {
+            "pipeline": "llm_plus_numeric_guarded",
+            "actual_steps": len(history),
+            "max_steps": steps,
+            "stop_reason": str(stop_reason) if isinstance(stop_reason, str) else None,
+            "total_elapsed_ms": round(float(total_elapsed_ms), 2),
+            "llm_invalid_count": int((agent_debug or {}).get("llm_invalid_count", 0)),
+            "forced_numeric_count": int((agent_debug or {}).get("forced_numeric_count", 0)),
+            "llm_cooldown_left": int((agent_debug or {}).get("llm_cooldown_left", 0)),
+        },
+        "prompt": {
+            "text": prompt_text,
+            "parsed_style_id": style_id,
+            "reason": parsed_prompt.get("reason"),
+            "confidence": parsed_prompt.get("confidence"),
+            "llm_trace": parsed_prompt.get("llm_trace") or [],
+        },
+        "request": {
+            "requested_mode": requested_mode,
+            "resolved_mode": resolved_mode,
+            "use_llm": use_llm,
+            "request_api_key": bool(request_api_key),
+            "prompt_empty": (len(prompt_text) == 0),
+            "prompt_len": len(prompt_text),
+        },
+        "history": history,
+        "actions": actions,
+        "tuning_profile": tuning_profile,
+        "features": features,
+        "evaluation": evaluation,
+        "auto_judge": auto_judge or {},
+        "audio_base64": base64.b64encode(output_wav_bytes).decode("ascii"),
+    }
+
+
+def build_direct_fallback_response(
+    *,
+    request_id: str,
+    trace_id: str,
+    requested_mode: str,
+    fallback_reason: str,
+    features: dict[str, Any],
+    output_wav_bytes: bytes,
+) -> dict[str, Any]:
+    """
+    构建 /api/audio/tune 的 Direct 回退模式响应（统一结构）。
+    """
+    return {
+        "ok": True,
+        "request_id": request_id,
+        "trace_id": trace_id,
+        "mode": "direct",
+        "fallback": True,
+        "fallback_reason": fallback_reason,
+        "request": {
+            "requested_mode": requested_mode,
+            "resolved_mode": "direct",
+        },
+        "features": features,
+        "evaluation": {"fit": "warn", "message": "direct 模式无迭代"},
+        "audio_base64": base64.b64encode(output_wav_bytes).decode("ascii"),
+    }
