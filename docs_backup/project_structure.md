@@ -46,11 +46,12 @@
 建议阅读顺序：
 
 1. `getting-started.md`
-2. `docs_and_examples_guide.md`
-3. `agent_architecture.md`
-4. 主题文档（hardware/analysis/decision/audio_tune）
-5. 契约文档（event_schema/error_codes）
-6. 计划文档（plan 系列）
+2. `agent_architecture.md`
+3. 主题文档（hardware/analysis/decision/audio_tune）
+4. 契约文档（event_schema/error_codes）
+5. 计划文档（plan_completed / plan_pending）
+
+> 详细导航分流与文档分层约定见 [docs/index.md](index.md)。
 
 ### `docs_sphinx/`（API 文档路线）
 
@@ -80,7 +81,7 @@
 
 ## 7. 当前优化方向（文档与示例）
 
-1. 入口继续收敛：README 只保留主路径  
-2. 文档去重：避免在多个文档重复同一说明  
-3. 示例分层：默认示例少而精，专项示例归档  
-4. 导航统一：优先通过 `docs_and_examples_guide.md` 找目标内容
+1. 入口继续收敛：README 只保留主路径
+2. 文档去重：避免在多个文档重复同一说明
+3. 示例分层：默认示例少而精，专项示例归档至 `examples/legacy/`
+4. 导航统一：通过 `docs/index.md` 找目标内容

@@ -85,3 +85,51 @@ Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass
 - 输入可能是静音
 - PCM 范围是否在 `[-1.0, 1.0]`
 - `samplerate` 与真实流参数是否一致
+
+---
+
+## Windows 部署
+
+本文节合并自 `windows-deployment.md`，包含在 Windows 上的快速部署与排障要点。
+
+### 前置要求
+
+- Windows 10/11（建议 64 位）
+- Python 3.10+（建议 3.10~3.12）
+- 可用麦克风设备
+
+建议先确认：
+
+```powershell
+python --version
+pip --version
+```
+
+### 获取代码并创建虚拟环境（PowerShell）
+
+```powershell
+python -m venv .venv
+.\.venv\Scripts\Activate.ps1
+python -m pip install --upgrade pip
+python -m pip install -r requirements.txt
+```
+
+如果企业环境限制脚本执行，可临时放开当前会话：
+
+```powershell
+Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass
+```
+
+### 启动 API + 前端控制台
+
+```powershell
+uvicorn audio_agent.api.server:app --host 127.0.0.1 --port 9000
+```
+
+浏览器打开：http://127.0.0.1:9000/
+
+### 常见问题与排障（摘录）
+
+- 打不开麦克风：检查隐私设置并关闭占用应用
+- `ModuleNotFoundError: audio_agent`：设置 `PYTHONPATH`，确保在项目根目录运行
+- 9000 端口冲突：查看占用 PID 或换端口
