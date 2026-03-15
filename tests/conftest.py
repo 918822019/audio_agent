@@ -4,6 +4,7 @@ import wave
 from pathlib import Path
 
 import numpy as np
+import pytest
 
 # 将项目根目录加入 sys.path，确保 tests/ 下用例可导入 package `audio_agent`
 ROOT = Path(__file__).resolve().parents[1]
@@ -28,3 +29,39 @@ def make_test_wav_bytes(
         wf.setframerate(samplerate)
         wf.writeframes(pcm.tobytes())
     return buf.getvalue()
+
+
+def _auto_markers_for_path(path_str: str) -> set[str]:
+    p = path_str.lower()
+    marks = set()
+
+    # 维度一：测试层级
+    if "contract" in p or "snapshot" in p:
+        marks.add("contract")
+    elif "integration" in p or "_smoke" in p or "ws_" in p:
+        marks.add("integration")
+    else:
+        marks.add("unit")
+
+    # 维度二：领域标签
+    if "audio_tune" in p or "tune_" in p:
+        marks.add("tune")
+    if "decision" in p:
+        marks.add("decision")
+    if "hardware" in p or "backend" in p or "mic_" in p:
+        marks.add("hardware")
+    if "api" in p or "server" in p or "ws_" in p:
+        marks.add("api")
+    if "events" in p:
+        marks.add("events")
+    if "style_" in p:
+        marks.add("style")
+
+    return marks
+
+
+def pytest_collection_modifyitems(config, items):
+    for item in items:
+        p = str(item.fspath)
+        for m in _auto_markers_for_path(p):
+            item.add_marker(getattr(pytest.mark, m))

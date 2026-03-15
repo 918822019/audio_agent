@@ -1,102 +1,71 @@
-# audio_agent
+# Tests 分层说明（P1-2）
 
-一个用于音频分析、硬件调试、决策执行与自动调优的项目，包含：
+本目录按“**逻辑分层 + marker**”组织与运行，不强制立即移动所有文件路径，先保证可执行分层，再逐步物理归档。
 
-- 硬件抽象层（多后端）
-- 信号分析层（FFT/动态范围/延迟/指标）
-- 决策引擎（规则/策略/执行治理）
-- API 服务与前端控制台
-- 文档与示例脚本
-- 辅助代理与实验脚本（fandai 等）
+## 1. 分层定义
 
----
+- **unit**
+  - 纯函数/模块级测试
+  - 尽量不依赖外部网络、真实硬件、全局状态
+- **integration**
+  - 跨模块链路测试（例如 API + orchestrator + adapter）
+  - 可使用 TestClient / monkeypatch
+- **contract**
+  - 对外结构契约测试（字段稳定、错误结构稳定、快照语义）
 
-## 快速开始
+## 2. 领域标签
 
-安装依赖：
+- `api`：接口层
+- `decision`：决策层
+- `tune`：调优链路
+- `hardware`：硬件后端
+- `events`：事件/ws
+- `style`：风格相关
 
+## 3. 自动打标规则
+
+在 `tests/conftest.py` 中通过 `pytest_collection_modifyitems` 自动按文件名打 marker（避免手工逐条加装饰器）：
+
+- 文件名包含 `contract`/`snapshot` -> `contract`
+- 文件名包含 `integration`/`_smoke`/`ws_` -> `integration`
+- 其余默认 `unit`
+- 同时按路径追加领域标签（`api/decision/tune/hardware/events/style`）
+
+## 4. 常用运行方式
+
+### 4.1 全量
 ```bash
-pip install -r requirements.txt
+pytest -q
 ```
 
-启动后端：
-
+### 4.2 仅 unit
 ```bash
-uvicorn audio_agent.api.server:app --host 127.0.0.1 --port 9000
+pytest -q -m unit
 ```
 
-访问前端：
+### 4.3 仅 integration
+```bash
+pytest -q -m integration
+```
 
-- http://127.0.0.1:9000/
+### 4.4 仅 contract
+```bash
+pytest -q -m contract
+```
 
----
+### 4.5 组合筛选
+```bash
+pytest -q -m "tune and unit"
+pytest -q -m "api and contract"
+pytest -q -m "decision and not integration"
+```
 
-## 当前阶段状态（里程碑摘要）
+## 5. 逐步重组建议（下一步）
 
-- **Phase 1：已完成**
-  - 事件模型统一、request_id/trace_id 贯通、统一错误结构落地
-- **Phase 2：收尾中**
-  - `audio_tune` 已模块化拆分，异常治理完成，待补部分模块级单测
-- **Phase 3：已完成（P3-1/P3-2/P3-3）**
-  - 已新增 `ContextAwarePolicy`（cooldown / capabilities 过滤 / 冲突消解）
-  - 已支持通过环境变量灰度切换策略（`DECISION_POLICY`）
-  - 已完成 history 语义统一（`timestamp/request_id/trace_id/status/latency_ms`）
-- **Phase 4：进行中（核心回归护栏已补强）**
-  - 已覆盖执行链路：幂等/重试/熔断打开与恢复
-  - 已新增 API 契约快照测试（execute/audio_tune/audit 稳定字段）
-  - 待补：audio_tune 非 JSON 回退边界补强
-- **Phase 2.5：计划中**
-  - 调音精度优化（多目标评分、自适应步长、最佳步回滚等）
-
-详细计划见：`docs/agent_architecture_and_plan.md`
-
----
-
-## 根目录结构（已归类）
-
-详细见：`docs/project_structure.md`
-
-核心目录：
-
-- `audio_agent/`：主业务代码（analysis / decision / hardware / api / app / mcp）
-- `frontend/`：前端页面与脚本
-- `tests/`：测试用例
-- `examples/`：示例脚本
-- `docs/`：MkDocs 文档
-- `docs_sphinx/`：Sphinx 文档
-
-辅助与工具：
-
-- `fandai/`：代理与模型接入相关脚本（独立工具性质）
-- `.github/`：CI 工作流
-- `.idea/`、`.vscode/`：IDE 配置
-
-根级脚本文件：
-
-- `analyze.py`：音频对比调用脚本（独立脚本）
-- `test.py`：接口试验脚本（独立脚本）
-
----
-
-## 文档入口
-
-- 快速开始：`docs/getting-started.md`
-- 架构说明：`docs/agent_architecture.md`
-- 架构与阶段计划：`docs/agent_architecture_and_plan.md`
-- 分析层：`docs/analysis.md`
-- 硬件层：`docs/hardware.md`
-- 决策层：`docs/decision.md`
-- 事件模型：`docs/event_schema.md`
-- 错误码：`docs/error_codes.md`
-- 音频调优接口：`docs/audio_tune.md`
-- 项目结构归类：`docs/project_structure.md`
-
----
-
-## 说明
-
-本次仅做“归类与说明整理”，不移动现有文件路径，避免影响：
-
-- import 路径
-- 测试与 CI
-- 外部脚本调用
+1. 新建物理目录：
+   - `tests/unit/`
+   - `tests/integration/`
+   - `tests/contract/`
+2. 每次只迁移一小批文件并保持 CI 绿灯。
+3. 对慢测试补 `slow` marker（后续可加到 `pytest.ini`）。
+4. 通用构造器持续沉淀到 `tests/conftest.py` 或 `tests/helpers/`。
