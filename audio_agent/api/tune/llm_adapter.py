@@ -10,9 +10,22 @@ import time
 import urllib.error
 import urllib.request
 
+"""llm_adapter: 解析 LLM 返回并驱动调音 Agent 的辅助函数集合。
+
+包含：
+- 环境变量加载（.env）
+- 从文本提取 JSON（首个/最后一个）
+- 将 LLM 返回解析为结构化 profile 或工具调用
+- 简单的 A/B 音频判定接口包装
+"""
+
 
 def maybe_load_env_file() -> None:
-    """尽力加载项目根目录附近的 .env 到进程环境。"""
+    """尝试在当前文件路径向上查找 `.env` 并加载到 `os.environ`。
+
+    只在未设置常用密钥（如 `LLM_API_KEY` 或 `OPENAI_API_KEY`）时生效。
+    该函数尽量容错，任何异常都以静默方式忽略。
+    """
     if os.environ.get("LLM_API_KEY") or os.environ.get("OPENAI_API_KEY"):
         return
     try:
@@ -38,6 +51,12 @@ def maybe_load_env_file() -> None:
 
 
 def extract_first_json_object(text: str) -> str | None:
+    """从给定文本中定位并返回第一个完整的 JSON 对象字符串。
+
+    支持跳过字符串内的花括号，正确处理转义。
+    返回匹配到的子串或 `None`。
+    """
+
     depth = 0
     start = -1
     in_string = False
@@ -72,6 +91,12 @@ def extract_first_json_object(text: str) -> str | None:
 
 
 def extract_last_json_object(text: str) -> str | None:
+    """从文本末尾向前搜索最后一个完整的 JSON 对象并返回其字符串。
+
+    此实现会尝试解析候选字符串以确认它是合法的 JSON 对象。
+    返回匹配到的子串或 `None`。
+    """
+
     depth = 0
     end = -1
     in_string = False
@@ -98,12 +123,20 @@ def extract_last_json_object(text: str) -> str | None:
 
 
 def parse_llm_json_object(content: str) -> dict[str, Any]:
+    """尝试从 LLM 返回的文本中解析出首个 JSON 对象并返回为 dict。
+
+    支持：直接 JSON、Markdown fenced JSON、文本中包含 JSON 子串的场景。
+    若无法解析到 dict，则抛出 `ValueError("llm_content_not_json_object")`。
+    """
+
     text = str(content or "").strip()
     if not text:
         raise ValueError("empty_llm_content")
 
     candidates: list[str] = [text]
-    fenced = re.findall(r"```(?:json)?\s*(.*?)```", text, flags=re.IGNORECASE | re.DOTALL)
+    fenced = re.findall(
+        r"```(?:json)?\s*(.*?)```", text, flags=re.IGNORECASE | re.DOTALL
+    )
     candidates.extend(seg.strip() for seg in fenced if seg and seg.strip())
 
     for candidate in candidates:
@@ -114,7 +147,9 @@ def parse_llm_json_object(content: str) -> dict[str, Any]:
         except Exception:
             pass
 
-        extracted = extract_first_json_object(candidate) or extract_last_json_object(candidate)
+        extracted = extract_first_json_object(candidate) or extract_last_json_object(
+            candidate
+        )
         if not extracted:
             continue
         try:
@@ -128,6 +163,11 @@ def parse_llm_json_object(content: str) -> dict[str, Any]:
 
 
 def parse_llm_profile_from_text(content: str) -> dict[str, Any] | None:
+    """从非结构化文本中基于别名表提取若干数值型 profile 字段。
+
+    返回包含提取字段的 dict（并带上简短 `thought`），若未匹配到数值则返回 `None`。
+    """
+
     text = str(content or "").strip()
     if not text:
         return None
@@ -135,9 +175,21 @@ def parse_llm_profile_from_text(content: str) -> dict[str, Any] | None:
     alias_map = {
         "gain_db": ["gain_db", "gain", "增益"],
         "compressor_ratio": ["compressor_ratio", "ratio", "压缩比"],
-        "compressor_threshold_db": ["compressor_threshold_db", "threshold_db", "threshold", "压缩阈值", "阈值"],
+        "compressor_threshold_db": [
+            "compressor_threshold_db",
+            "threshold_db",
+            "threshold",
+            "压缩阈值",
+            "阈值",
+        ],
         "eq_low_db": ["eq_low_db", "eq_low", "low_eq", "低频eq", "低频"],
-        "eq_presence_db": ["eq_presence_db", "presence", "presence_eq", "中高频", "存在感"],
+        "eq_presence_db": [
+            "eq_presence_db",
+            "presence",
+            "presence_eq",
+            "中高频",
+            "存在感",
+        ],
     }
 
     parsed: dict[str, Any] = {"thought": text[:400]}
@@ -146,7 +198,9 @@ def parse_llm_profile_from_text(content: str) -> dict[str, Any] | None:
     for key, aliases in alias_map.items():
         value: float | None = None
         for alias in aliases:
-            pattern = rf"(?:^|[\s,;，；]){re.escape(alias)}\s*[:=：]\s*(-?\d+(?:\.\d+)?)"
+            pattern = (
+                rf"(?:^|[\s,;，；]){re.escape(alias)}\s*[:=：]\s*(-?\d+(?:\.\d+)?)"
+            )
             match = re.search(pattern, text, flags=re.IGNORECASE)
             if match:
                 try:
@@ -164,7 +218,14 @@ def parse_llm_profile_from_text(content: str) -> dict[str, Any] | None:
 
 
 def _extract_json_from_html_pre(text: str) -> str | None:
-    m = re.search(r"<pre[^>]*>\s*(\{.*?\})\s*</pre>", text, flags=re.IGNORECASE | re.DOTALL)
+    """尝试从 HTML 文本中 `<pre>` 标签抽取出包裹的 JSON 对象字符串。
+
+    主要用于某些错误页面将 JSON 放在 `<pre>` 内的情况。
+    """
+
+    m = re.search(
+        r"<pre[^>]*>\s*(\{.*?\})\s*</pre>", text, flags=re.IGNORECASE | re.DOTALL
+    )
     if not m:
         return None
     candidate = m.group(1).strip()
@@ -178,6 +239,12 @@ def _extract_json_from_html_pre(text: str) -> str | None:
 
 
 def extract_llm_message_content(response_text: str) -> str:
+    """从完整的 HTTP 响应体中提取 LLM 实际输出文本。
+
+    支持多种响应形态：原始 JSON（含 `choices`）、`output_text` 字段，
+    或 HTML 包裹的 `<pre>{...}</pre>`。若无法识别为结构化返回，原样返回。
+    """
+
     text = str(response_text or "").strip()
     if not text:
         raise ValueError("empty_llm_http_body")
@@ -225,6 +292,13 @@ def extract_llm_message_content(response_text: str) -> str:
 
 
 def _sanitize_thought_short(text: str, max_len: int = 120) -> str:
+    """压缩并清理 LLM 返回的 `thought` 字段以便记录与展示。
+
+    - 将多空白归一为单空格
+    - 空内容替换为友好提示
+    - 超长时截断并加省略号
+    """
+
     s = re.sub(r"\s+", " ", str(text or "")).strip()
     if not s:
         return "LLM 已返回，但未提供有效推理。"
@@ -234,6 +308,7 @@ def _sanitize_thought_short(text: str, max_len: int = 120) -> str:
 
 
 def _ab_judge_system_prompt() -> str:
+    # 系统提示：用于告知 LLM 输出结构化 A/B 判定的约束
     return (
         "你是专业音频评测专家。你会收到用户目标 prompt、before 音频、after 音频。"
         "请严格比较哪个更符合目标，不允许输出 markdown。"
@@ -243,10 +318,13 @@ def _ab_judge_system_prompt() -> str:
 
 
 def _ab_judge_user_prompt(prompt: str) -> str:
+    # 简短的用户提示模板（优先将音频以多媒体方式发送给模型）
     return f"用户目标：{prompt}\n请比较 before 与 after 两段音频，返回严格 JSON。"
 
 
-def _ab_judge_user_prompt_text_fallback(prompt: str, before_meta: dict[str, Any], after_meta: dict[str, Any]) -> str:
+def _ab_judge_user_prompt_text_fallback(
+    prompt: str, before_meta: dict[str, Any], after_meta: dict[str, Any]
+) -> str:
     return (
         f"用户目标：{prompt}\n"
         "以下是两段音频的客观特征摘要，请据此判断谁更符合目标。\n"
@@ -258,6 +336,10 @@ def _ab_judge_user_prompt_text_fallback(prompt: str, before_meta: dict[str, Any]
 
 
 def _safe_audio_meta_from_base64(audio_b64: str) -> dict[str, Any]:
+    """从 base64 编码的 WAV 数据中读取基本客观特征（rms/peak/duration）。
+
+    对异常场景做容错，解析失败返回字段为 None 的占位字典。
+    """
     try:
         import base64
         import io
@@ -278,8 +360,12 @@ def _safe_audio_meta_from_base64(audio_b64: str) -> dict[str, Any]:
         rms = audioop.rms(pcm, sampwidth)
         peak = audioop.max(pcm, sampwidth)
         max_val = float((1 << (8 * sampwidth - 1)) - 1)
-        rms_db = 20.0 * (0.0 if rms <= 0 else __import__("math").log10(max(rms / max_val, 1e-12)))
-        peak_db = 20.0 * (0.0 if peak <= 0 else __import__("math").log10(max(peak / max_val, 1e-12)))
+        rms_db = 20.0 * (
+            0.0 if rms <= 0 else __import__("math").log10(max(rms / max_val, 1e-12))
+        )
+        peak_db = 20.0 * (
+            0.0 if peak <= 0 else __import__("math").log10(max(peak / max_val, 1e-12))
+        )
 
         duration_s = float(nframes) / float(fr) if fr > 0 else 0.0
         return {
@@ -289,7 +375,12 @@ def _safe_audio_meta_from_base64(audio_b64: str) -> dict[str, Any]:
             "peak_dbfs": round(float(peak_db), 3),
         }
     except Exception:
-        return {"duration_s": None, "samplerate": None, "rms_dbfs": None, "peak_dbfs": None}
+        return {
+            "duration_s": None,
+            "samplerate": None,
+            "rms_dbfs": None,
+            "peak_dbfs": None,
+        }
 
 
 def llm_ab_judge_audio_pair(
@@ -300,7 +391,12 @@ def llm_ab_judge_audio_pair(
     mime_type: str = "audio/wav",
     api_key_override: str | None = None,
 ) -> dict[str, Any]:
-    """P2.6-2：调用 Gemini 2.5 Pro 对比 before/after 音频并输出结构化判断。"""
+    """调用外部 LLM（或本地 model service）对比两段音频，返回结构化判定结果。
+
+    本函数会尝试多种调用形态（messages+audio_url / input_audio / text-only fallback），
+    并对常见的 HTTP/解析错误做容错回退或最终抛出明确异常。
+    返回 dict：包含 `winner`/`confidence`/`scores`/`reason` 等字段。
+    """
     maybe_load_env_file()
     model_name = (
         os.environ.get("AB_JUDGE_MODEL")
@@ -313,14 +409,19 @@ def llm_ab_judge_audio_pair(
         or os.environ.get("OPENAI_API_KEY")
         or os.environ.get("LLM_API_KEY")
     )
-    api_url = os.environ.get("AB_JUDGE_API_URL", "https://modelservice.jdcloud.com/v1/messages")
+    api_url = os.environ.get(
+        "AB_JUDGE_API_URL", "https://modelservice.jdcloud.com/v1/messages"
+    )
     timeout = int(os.environ.get("AB_JUDGE_TIMEOUT", "120"))
 
     if not api_key:
         raise RuntimeError("ab_judge_missing_api_key")
     if not str(prompt or "").strip():
         raise ValueError("ab_judge_empty_prompt")
-    if not str(before_audio_base64 or "").strip() or not str(after_audio_base64 or "").strip():
+    if (
+        not str(before_audio_base64 or "").strip()
+        or not str(after_audio_base64 or "").strip()
+    ):
         raise ValueError("ab_judge_empty_audio")
 
     started = time.perf_counter()
@@ -329,7 +430,9 @@ def llm_ab_judge_audio_pair(
 
     before_meta = _safe_audio_meta_from_base64(before_audio_base64)
     after_meta = _safe_audio_meta_from_base64(after_audio_base64)
-    user_prompt_text_fallback = _ab_judge_user_prompt_text_fallback(prompt, before_meta, after_meta)
+    user_prompt_text_fallback = _ab_judge_user_prompt_text_fallback(
+        prompt, before_meta, after_meta
+    )
 
     payload_messages_audio_url = {
         "model": model_name,
@@ -339,8 +442,18 @@ def llm_ab_judge_audio_pair(
                 "role": "user",
                 "content": [
                     {"type": "text", "text": user_prompt},
-                    {"type": "audio_url", "audio_url": {"url": f"data:{mime_type};base64,{before_audio_base64}"}},
-                    {"type": "audio_url", "audio_url": {"url": f"data:{mime_type};base64,{after_audio_base64}"}},
+                    {
+                        "type": "audio_url",
+                        "audio_url": {
+                            "url": f"data:{mime_type};base64,{before_audio_base64}"
+                        },
+                    },
+                    {
+                        "type": "audio_url",
+                        "audio_url": {
+                            "url": f"data:{mime_type};base64,{after_audio_base64}"
+                        },
+                    },
                 ],
             },
         ],
@@ -356,8 +469,20 @@ def llm_ab_judge_audio_pair(
                 "role": "user",
                 "content": [
                     {"type": "text", "text": user_prompt},
-                    {"type": "input_audio", "input_audio": {"data": before_audio_base64, "format": mime_type.split("/")[-1]}},
-                    {"type": "input_audio", "input_audio": {"data": after_audio_base64, "format": mime_type.split("/")[-1]}},
+                    {
+                        "type": "input_audio",
+                        "input_audio": {
+                            "data": before_audio_base64,
+                            "format": mime_type.split("/")[-1],
+                        },
+                    },
+                    {
+                        "type": "input_audio",
+                        "input_audio": {
+                            "data": after_audio_base64,
+                            "format": mime_type.split("/")[-1],
+                        },
+                    },
                 ],
             },
         ],
@@ -373,8 +498,20 @@ def llm_ab_judge_audio_pair(
                 "role": "user",
                 "content": [
                     {"type": "text", "text": user_prompt},
-                    {"type": "input_audio", "input_audio": {"data": before_audio_base64, "format": mime_type.split("/")[-1]}},
-                    {"type": "input_audio", "input_audio": {"data": after_audio_base64, "format": mime_type.split("/")[-1]}},
+                    {
+                        "type": "input_audio",
+                        "input_audio": {
+                            "data": before_audio_base64,
+                            "format": mime_type.split("/")[-1],
+                        },
+                    },
+                    {
+                        "type": "input_audio",
+                        "input_audio": {
+                            "data": after_audio_base64,
+                            "format": mime_type.split("/")[-1],
+                        },
+                    },
                 ],
             },
         ],
@@ -398,15 +535,25 @@ def llm_ab_judge_audio_pair(
     ]
     if "/v1/messages" in api_url:
         cc_url = api_url.replace("/v1/messages", "/v1/chat/completions")
-        candidate_calls.append((cc_url, payload_chat_completions, "chat_completions.input_audio"))
-        candidate_calls.append((cc_url, payload_text_only, "chat_completions.text_only_meta"))
+        candidate_calls.append(
+            (cc_url, payload_chat_completions, "chat_completions.input_audio")
+        )
+        candidate_calls.append(
+            (cc_url, payload_text_only, "chat_completions.text_only_meta")
+        )
     else:
         if "/v1/chat/completions" not in api_url:
             cc_url = api_url.rstrip("/") + "/v1/chat/completions"
-            candidate_calls.append((cc_url, payload_chat_completions, "chat_completions.input_audio"))
-            candidate_calls.append((cc_url, payload_text_only, "chat_completions.text_only_meta"))
+            candidate_calls.append(
+                (cc_url, payload_chat_completions, "chat_completions.input_audio")
+            )
+            candidate_calls.append(
+                (cc_url, payload_text_only, "chat_completions.text_only_meta")
+            )
         else:
-            candidate_calls.append((api_url, payload_text_only, "chat_completions.text_only_meta"))
+            candidate_calls.append(
+                (api_url, payload_text_only, "chat_completions.text_only_meta")
+            )
 
     last_http_err: str | None = None
     response_text = ""
@@ -435,7 +582,9 @@ def llm_ab_judge_audio_pair(
                 confidence = 0.0
             confidence = max(0.0, min(1.0, confidence))
 
-            reason = _sanitize_thought_short(str(parsed.get("reason") or ""), max_len=240)
+            reason = _sanitize_thought_short(
+                str(parsed.get("reason") or ""), max_len=240
+            )
 
             scores = parsed.get("scores")
             if not isinstance(scores, dict):
@@ -455,7 +604,10 @@ def llm_ab_judge_audio_pair(
                 "winner": winner,
                 "confidence": round(confidence, 4),
                 "reason": reason,
-                "scores": {"before": round(before_score, 4), "after": round(after_score, 4)},
+                "scores": {
+                    "before": round(before_score, 4),
+                    "after": round(after_score, 4),
+                },
                 "elapsed_ms": round((time.perf_counter() - started) * 1000.0, 2),
                 "model": model_name,
                 "api_url": call_url,
@@ -477,8 +629,12 @@ def llm_ab_judge_audio_pair(
         except urllib.error.URLError as exc:
             raise RuntimeError(f"ab_judge_network_error:{exc}") from exc
         except ValueError as exc:
-            preview = re.sub(r"\s+", " ", str(response_text or "")).strip()[:280] or "<empty>"
-            raise RuntimeError(f"ab_judge_parse_failed:{exc};preview={preview}") from exc
+            preview = (
+                re.sub(r"\s+", " ", str(response_text or "")).strip()[:280] or "<empty>"
+            )
+            raise RuntimeError(
+                f"ab_judge_parse_failed:{exc};preview={preview}"
+            ) from exc
         except Exception as exc:
             raise RuntimeError(f"ab_judge_exception:{exc}") from exc
 
@@ -492,13 +648,21 @@ def llm_parse_prompt(
     style_fallback_fn,
     api_key_override: str | None = None,
 ) -> dict[str, Any]:
+    """请求 LLM 将用户 prompt 映射为内部 `style_id`。
+
+    若未提供 API Key，使用 `style_fallback_fn` 作为回退输出。
+    返回包含 `style_id`、`confidence`、`reason`、`llm_trace` 的字典。
+    """
+
     maybe_load_env_file()
     model_name = os.environ.get("LLM_MODEL", "gpt-4o-mini")
     if api_key_override is not None:
         api_key = str(api_key_override).strip()
     else:
         api_key = os.environ.get("OPENAI_API_KEY") or os.environ.get("LLM_API_KEY")
-    api_url = os.environ.get("LLM_API_URL", "https://api.openai.com/v1/chat/completions")
+    api_url = os.environ.get(
+        "LLM_API_URL", "https://api.openai.com/v1/chat/completions"
+    )
     if not api_key or not str(prompt or "").strip():
         out = style_fallback_fn(prompt)
         out["reason"] = "missing_api_key_or_empty_prompt"
@@ -525,7 +689,12 @@ def llm_parse_prompt(
     headers = {"Content-Type": "application/json", "Authorization": f"Bearer {api_key}"}
 
     try:
-        req = urllib.request.Request(api_url, data=json.dumps(body).encode("utf-8"), headers=headers, method="POST")
+        req = urllib.request.Request(
+            api_url,
+            data=json.dumps(body).encode("utf-8"),
+            headers=headers,
+            method="POST",
+        )
         with urllib.request.urlopen(req, timeout=15) as resp:
             response_text = resp.read().decode("utf-8", errors="replace")
         content = extract_llm_message_content(response_text)
@@ -588,10 +757,23 @@ def llm_step_agent_profile(
     numeric_step_fn,
     api_key_override: str | None = None,
 ) -> dict[str, Any]:
+    """使用 LLM 决策下一步 profile 调整或回退到数值策略。
+
+    主要流程：构造 system/user prompt -> 调用 LLM -> 解析 JSON 或 KV 回退 ->
+    验证工具名与参数 -> 若合法则执行工具函数并返回新的 profile。
+    在缺少 API key、解析失败或工具不合法时，会回退到 `numeric_step_fn` 返回值。
+    """
+
     maybe_load_env_file()
     model_name = os.environ.get("LLM_MODEL", "gpt-4o-mini")
-    api_key = str(api_key_override or "").strip() or os.environ.get("OPENAI_API_KEY") or os.environ.get("LLM_API_KEY")
-    api_url = os.environ.get("LLM_API_URL", "https://api.openai.com/v1/chat/completions")
+    api_key = (
+        str(api_key_override or "").strip()
+        or os.environ.get("OPENAI_API_KEY")
+        or os.environ.get("LLM_API_KEY")
+    )
+    api_url = os.environ.get(
+        "LLM_API_URL", "https://api.openai.com/v1/chat/completions"
+    )
     timeout = int(os.environ.get("LLM_TIMEOUT", "15"))
     temperature = float(os.environ.get("LLM_TEMPERATURE", "0.2"))
 
@@ -659,7 +841,10 @@ def llm_step_agent_profile(
     max_tokens = int(os.environ.get("LLM_MAX_TOKENS", "1500"))
     body = {
         "model": model_name,
-        "messages": [{"role": "system", "content": system_prompt}, {"role": "user", "content": user_content}],
+        "messages": [
+            {"role": "system", "content": system_prompt},
+            {"role": "user", "content": user_content},
+        ],
         "temperature": temperature,
         "max_tokens": max_tokens,
     }
@@ -673,7 +858,12 @@ def llm_step_agent_profile(
     max_backoff = float(os.environ.get("LLM_RETRY_MAX_BACKOFF", "10.0"))
     attempt = 0
     try:
-        req = urllib.request.Request(api_url, data=json.dumps(body).encode("utf-8"), headers=headers, method="POST")
+        req = urllib.request.Request(
+            api_url,
+            data=json.dumps(body).encode("utf-8"),
+            headers=headers,
+            method="POST",
+        )
         while True:
             attempt += 1
             try:
@@ -683,13 +873,17 @@ def llm_step_agent_profile(
             except urllib.error.HTTPError as he:
                 code = getattr(he, "code", None)
                 if code == 429 and attempt < max_retries:
-                    wait = min(backoff_base * (2 ** (attempt - 1)), max_backoff) + random.uniform(0, 0.5)
+                    wait = min(
+                        backoff_base * (2 ** (attempt - 1)), max_backoff
+                    ) + random.uniform(0, 0.5)
                     time.sleep(wait)
                     continue
                 raise
             except (urllib.error.URLError, socket.timeout):
                 if attempt < max_retries:
-                    wait = min(backoff_base * (2 ** (attempt - 1)), max_backoff) + random.uniform(0, 0.5)
+                    wait = min(
+                        backoff_base * (2 ** (attempt - 1)), max_backoff
+                    ) + random.uniform(0, 0.5)
                     time.sleep(wait)
                     continue
                 raise
@@ -709,7 +903,9 @@ def llm_step_agent_profile(
         if not isinstance(parsed, dict):
             raise ValueError("llm_content_not_json_object")
 
-        thought = _sanitize_thought_short(str(parsed.get("thought") or "LLM 未返回推理过程"), max_len=120)
+        thought = _sanitize_thought_short(
+            str(parsed.get("thought") or "LLM 未返回推理过程"), max_len=120
+        )
 
         tool_name = str(parsed.get("tool") or "").strip()
         tool_args = parsed.get("args") or {}
@@ -717,7 +913,13 @@ def llm_step_agent_profile(
             tool_args = {}
 
         if not tool_name:
-            legacy_keys = {"gain_db", "compressor_ratio", "compressor_threshold_db", "eq_low_db", "eq_presence_db"}
+            legacy_keys = {
+                "gain_db",
+                "compressor_ratio",
+                "compressor_threshold_db",
+                "eq_low_db",
+                "eq_presence_db",
+            }
             has_legacy_profile = any(k in parsed for k in legacy_keys)
             if has_legacy_profile:
                 tool_name = "adjust_all"
@@ -726,7 +928,9 @@ def llm_step_agent_profile(
         from .tools import sanitize_tool_name, sanitize_tool_args
 
         resolved_tool_name, tool_valid = sanitize_tool_name(tool_name)
-        sanitized_tool_args, has_invalid_arg = sanitize_tool_args(resolved_tool_name, tool_args)
+        sanitized_tool_args, has_invalid_arg = sanitize_tool_args(
+            resolved_tool_name, tool_args
+        )
 
         if not tool_valid:
             fallback = numeric_step_fn(profile, features, target_center_db)
@@ -770,7 +974,9 @@ def llm_step_agent_profile(
     except urllib.error.HTTPError as exc:
         elapsed_ms = round((time.perf_counter() - started) * 1000.0, 2)
         preview_source = content if str(content or "").strip() else response_text
-        preview = re.sub(r"\s+", " ", str(preview_source or "")).strip()[:280] or "<empty>"
+        preview = (
+            re.sub(r"\s+", " ", str(preview_source or "")).strip()[:280] or "<empty>"
+        )
         fallback = numeric_step_fn(profile, features, target_center_db)
         return {
             "next_profile": fallback,
@@ -784,7 +990,9 @@ def llm_step_agent_profile(
     except ValueError as exc:
         elapsed_ms = round((time.perf_counter() - started) * 1000.0, 2)
         preview_source = content if str(content or "").strip() else response_text
-        preview = re.sub(r"\s+", " ", str(preview_source or "")).strip()[:280] or "<empty>"
+        preview = (
+            re.sub(r"\s+", " ", str(preview_source or "")).strip()[:280] or "<empty>"
+        )
         fallback = numeric_step_fn(profile, features, target_center_db)
         return {
             "next_profile": fallback,
@@ -798,7 +1006,9 @@ def llm_step_agent_profile(
     except Exception as exc:
         elapsed_ms = round((time.perf_counter() - started) * 1000.0, 2)
         preview_source = content if str(content or "").strip() else response_text
-        preview = re.sub(r"\s+", " ", str(preview_source or "")).strip()[:280] or "<empty>"
+        preview = (
+            re.sub(r"\s+", " ", str(preview_source or "")).strip()[:280] or "<empty>"
+        )
         fallback = numeric_step_fn(profile, features, target_center_db)
         return {
             "next_profile": fallback,
