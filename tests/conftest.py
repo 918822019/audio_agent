@@ -35,8 +35,14 @@ def _auto_markers_for_path(path_str: str) -> set[str]:
     p = path_str.lower()
     marks = set()
 
-    # 维度一：测试层级
-    if "contract" in p or "snapshot" in p:
+    # 维度一：测试层级（先按目录，再按文件名）
+    if "/tests/contract/" in p or "\\tests\\contract\\" in p:
+        marks.add("contract")
+    elif "/tests/integration/" in p or "\\tests\\integration\\" in p:
+        marks.add("integration")
+    elif "/tests/unit/" in p or "\\tests\\unit\\" in p:
+        marks.add("unit")
+    elif "contract" in p or "snapshot" in p:
         marks.add("contract")
     elif "integration" in p or "_smoke" in p or "ws_" in p:
         marks.add("integration")

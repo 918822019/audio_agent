@@ -1,6 +1,11 @@
 # Tests 分层说明（P1-2）
 
-本目录按“**逻辑分层 + marker**”组织与运行，不强制立即移动所有文件路径，先保证可执行分层，再逐步物理归档。
+当前已完成“可执行分层”：
+
+- 逻辑分层：通过 `pytest marker`
+- 物理分层：通过目录 `tests/unit` / `tests/integration` / `tests/contract`
+
+> 说明：历史测试可暂时保留在 `tests/` 根目录；它们会由 `conftest.py` 自动分类到对应 marker。后续可逐步迁移到分层目录。
 
 ## 1. 分层定义
 
@@ -9,27 +14,33 @@
   - 尽量不依赖外部网络、真实硬件、全局状态
 - **integration**
   - 跨模块链路测试（例如 API + orchestrator + adapter）
-  - 可使用 TestClient / monkeypatch
+  - 可使用 `TestClient` / `monkeypatch`
 - **contract**
   - 对外结构契约测试（字段稳定、错误结构稳定、快照语义）
 
-## 2. 领域标签
+## 2. 目录分层（已启用）
 
-- `api`：接口层
-- `decision`：决策层
-- `tune`：调优链路
-- `hardware`：硬件后端
-- `events`：事件/ws
-- `style`：风格相关
+- `tests/unit/`
+- `tests/integration/`
+- `tests/contract/`
+
+目录优先级高于文件名推断：  
+若测试文件位于上述目录，将直接赋予对应层级 marker。
 
 ## 3. 自动打标规则
 
-在 `tests/conftest.py` 中通过 `pytest_collection_modifyitems` 自动按文件名打 marker（避免手工逐条加装饰器）：
+在 `tests/conftest.py` 中通过 `pytest_collection_modifyitems` 自动按“目录 + 文件名”打 marker：
 
-- 文件名包含 `contract`/`snapshot` -> `contract`
-- 文件名包含 `integration`/`_smoke`/`ws_` -> `integration`
-- 其余默认 `unit`
-- 同时按路径追加领域标签（`api/decision/tune/hardware/events/style`）
+- 目录命中：
+  - `tests/contract/**` -> `contract`
+  - `tests/integration/**` -> `integration`
+  - `tests/unit/**` -> `unit`
+- 文件名兜底：
+  - 含 `contract`/`snapshot` -> `contract`
+  - 含 `integration`/`_smoke`/`ws_` -> `integration`
+  - 其余 -> `unit`
+- 同时追加领域标签：
+  - `api / decision / tune / hardware / events / style`
 
 ## 4. 常用运行方式
 
@@ -60,12 +71,8 @@ pytest -q -m "api and contract"
 pytest -q -m "decision and not integration"
 ```
 
-## 5. 逐步重组建议（下一步）
+## 5. 迁移建议（下一步）
 
-1. 新建物理目录：
-   - `tests/unit/`
-   - `tests/integration/`
-   - `tests/contract/`
-2. 每次只迁移一小批文件并保持 CI 绿灯。
-3. 对慢测试补 `slow` marker（后续可加到 `pytest.ini`）。
-4. 通用构造器持续沉淀到 `tests/conftest.py` 或 `tests/helpers/`。
+1. 逐步把 `tests/*.py` 迁移到物理分层目录（每次小批量）  
+2. 每批迁移后跑一遍 `pytest -q` 与关键 marker 子集  
+3. 后续可新增 `slow` marker 并在 CI 里分阶段执行
