@@ -404,7 +404,10 @@ def llm_parse_prompt(
 ) -> dict[str, Any]:
     maybe_load_env_file()
     model_name = os.environ.get("LLM_MODEL", "gpt-4o-mini")
-    api_key = str(api_key_override or "").strip() or os.environ.get("OPENAI_API_KEY") or os.environ.get("LLM_API_KEY")
+    if api_key_override is not None:
+        api_key = str(api_key_override).strip()
+    else:
+        api_key = os.environ.get("OPENAI_API_KEY") or os.environ.get("LLM_API_KEY")
     api_url = os.environ.get("LLM_API_URL", "https://api.openai.com/v1/chat/completions")
     if not api_key or not str(prompt or "").strip():
         out = style_fallback_fn(prompt)
