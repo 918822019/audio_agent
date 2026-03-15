@@ -14,12 +14,40 @@ from .models import ApplicationComponents, ApplicationSettings
 
 
 class ApplicationFactory:
-    """应用层默认依赖工厂。"""
+    """
+    应用层默认依赖工厂（Dependency Factory）。
+
+    该工厂负责把“可选注入 + 默认实现 + 环境变量配置”组合起来，生成最终运行组件。
+    核心职责：
+
+    1) 构造默认硬件后端（按候选列表顺序探测）；
+    2) 加载硬件能力（MCP capabilities）；
+    3) 按环境变量选择决策策略（SimplePolicy / ContextAwarePolicy）；
+    4) 构建 DecisionEngine；
+    5) 组装 ApplicationComponents（供 Application 使用）。
+
+    这样做的好处：
+    - 把“装配复杂度”集中到一个地方；
+    - API 层和业务层不必关心底层对象如何初始化；
+    - 测试时可通过注入快速替换任意组件。
+    """
 
     def __init__(self, settings: ApplicationSettings | None = None):
+        # 若外部未提供配置，则使用默认配置
         self.settings = settings or ApplicationSettings()
 
     def make_default_hardware_backend(self) -> Any:
+        """
+        按配置中的 backend_candidates 顺序实例化硬件后端。
+
+        行为：
+        - 依次尝试 import + 实例化；
+        - 成功即返回；
+        - 全部失败返回 None（不抛异常，保持“可降级启动”）。
+
+        返回:
+          后端实例或 None。
+        """
         for backend_path in self.settings.backend_candidates:
             backend = self._instantiate_from_path(backend_path)
             if backend is not None:
@@ -27,6 +55,18 @@ class ApplicationFactory:
         return None
 
     def load_hardware_capabilities(self) -> dict:
+        """
+        读取 MCP 侧硬件能力信息（best-effort）。
+
+        典型返回结构包含：
+        - platform
+        - backends
+          - coreaudio/windows/linux/sounddevice/mock
+          - available / set_default_input / set_default_output
+
+        失败策略：
+        - 任何异常返回 {}，避免阻断应用启动。
+        """
         try:
             from audio_agent.mcp.hardware_capabilities import (
                 get_hardware_capabilities,
@@ -38,6 +78,21 @@ class ApplicationFactory:
             return {}
 
     def _safe_int_env(self, name: str, default: int, min_value: int = 1) -> int:
+        """
+        从环境变量读取整数并做安全钳制。
+
+        用途：
+        - 解析 DECISION_MAX_ACTIONS 等配置；
+        - 防止非法输入导致运行时异常。
+
+        参数:
+          name: 环境变量名
+          default: 解析失败时默认值
+          min_value: 最小允许值
+
+        返回:
+          合法整数（>= min_value）
+        """
         raw = os.environ.get(name, "").strip()
         if not raw:
             return default
@@ -48,6 +103,20 @@ class ApplicationFactory:
         return max(min_value, val)
 
     def _safe_float_env(self, name: str, default: float, min_value: float = 0.0) -> float:
+        """
+        从环境变量读取浮点数并做安全钳制。
+
+        用途：
+        - 解析 DECISION_DEFAULT_COOLDOWN_SECONDS 等配置。
+
+        参数:
+          name: 环境变量名
+          default: 解析失败默认值
+          min_value: 最小允许值
+
+        返回:
+          合法浮点（>= min_value）
+        """
         raw = os.environ.get(name, "").strip()
         if not raw:
             return default
@@ -58,6 +127,21 @@ class ApplicationFactory:
         return max(min_value, val)
 
     def _build_policy(self):
+        """
+        根据环境变量构建策略对象。
+
+        支持：
+        - simple（默认）
+        - context_aware / context-aware / contextaware
+
+        关键环境变量：
+        - DECISION_POLICY
+        - DECISION_MAX_ACTIONS
+        - DECISION_DEFAULT_COOLDOWN_SECONDS（仅 context_aware 生效）
+
+        返回:
+          BasePolicy 子类实例（SimplePolicy 或 ContextAwarePolicy）
+        """
         policy_name = os.environ.get("DECISION_POLICY", "simple").strip().lower()
         max_actions = self._safe_int_env("DECISION_MAX_ACTIONS", default=3, min_value=1)
 
@@ -72,7 +156,7 @@ class ApplicationFactory:
                 default_cooldown_seconds=default_cooldown_seconds,
             )
 
-        # 默认保持兼容
+        # 兜底与默认：SimplePolicy（保持兼容旧行为）
         return SimplePolicy(max_actions=max_actions)
 
     def build_decision_engine(
@@ -81,12 +165,30 @@ class ApplicationFactory:
         action_notifier: Callable[[dict], Any] | None = None,
         capabilities: dict | None = None,
     ) -> DecisionEngine:
+        """
+        构建决策引擎（含执行器、策略、能力注入）。
+
+        参数:
+          hardware:
+            可选硬件后端，若提供会用于决策引擎硬件探测。
+          action_notifier:
+            可选事件通知函数（用于动作执行事件广播）。
+          capabilities:
+            可选能力字典；若不传则自动 load_hardware_capabilities()。
+
+        返回:
+          DecisionEngine 实例。
+        """
+        # 能力优先使用调用方显式传入值，否则工厂自动加载
         resolved_capabilities = capabilities
         if resolved_capabilities is None:
             resolved_capabilities = self.load_hardware_capabilities()
 
+        # 执行器负责重试/熔断/审计等治理能力
         executor = ActionExecutor(notifier=action_notifier)
+        # 策略由环境变量驱动（便于灰度）
         policy = self._build_policy()
+
         return DecisionEngine(
             hw_interface=hardware,
             executor=executor,
@@ -101,6 +203,18 @@ class ApplicationFactory:
         decision: Any = None,
         action_notifier: Callable[[dict], Any] | None = None,
     ) -> ApplicationComponents:
+        """
+        组装 ApplicationComponents（应用层标准组件容器）。
+
+        组装规则：
+        1) hardware 优先用外部注入，否则自动构建默认后端；
+        2) capabilities 总是尝试加载（供前端/API/策略消费）；
+        3) decision 优先用外部注入，否则在 hardware 可用时自动构建；
+        4) analysis 当前直接透传（留给调用方注入）。
+
+        返回:
+          ApplicationComponents 数据对象。
+        """
         hardware_backend = hardware
         if hardware_backend is None:
             hardware_backend = self.make_default_hardware_backend()
@@ -124,6 +238,15 @@ class ApplicationFactory:
         )
 
     def _instantiate_from_path(self, dotted_path: str) -> Any:
+        """
+        通过“模块路径.类名”动态实例化对象。
+
+        示例:
+          dotted_path = "audio_agent.hardware.backends.sounddevice_backend.SoundDeviceBackend"
+
+        失败策略：
+        - 任意异常返回 None，不向上抛，便于“候选链路继续尝试”。
+        """
         try:
             module_path, class_name = dotted_path.rsplit(".", 1)
             module = __import__(module_path, fromlist=[class_name])
