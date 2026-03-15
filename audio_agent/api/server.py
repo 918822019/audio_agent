@@ -7,9 +7,8 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.responses import FileResponse
 
 from audio_agent.api import events as api_events
-from audio_agent.api import audio_tune
+from audio_agent.api.routes import include_all_routers
 from audio_agent.api.state import frontend_directory
-from audio_agent.api.routes.lifecycle import router as lifecycle_router
 
 
 app = FastAPI(
@@ -22,8 +21,8 @@ app = FastAPI(
 )
 logger = logging.getLogger("audio_agent.api.server")
 
-app.include_router(audio_tune.router, prefix="/api")
-app.include_router(lifecycle_router)
+# 统一路由注册（P0-1: 入口瘦身）
+include_all_routers(app)
 
 app.add_middleware(
     CORSMiddleware,

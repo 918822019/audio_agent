@@ -1,0 +1,17 @@
+from fastapi import FastAPI
+
+from audio_agent.api import audio_tune
+from audio_agent.api.routes.lifecycle import router as lifecycle_router
+
+
+def include_all_routers(app: FastAPI) -> None:
+    """
+    统一注册 API 路由。
+
+    设计目的：
+    - 将 server.py 中的路由挂载细节收敛到单点，降低入口文件复杂度；
+    - 后续新增路由时，只需在此文件补充 include_router；
+    - 保持对外路径与行为不变（兼容现有前端与测试）。
+    """
+    app.include_router(audio_tune.router, prefix="/api")
+    app.include_router(lifecycle_router)
