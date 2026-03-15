@@ -163,10 +163,29 @@ def parse_llm_profile_from_text(content: str) -> dict[str, Any] | None:
     return parsed
 
 
+def _extract_json_from_html_pre(text: str) -> str | None:
+    m = re.search(r"<pre[^>]*>\s*(\{.*?\})\s*</pre>", text, flags=re.IGNORECASE | re.DOTALL)
+    if not m:
+        return None
+    candidate = m.group(1).strip()
+    try:
+        obj = json.loads(candidate)
+        if isinstance(obj, dict):
+            return candidate
+    except Exception:
+        return None
+    return None
+
+
 def extract_llm_message_content(response_text: str) -> str:
     text = str(response_text or "").strip()
     if not text:
         raise ValueError("empty_llm_http_body")
+
+    if "<html" in text.lower():
+        pre_json = _extract_json_from_html_pre(text)
+        if pre_json:
+            text = pre_json
 
     try:
         raw = json.loads(text)
@@ -227,6 +246,52 @@ def _ab_judge_user_prompt(prompt: str) -> str:
     return f"用户目标：{prompt}\n请比较 before 与 after 两段音频，返回严格 JSON。"
 
 
+def _ab_judge_user_prompt_text_fallback(prompt: str, before_meta: dict[str, Any], after_meta: dict[str, Any]) -> str:
+    return (
+        f"用户目标：{prompt}\n"
+        "以下是两段音频的客观特征摘要，请据此判断谁更符合目标。\n"
+        f"before={json.dumps(before_meta, ensure_ascii=False)}\n"
+        f"after={json.dumps(after_meta, ensure_ascii=False)}\n"
+        "请只返回 JSON："
+        '{"winner":"before|after|tie","confidence":0~1,"reason":"简短中文说明","scores":{"before":0~1,"after":0~1}}'
+    )
+
+
+def _safe_audio_meta_from_base64(audio_b64: str) -> dict[str, Any]:
+    try:
+        import base64
+        import io
+        import wave
+        import audioop
+
+        raw = base64.b64decode(audio_b64.encode("ascii"), validate=False)
+        with wave.open(io.BytesIO(raw), "rb") as wf:
+            n_channels = wf.getnchannels()
+            sampwidth = wf.getsampwidth()
+            fr = wf.getframerate()
+            nframes = wf.getnframes()
+            pcm = wf.readframes(nframes)
+
+        if n_channels > 1:
+            pcm = audioop.tomono(pcm, sampwidth, 0.5, 0.5)
+
+        rms = audioop.rms(pcm, sampwidth)
+        peak = audioop.max(pcm, sampwidth)
+        max_val = float((1 << (8 * sampwidth - 1)) - 1)
+        rms_db = 20.0 * (0.0 if rms <= 0 else __import__("math").log10(max(rms / max_val, 1e-12)))
+        peak_db = 20.0 * (0.0 if peak <= 0 else __import__("math").log10(max(peak / max_val, 1e-12)))
+
+        duration_s = float(nframes) / float(fr) if fr > 0 else 0.0
+        return {
+            "duration_s": round(duration_s, 3),
+            "samplerate": int(fr),
+            "rms_dbfs": round(float(rms_db), 3),
+            "peak_dbfs": round(float(peak_db), 3),
+        }
+    except Exception:
+        return {"duration_s": None, "samplerate": None, "rms_dbfs": None, "peak_dbfs": None}
+
+
 def llm_ab_judge_audio_pair(
     *,
     prompt: str,
@@ -257,6 +322,10 @@ def llm_ab_judge_audio_pair(
     started = time.perf_counter()
     headers = {"Content-Type": "application/json", "Authorization": f"Bearer {api_key}"}
     user_prompt = _ab_judge_user_prompt(prompt)
+
+    before_meta = _safe_audio_meta_from_base64(before_audio_base64)
+    after_meta = _safe_audio_meta_from_base64(after_audio_base64)
+    user_prompt_text_fallback = _ab_judge_user_prompt_text_fallback(prompt, before_meta, after_meta)
 
     payload_messages_audio_url = {
         "model": model_name,
@@ -309,18 +378,31 @@ def llm_ab_judge_audio_pair(
         "max_tokens": 800,
     }
 
+    payload_text_only = {
+        "model": model_name,
+        "messages": [
+            {"role": "system", "content": _ab_judge_system_prompt()},
+            {"role": "user", "content": user_prompt_text_fallback},
+        ],
+        "temperature": 0.2,
+        "max_tokens": 800,
+    }
+
     candidate_calls: list[tuple[str, dict[str, Any], str]] = [
         (api_url, payload_messages_audio_url, "messages.audio_url"),
         (api_url, payload_messages_input_audio, "messages.input_audio"),
     ]
     if "/v1/messages" in api_url:
-        candidate_calls.append(
-            (api_url.replace("/v1/messages", "/v1/chat/completions"), payload_chat_completions, "chat_completions.input_audio")
-        )
-    elif "/v1/chat/completions" not in api_url:
-        candidate_calls.append(
-            (api_url.rstrip("/") + "/v1/chat/completions", payload_chat_completions, "chat_completions.input_audio")
-        )
+        cc_url = api_url.replace("/v1/messages", "/v1/chat/completions")
+        candidate_calls.append((cc_url, payload_chat_completions, "chat_completions.input_audio"))
+        candidate_calls.append((cc_url, payload_text_only, "chat_completions.text_only_meta"))
+    else:
+        if "/v1/chat/completions" not in api_url:
+            cc_url = api_url.rstrip("/") + "/v1/chat/completions"
+            candidate_calls.append((cc_url, payload_chat_completions, "chat_completions.input_audio"))
+            candidate_calls.append((cc_url, payload_text_only, "chat_completions.text_only_meta"))
+        else:
+            candidate_calls.append((api_url, payload_text_only, "chat_completions.text_only_meta"))
 
     last_http_err: str | None = None
     response_text = ""
@@ -381,6 +463,10 @@ def llm_ab_judge_audio_pair(
                 body = exc.read().decode("utf-8", errors="replace")
             except Exception:
                 body = ""
+            if "<html" in body.lower():
+                pre_json = _extract_json_from_html_pre(body)
+                if pre_json:
+                    body = pre_json
             preview = re.sub(r"\s+", " ", body).strip()[:280] if body else ""
             last_http_err = f"{exc};shape={call_tag};url={call_url};body={preview}"
             continue
