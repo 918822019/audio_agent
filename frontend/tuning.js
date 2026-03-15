@@ -1,6 +1,6 @@
-// tuning.js - handlers for virtual and real autotune by prompt and suggested-tuning UI
 document.addEventListener('DOMContentLoaded', ()=>{
   const { setBtnLoading, setResultState } = window.UIHelpers || {};
+  const TuningShared = window.TuningShared || {};
 
   function setTuneResultState(type) {
     setResultState('tune-result', type);
@@ -84,36 +84,7 @@ document.addEventListener('DOMContentLoaded', ()=>{
       const sPre=document.createElement('pre'); sPre.textContent = JSON.stringify(suggested, null, 2); box.appendChild(sPre);
       const editBtn = document.createElement('button'); editBtn.textContent='编辑并应用建议';
       editBtn.addEventListener('click', ()=>{
-        const modal = document.getElementById('suggestion-editor'); const ta = document.getElementById('suggestion-json'); const apply = document.getElementById('suggestion-apply'); const cancel = document.getElementById('suggestion-cancel');
-        ta.value = JSON.stringify(suggested, null, 2);
-        modal.style.display = 'block';
-        apply.disabled = false; apply.textContent = '应用';
-        const doApply = async ()=>{
-          setBtnLoading(apply, true, '应用中');
-          try{
-            let parsed=null; try{ parsed = JSON.parse(ta.value); }catch(e){ alert('JSON 解析错误: '+e); return; }
-            const r2 = await fetch('/api/hardware/mic_profile', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({profile: parsed})}); const j2=await r2.json(); if(j2 && j2.ok){ apply.textContent='已应用'; setTimeout(()=>{ modal.style.display='none'; },800); } else { apply.textContent='应用失败'; alert('应用失败: '+(j2&&j2.error)); }
-          }catch(e){ apply.textContent='应用出错'; alert(String(e)); } finally { setBtnLoading(apply, false); }
-        };
-        const doPreview = async ()=>{
-          const previewBtn = document.getElementById('suggestion-preview');
-          setBtnLoading(previewBtn, true, '试听中');
-          try{
-            let parsed=null; try{ parsed = JSON.parse(ta.value); }catch(e){ alert('JSON 解析错误: '+e); return; }
-            const r2 = await fetch('/api/hardware/mic_profile/preview', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({profile: parsed})}); const j2=await r2.json(); if(j2 && j2.ok){ previewBtn.textContent='已试听'; setTimeout(()=>{ previewBtn.textContent='试听（预览）'; },900); } else { previewBtn.textContent='试听失败'; alert('试听失败: '+(j2&&j2.error)); }
-          }catch(e){ alert(String(e)); } finally { setBtnLoading(previewBtn, false); }
-        };
-        const doRevert = async ()=>{
-          const revertBtn = document.getElementById('suggestion-revert');
-          setBtnLoading(revertBtn, true, '回退中');
-          try{
-            const r3 = await fetch('/api/hardware/mic_profile/revert', {method:'POST'}); const j3 = await r3.json(); if(j3 && j3.ok){ revertBtn.textContent='已回退'; setTimeout(()=>{ revertBtn.textContent='回退'; modal.style.display='none'; },900);} else { revertBtn.textContent='回退失败'; alert('回退失败:'+(j3&&j3.error)); }
-          }catch(e){ alert(String(e)); } finally { setBtnLoading(revertBtn, false); }
-        };
-        apply.removeEventListener('click', apply._cb||(()=>{})); apply._cb = doApply; apply.addEventListener('click', doApply);
-        const previewBtn = document.getElementById('suggestion-preview'); previewBtn.removeEventListener('click', previewBtn._cb||(()=>{})); previewBtn._cb = doPreview; previewBtn.addEventListener('click', doPreview);
-        const revertBtn = document.getElementById('suggestion-revert'); revertBtn.removeEventListener('click', revertBtn._cb||(()=>{})); revertBtn._cb = doRevert; revertBtn.addEventListener('click', doRevert);
-        cancel.onclick = ()=>{ modal.style.display='none'; };
+        if (TuningShared.openSuggestionEditor) TuningShared.openSuggestionEditor(suggested);
       });
       box.appendChild(editBtn); resultEl.appendChild(box);
     }
@@ -150,14 +121,44 @@ document.addEventListener('DOMContentLoaded', ()=>{
     ev.preventDefault();
     setBtnLoading(tuneVirtualBtn, true, '虚拟预览中');
     setTuneResultState('');
-    const prompt = document.getElementById('tune-prompt').value.trim(); const llmApiKey = (document.getElementById('llm-api-key') && document.getElementById('llm-api-key').value ? document.getElementById('llm-api-key').value.trim() : ''); const el=document.getElementById('tune-result'); el.textContent='运行中...'; appendRealtimeTrace('request_start route=styles/auto_tune_by_prompt'); if (window.devLog) window.devLog(`request_start styles/auto_tune_by_prompt key_provided=${llmApiKey.length>0}`); try{ const r = await fetch('/api/styles/auto_tune_by_prompt', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({prompt, use_llm:true, llm_api_key: llmApiKey, max_steps:6, min_step_ms:220})}); appendRealtimeTrace(`response_received status=${r.status}`); if (window.devLog) window.devLog(`response styles/auto_tune_by_prompt status=${r.status}`); const j = await r.json(); if (j && j.agent_debug) { appendRealtimeTrace(`agent_debug pipeline=${j.agent_debug.pipeline} steps=${j.agent_debug.actual_steps}/${j.agent_debug.max_steps} stop=${j.agent_debug.stop_reason} total_ms=${j.agent_debug.total_elapsed_ms}`); } if (j && j.prompt && Array.isArray(j.prompt.llm_trace)) { j.prompt.llm_trace.forEach((item, idx)=>{ appendRealtimeTrace(`response_trace#${idx+1} source=${item&&item.source?item.source:'unknown'} reason=${item&&item.reason?item.reason:'unknown'} elapsed_ms=${item&&item.elapsed_ms!=null?item.elapsed_ms:'n/a'}`); }); } await showResultAndSuggested(j); if (j && j.preview && j.evaluation){ const avg = j.preview.summary && j.preview.summary.avg_rms_db; const dyn = j.preview.summary && j.preview.summary.avg_peak_db && j.preview.summary.avg_rms_db ? (j.preview.summary.avg_peak_db - j.preview.summary.avg_rms_db) : null; const presence = j.evaluation && j.evaluation.adjustments ? 0.6 : 0.5; const warmth=0.5; const loudness = avg!=null?Math.min(1,Math.max(0,(avg+60)/40)):0.5; if(window.radarUpdate) window.radarUpdate([presence,warmth,dyn?Math.min(1,dyn/30):0.5,loudness]); }
-      const fit = j?.evaluation?.fit;
-      if (fit === 'good') setTuneResultState('result-ok');
-      else if (fit === 'warn') setTuneResultState('result-warn');
-      else if (fit === 'bad') setTuneResultState('result-error');
-      else setTuneResultState(j?.ok ? 'result-ok' : 'result-error');
-    }catch(e){ if (window.devLog) window.devLog(`error styles/auto_tune_by_prompt ${String(e)}`); document.getElementById('tune-result').textContent = String(e); setTuneResultState('result-error'); }
-    finally { setBtnLoading(tuneVirtualBtn, false); }
+    const prompt = document.getElementById('tune-prompt').value.trim();
+    const llmApiKey = (document.getElementById('llm-api-key') && document.getElementById('llm-api-key').value ? document.getElementById('llm-api-key').value.trim() : '');
+    const el=document.getElementById('tune-result');
+    el.textContent='运行中...';
+    appendRealtimeTrace('request_start route=styles/auto_tune_by_prompt');
+    if (window.devLog) window.devLog(`request_start styles/auto_tune_by_prompt key_provided=${llmApiKey.length>0}`);
+    try {
+      const j = await TuningShared.runPromptTune({
+        endpoint: '/api/styles/auto_tune_by_prompt',
+        prompt,
+        llmApiKey,
+        bodyExtra: { max_steps:6, min_step_ms:220 },
+        buttonEl: null,
+        onSuccess: async (payload, resp)=>{
+          appendRealtimeTrace(`response_received status=${resp.status}`);
+          if (window.devLog) window.devLog(`response styles/auto_tune_by_prompt status=${resp.status}`);
+          if (payload && payload.agent_debug) {
+            appendRealtimeTrace(`agent_debug pipeline=${payload.agent_debug.pipeline} steps=${payload.agent_debug.actual_steps}/${payload.agent_debug.max_steps} stop=${payload.agent_debug.stop_reason} total_ms=${payload.agent_debug.total_elapsed_ms}`);
+          }
+          if (payload && payload.prompt && Array.isArray(payload.prompt.llm_trace)) {
+            payload.prompt.llm_trace.forEach((item, idx)=>{
+              appendRealtimeTrace(`response_trace#${idx+1} source=${item&&item.source?item.source:'unknown'} reason=${item&&item.reason?item.reason:'unknown'} elapsed_ms=${item&&item.elapsed_ms!=null?item.elapsed_ms:'n/a'}`);
+            });
+          }
+        }
+      });
+      await showResultAndSuggested(j);
+      TuningShared.maybeUpdateRadarByResult && TuningShared.maybeUpdateRadarByResult(j);
+      setTuneResultState(
+        TuningShared.normalizeTuneResultState ? TuningShared.normalizeTuneResultState(j) : (j?.ok ? 'result-ok' : 'result-error')
+      );
+    } catch(e){
+      if (window.devLog) window.devLog(`error styles/auto_tune_by_prompt ${String(e)}`);
+      document.getElementById('tune-result').textContent = String(e);
+      setTuneResultState('result-error');
+    } finally {
+      setBtnLoading(tuneVirtualBtn, false);
+    }
   });
 
   const tuneRealBtn = document.getElementById('tune-real');
@@ -166,13 +167,43 @@ document.addEventListener('DOMContentLoaded', ()=>{
     ev.preventDefault();
     setBtnLoading(tuneRealBtn, true, '真实调优中');
     setTuneResultState('');
-    const prompt = document.getElementById('tune-prompt').value.trim(); const llmApiKey = (document.getElementById('llm-api-key') && document.getElementById('llm-api-key').value ? document.getElementById('llm-api-key').value.trim() : ''); const el=document.getElementById('tune-result'); el.textContent='正在对真实麦克风进行调优（可能需要数十秒）...'; appendRealtimeTrace('request_start route=hardware/mic_auto_tune_by_prompt'); if (window.devLog) window.devLog(`request_start hardware/mic_auto_tune_by_prompt key_provided=${llmApiKey.length>0}`); try{ const r = await fetch('/api/hardware/mic_auto_tune_by_prompt', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({prompt, use_llm:true, llm_api_key: llmApiKey, loops:3, frames_per_block:2048, max_steps:6, min_step_ms:220})}); appendRealtimeTrace(`response_received status=${r.status}`); if (window.devLog) window.devLog(`response hardware/mic_auto_tune_by_prompt status=${r.status}`); const j = await r.json(); if (j && j.agent_debug) { appendRealtimeTrace(`agent_debug pipeline=${j.agent_debug.pipeline} steps=${j.agent_debug.actual_steps}/${j.agent_debug.max_steps} stop=${j.agent_debug.stop_reason} total_ms=${j.agent_debug.total_elapsed_ms}`); } if (j && j.prompt && Array.isArray(j.prompt.llm_trace)) { j.prompt.llm_trace.forEach((item, idx)=>{ appendRealtimeTrace(`response_trace#${idx+1} source=${item&&item.source?item.source:'unknown'} reason=${item&&item.reason?item.reason:'unknown'} elapsed_ms=${item&&item.elapsed_ms!=null?item.elapsed_ms:'n/a'}`); }); } await showResultAndSuggested(j); if (j && j.projected_features && j.evaluation){ const proj=j.projected_features; const avg=proj.avg_rms_db; const dyn=proj.dynamic_span_db; const presence=proj.presence_delta_db!=null?Math.min(1,Math.max(0,(proj.presence_delta_db+6)/12)):0.5; const warmth=proj.warmth_delta_db!=null?Math.min(1,Math.max(0,(proj.warmth_delta_db+6)/12)):0.5; const loudness=avg!=null?Math.min(1,Math.max(0,(avg+60)/40)):0.5; if(window.radarUpdate) window.radarUpdate([presence,warmth,dyn?Math.min(1,dyn/30):0.5,loudness]); }
-      const fit = j?.evaluation?.fit;
-      if (fit === 'good') setTuneResultState('result-ok');
-      else if (fit === 'warn') setTuneResultState('result-warn');
-      else if (fit === 'bad') setTuneResultState('result-error');
-      else setTuneResultState(j?.ok ? 'result-ok' : 'result-error');
-    }catch(e){ if (window.devLog) window.devLog(`error hardware/mic_auto_tune_by_prompt ${String(e)}`); document.getElementById('tune-result').textContent = String(e); setTuneResultState('result-error'); }
-    finally { setBtnLoading(tuneRealBtn, false); }
+    const prompt = document.getElementById('tune-prompt').value.trim();
+    const llmApiKey = (document.getElementById('llm-api-key') && document.getElementById('llm-api-key').value ? document.getElementById('llm-api-key').value.trim() : '');
+    const el=document.getElementById('tune-result');
+    el.textContent='正在对真实麦克风进行调优（可能需要数十秒）...';
+    appendRealtimeTrace('request_start route=hardware/mic_auto_tune_by_prompt');
+    if (window.devLog) window.devLog(`request_start hardware/mic_auto_tune_by_prompt key_provided=${llmApiKey.length>0}`);
+    try {
+      const j = await TuningShared.runPromptTune({
+        endpoint: '/api/hardware/mic_auto_tune_by_prompt',
+        prompt,
+        llmApiKey,
+        bodyExtra: { loops:3, frames_per_block:2048, max_steps:6, min_step_ms:220 },
+        buttonEl: null,
+        onSuccess: async (payload, resp)=>{
+          appendRealtimeTrace(`response_received status=${resp.status}`);
+          if (window.devLog) window.devLog(`response hardware/mic_auto_tune_by_prompt status=${resp.status}`);
+          if (payload && payload.agent_debug) {
+            appendRealtimeTrace(`agent_debug pipeline=${payload.agent_debug.pipeline} steps=${payload.agent_debug.actual_steps}/${payload.agent_debug.max_steps} stop=${payload.agent_debug.stop_reason} total_ms=${payload.agent_debug.total_elapsed_ms}`);
+          }
+          if (payload && payload.prompt && Array.isArray(payload.prompt.llm_trace)) {
+            payload.prompt.llm_trace.forEach((item, idx)=>{
+              appendRealtimeTrace(`response_trace#${idx+1} source=${item&&item.source?item.source:'unknown'} reason=${item&&item.reason?item.reason:'unknown'} elapsed_ms=${item&&item.elapsed_ms!=null?item.elapsed_ms:'n/a'}`);
+            });
+          }
+        }
+      });
+      await showResultAndSuggested(j);
+      TuningShared.maybeUpdateRadarByResult && TuningShared.maybeUpdateRadarByResult(j);
+      setTuneResultState(
+        TuningShared.normalizeTuneResultState ? TuningShared.normalizeTuneResultState(j) : (j?.ok ? 'result-ok' : 'result-error')
+      );
+    } catch(e){
+      if (window.devLog) window.devLog(`error hardware/mic_auto_tune_by_prompt ${String(e)}`);
+      document.getElementById('tune-result').textContent = String(e);
+      setTuneResultState('result-error');
+    } finally {
+      setBtnLoading(tuneRealBtn, false);
+    }
   });
 });
