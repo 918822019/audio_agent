@@ -1,4 +1,3 @@
-// ab_judge.js - 开发者面板 AB 听感评测
 (function () {
   function setBtnLoading(btn, loading, loadingText) {
     if (!btn) return;
@@ -18,19 +17,6 @@
     if (!el) return;
     el.classList.remove('result-ok', 'result-warn', 'result-error');
     if (type) el.classList.add(type);
-  }
-
-  function fileToBase64(file) {
-    return new Promise((resolve, reject) => {
-      const reader = new FileReader();
-      reader.onload = () => {
-        const raw = String(reader.result || '');
-        const idx = raw.indexOf(',');
-        resolve(idx >= 0 ? raw.slice(idx + 1) : raw);
-      };
-      reader.onerror = reject;
-      reader.readAsDataURL(file);
-    });
   }
 
   const form = document.getElementById('ab-judge-form');
@@ -75,21 +61,16 @@
     }
 
     try {
-      const beforeB64 = await fileToBase64(beforeFile);
-      const afterB64 = await fileToBase64(afterFile);
-
-      const payload = {
-        prompt,
-        before_audio_base64: beforeB64,
-        after_audio_base64: afterB64,
-        mime_type: mimeType || 'audio/wav',
-        llm_api_key: llmApiKey || '',
-      };
+      const formData = new FormData();
+      formData.append('prompt', prompt);
+      formData.append('before_file', beforeFile);
+      formData.append('after_file', afterFile);
+      formData.append('mime_type', mimeType || 'audio/wav');
+      formData.append('llm_api_key', llmApiKey || '');
 
       const resp = await fetch('/api/audio/ab_judge', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(payload),
+        body: formData,
       });
 
       const data = await resp.json();

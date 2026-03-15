@@ -3,16 +3,18 @@ import time
 import uuid
 from typing import Any
 import logging
+import base64
+import tempfile
+import os
 
 import numpy as np
 
-from fastapi import FastAPI, Body
+from fastapi import FastAPI, Body, UploadFile, File, Form
 from fastapi import WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 from fastapi.responses import FileResponse
 from pathlib import Path
-import os
 import json
 import urllib.request
 import urllib.error
@@ -1372,78 +1374,79 @@ async def styles_auto_tune_by_prompt(
 
 @app.post(
     "/api/audio/ab_judge",
-    summary="A/B 听感评测",
+    summary="A/B 听感评测（文件上传）",
     description=(
-        "输入 prompt 与前后音频（base64），调用 LLM 判断 before/after/tie，"
-        "返回 winner/confidence/reason/scores。"
+        "输入 prompt 与前后音频文件（multipart/form-data），调用 LLM 判断 before/after/tie，"
+        "返回 winner/confidence/reason/scores。前端传输不使用 base64。"
     ),
     tags=["audio"],
 )
 async def audio_ab_judge(
-    payload: dict | None = Body(
-        default=None,
-        examples={
-            "ab_judge_basic": {
-                "summary": "A/B 评测（基础示例）",
-                "description": "before/after 传 base64 音频，模型返回 winner 与置信度。",
-                "value": {
-                    "request_id": "req_ab_001",
-                    "trace_id": "trace_ab_001",
-                    "prompt": "更清晰、更贴耳，像电台主持人",
-                    "before_audio_base64": "UklGRiQAAABXQVZFZm10IBAAAAABAAEAESsAACJWAAACABAAZGF0YQAAAAA=",
-                    "after_audio_base64": "UklGRiQAAABXQVZFZm10IBAAAAABAAEAESsAACJWAAACABAAZGF0YQAAAAA=",
-                    "mime_type": "audio/wav",
-                    "llm_api_key": ""
-                }
-            }
-        }
-    )
+    prompt: str = Form(...),
+    before_file: UploadFile = File(...),
+    after_file: UploadFile = File(...),
+    mime_type: str = Form("audio/wav"),
+    llm_api_key: str = Form(""),
+    request_id: str = Form(""),
+    trace_id: str = Form(""),
 ):
-    body = payload or {}
-    request_id = str(body.get("request_id") or uuid.uuid4().hex)
-    trace_id = str(body.get("trace_id") or request_id)
+    req_id = str(request_id or uuid.uuid4().hex)
+    trc_id = str(trace_id or req_id)
 
-    prompt = str(body.get("prompt") or "").strip()
-    before_audio_base64 = str(body.get("before_audio_base64") or "").strip()
-    after_audio_base64 = str(body.get("after_audio_base64") or "").strip()
-    mime_type = str(body.get("mime_type") or "audio/wav").strip()
-    llm_api_key = str(body.get("llm_api_key") or "").strip()
-
-    if not prompt:
+    prompt_text = str(prompt or "").strip()
+    if not prompt_text:
         return _err(
             "ab_judge_invalid_request",
             "prompt is required",
-            request_id=request_id,
-            trace_id=trace_id,
+            request_id=req_id,
+            trace_id=trc_id,
         )
-    if not before_audio_base64 or not after_audio_base64:
+
+    try:
+        before_bytes = await before_file.read()
+        after_bytes = await after_file.read()
+    except Exception as e:
         return _err(
             "ab_judge_invalid_request",
-            "before_audio_base64 and after_audio_base64 are required",
-            request_id=request_id,
-            trace_id=trace_id,
+            f"read uploaded files failed: {e}",
+            request_id=req_id,
+            trace_id=trc_id,
         )
+
+    if not before_bytes or not after_bytes:
+        return _err(
+            "ab_judge_invalid_request",
+            "before_file and after_file are required",
+            request_id=req_id,
+            trace_id=trc_id,
+        )
+
+    # 服务端内部转换（前端传输层已是文件上传，不是 base64）
+    before_b64 = base64.b64encode(before_bytes).decode("ascii")
+    after_b64 = base64.b64encode(after_bytes).decode("ascii")
 
     api_events.notify(
         {
             "event_type": "ab_judge_started",
-            "request_id": request_id,
-            "trace_id": trace_id,
+            "request_id": req_id,
+            "trace_id": trc_id,
             "source": "api.server",
             "payload": {
                 "mime_type": mime_type,
-                "prompt_len": len(prompt),
+                "prompt_len": len(prompt_text),
+                "before_filename": before_file.filename,
+                "after_filename": after_file.filename,
             },
         }
     )
 
     try:
         judge = llm_adapter.llm_ab_judge_audio_pair(
-            prompt=prompt,
-            before_audio_base64=before_audio_base64,
-            after_audio_base64=after_audio_base64,
-            mime_type=mime_type,
-            api_key_override=llm_api_key or None,
+            prompt=prompt_text,
+            before_audio_base64=before_b64,
+            after_audio_base64=after_b64,
+            mime_type=str(mime_type or "audio/wav").strip() or "audio/wav",
+            api_key_override=(str(llm_api_key or "").strip() or None),
         )
 
         winner = str(judge.get("winner") or "tie")
@@ -1455,8 +1458,8 @@ async def audio_ab_judge(
         api_events.notify(
             {
                 "event_type": "ab_judge_completed",
-                "request_id": request_id,
-                "trace_id": trace_id,
+                "request_id": req_id,
+                "trace_id": trc_id,
                 "source": "api.server",
                 "payload": {
                     "ok": True,
@@ -1469,8 +1472,8 @@ async def audio_ab_judge(
 
         return {
             "ok": True,
-            "request_id": request_id,
-            "trace_id": trace_id,
+            "request_id": req_id,
+            "trace_id": trc_id,
             "winner": winner,
             "confidence": confidence,
             "reason": reason,
@@ -1495,8 +1498,8 @@ async def audio_ab_judge(
         api_events.notify(
             {
                 "event_type": "ab_judge_completed",
-                "request_id": request_id,
-                "trace_id": trace_id,
+                "request_id": req_id,
+                "trace_id": trc_id,
                 "source": "api.server",
                 "payload": {
                     "ok": False,
@@ -1506,7 +1509,7 @@ async def audio_ab_judge(
             }
         )
 
-        return _err(code, message, request_id=request_id, trace_id=trace_id)
+        return _err(code, message, request_id=req_id, trace_id=trc_id)
 
 
 def _evaluate_mic_projection(style_id: str, projected: dict) -> dict:
