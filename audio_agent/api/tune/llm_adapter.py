@@ -302,7 +302,11 @@ def llm_ab_judge_audio_pair(
 ) -> dict[str, Any]:
     """P2.6-2：调用 Gemini 2.5 Pro 对比 before/after 音频并输出结构化判断。"""
     maybe_load_env_file()
-    model_name = os.environ.get("AB_JUDGE_MODEL", "Gemini-2.5-pro")
+    model_name = (
+        os.environ.get("AB_JUDGE_MODEL")
+        or os.environ.get("LLM_MODEL")
+        or "Gemini-2.5-pro"
+    )
     api_key = (
         str(api_key_override or "").strip()
         or os.environ.get("AB_JUDGE_API_KEY")
@@ -468,7 +472,7 @@ def llm_ab_judge_audio_pair(
                 if pre_json:
                     body = pre_json
             preview = re.sub(r"\s+", " ", body).strip()[:280] if body else ""
-            last_http_err = f"{exc};shape={call_tag};url={call_url};body={preview}"
+            last_http_err = f"{exc};shape={call_tag};url={call_url};model={model_name};body={preview}"
             continue
         except urllib.error.URLError as exc:
             raise RuntimeError(f"ab_judge_network_error:{exc}") from exc
