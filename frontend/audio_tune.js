@@ -1,4 +1,3 @@
-// 音频调优上传与下载逻辑
 (function(){
   const form = document.getElementById('audio-tune-form');
   const fileInput = document.getElementById('audio-file-input');
@@ -26,6 +25,15 @@
     if (!result) return;
     result.classList.remove('result-ok', 'result-warn', 'result-error');
     if (type) result.classList.add(type);
+  }
+
+  function escapeHtml(s) {
+    return String(s == null ? '' : s)
+      .replaceAll('&', '&amp;')
+      .replaceAll('<', '&lt;')
+      .replaceAll('>', '&gt;')
+      .replaceAll('"', '&quot;')
+      .replaceAll("'", '&#39;');
   }
 
   if (!form) return;
@@ -79,21 +87,27 @@
           let detailHtml = '';
           let promptHtml = '';
           let requestHtml = '';
+          let autoJudgeHtml = '';
+
           if (payload.fallback) {
-            fallbackHtml = `<div style="margin:8px 0; padding:10px 14px; background:#fff3cd; border:1px solid #ffc107; border-radius:6px; color:#856404; font-size:13px;">⚠️ Agent 模式出错，已自动回退到 Direct 模式。原因：${payload.fallback_reason || '未知'}</div>`;
+            fallbackHtml = `<div style="margin:8px 0; padding:10px 14px; background:#fff3cd; border:1px solid #ffc107; border-radius:6px; color:#856404; font-size:13px;">⚠️ Agent 模式出错，已自动回退到 Direct 模式。原因：${escapeHtml(payload.fallback_reason || '未知')}</div>`;
           }
+
           const reqMeta = payload.request || {};
-          requestHtml = `<div style="margin-top:6px; font-size:13px; color:#666;">请求参数：requested_mode=${reqMeta.requested_mode || 'n/a'}，resolved_mode=${reqMeta.resolved_mode || 'n/a'}，use_llm=${reqMeta.use_llm === true ? 'true' : 'false'}，key_provided=${reqMeta.request_api_key === true ? 'true' : 'false'}，prompt_len=${reqMeta.prompt_len != null ? reqMeta.prompt_len : 'n/a'}</div>`;
+          requestHtml = `<div style="margin-top:6px; font-size:13px; color:#666;">请求参数：requested_mode=${escapeHtml(reqMeta.requested_mode || 'n/a')}，resolved_mode=${escapeHtml(reqMeta.resolved_mode || 'n/a')}，use_llm=${reqMeta.use_llm === true ? 'true' : 'false'}，key_provided=${reqMeta.request_api_key === true ? 'true' : 'false'}，prompt_len=${reqMeta.prompt_len != null ? escapeHtml(reqMeta.prompt_len) : 'n/a'}</div>`;
+
           if (payload.prompt && payload.prompt.parsed_style_id) {
-            promptHtml = `<div style="margin-top:6px; font-size:13px; color:#444;">Prompt 解析风格：${payload.prompt.parsed_style_id}（reason=${payload.prompt.reason || 'n/a'}）</div>`;
+            promptHtml = `<div style="margin-top:6px; font-size:13px; color:#444;">Prompt 解析风格：${escapeHtml(payload.prompt.parsed_style_id)}（reason=${escapeHtml(payload.prompt.reason || 'n/a')}）</div>`;
           }
+
           if (payload.tuning_profile) {
-            profileHtml = `<div style="margin-top:8px; font-size:13px; color:#444;">调优参数：增益 ${payload.tuning_profile.gain_db} dB，压缩比 ${payload.tuning_profile.compressor_ratio}</div>`;
+            profileHtml = `<div style="margin-top:8px; font-size:13px; color:#444;">调优参数：增益 ${escapeHtml(payload.tuning_profile.gain_db)} dB，压缩比 ${escapeHtml(payload.tuning_profile.compressor_ratio)}</div>`;
           }
+
           if (Array.isArray(payload.history) && payload.history.length > 0) {
             const fit = payload.evaluation && payload.evaluation.fit ? payload.evaluation.fit : 'unknown';
             const totalMs = payload.total_elapsed_ms != null ? Number(payload.total_elapsed_ms).toFixed(1) : 'unknown';
-            iterationHtml = `<div style="margin-top:6px; font-size:13px; color:#444;">Agent 迭代 ${payload.history.length} 轮，最终拟合：${fit}，总耗时：${totalMs} ms</div>`;
+            iterationHtml = `<div style="margin-top:6px; font-size:13px; color:#444;">Agent 迭代 ${payload.history.length} 轮，最终拟合：${escapeHtml(fit)}，总耗时：${escapeHtml(totalMs)} ms</div>`;
 
             const actions = Array.isArray(payload.actions) ? payload.actions : [];
             const actionMap = new Map(actions.map(item => [item.step, item]));
@@ -113,29 +127,66 @@
               if (thought) row += `\n   💭 ${thought}`;
               return row;
             });
-            detailHtml = `<pre style="margin-top:8px; font-size:12px; white-space:pre-wrap; background:#f7f8fa; padding:8px; border-radius:6px; line-height:1.6;">${detailRows.join('\n')}</pre>`;
+            detailHtml = `<pre style="margin-top:8px; font-size:12px; white-space:pre-wrap; background:#f7f8fa; padding:8px; border-radius:6px; line-height:1.6;">${escapeHtml(detailRows.join('\n'))}</pre>`;
           }
-          result.innerHTML = `<a href="${url}" download="tuned_${file.name.replace(/\.[^.]+$/, '.wav')}">下载调优后音频</a>${fallbackHtml}${requestHtml}${promptHtml}${profileHtml}${iterationHtml}${detailHtml}`;
+
+          const autoJudge = payload.auto_judge || null;
+          if (autoJudge) {
+            if (autoJudge.ok === true) {
+              const winner = autoJudge.winner || 'tie';
+              const confidence = (typeof autoJudge.confidence === 'number')
+                ? `${(autoJudge.confidence * 100).toFixed(1)}%`
+                : 'n/a';
+              const scores = autoJudge.scores || {};
+              const winnerText = winner === 'after'
+                ? '✅ 调优后更好'
+                : (winner === 'before' ? '⚠️ 调优前更好' : '➖ 两者相当');
+              autoJudgeHtml = `
+<div style="margin-top:10px; padding:10px 12px; background:#ecfdf3; border:1px solid #a7f3d0; border-radius:8px; color:#065f46;">
+  <div style="font-weight:600;">自动 AB 评价（Gemini 2.5 Pro）</div>
+  <div style="margin-top:4px;">结论：${escapeHtml(winnerText)}</div>
+  <div>置信度：${escapeHtml(confidence)}</div>
+  <div>评分：before=${escapeHtml(scores.before != null ? scores.before : 'n/a')}，after=${escapeHtml(scores.after != null ? scores.after : 'n/a')}</div>
+  <div>说明：${escapeHtml(autoJudge.reason || '无')}</div>
+</div>`;
+            } else {
+              autoJudgeHtml = `
+<div style="margin-top:10px; padding:10px 12px; background:#fffbeb; border:1px solid #fde68a; border-radius:8px; color:#92400e;">
+  <div style="font-weight:600;">自动 AB 评价</div>
+  <div style="margin-top:4px;">未完成：${escapeHtml(autoJudge.error_code || 'unknown')}</div>
+  <div>${escapeHtml(autoJudge.message || '')}</div>
+</div>`;
+            }
+          }
+
+          result.innerHTML = `<a href="${url}" download="tuned_${file.name.replace(/\.[^.]+$/, '.wav')}">下载调优后音频</a>${fallbackHtml}${requestHtml}${promptHtml}${profileHtml}${iterationHtml}${autoJudgeHtml}${detailHtml}`;
+
           const fit = payload?.evaluation?.fit;
           if (fit === 'good') setResultState('result-ok');
           else if (fit === 'warn') setResultState('result-warn');
           else if (fit === 'bad') setResultState('result-error');
           else setResultState(payload.fallback ? 'result-warn' : 'result-ok');
-          if (window.devLog) window.devLog(`audio_tune_ok resolved_mode=${reqMeta.resolved_mode || 'n/a'} prompt_reason=${payload.prompt&&payload.prompt.reason?payload.prompt.reason:'n/a'} steps=${Array.isArray(payload.history)?payload.history.length:0} fit=${payload.evaluation&&payload.evaluation.fit?payload.evaluation.fit:'unknown'}`);
+
+          if (window.devLog) {
+            const aj = payload.auto_judge || {};
+            window.devLog(
+              `audio_tune_ok resolved_mode=${reqMeta.resolved_mode || 'n/a'} prompt_reason=${payload.prompt&&payload.prompt.reason?payload.prompt.reason:'n/a'} steps=${Array.isArray(payload.history)?payload.history.length:0} fit=${payload.evaluation&&payload.evaluation.fit?payload.evaluation.fit:'unknown'} auto_judge_ok=${aj.ok===true}`
+            );
+          }
         } else {
-          result.innerHTML = `<span style="color:red">处理失败：${JSON.stringify(payload)}</span>`;
+          result.innerHTML = `<span style="color:red">处理失败：${escapeHtml(JSON.stringify(payload))}</span>`;
           setResultState('result-error');
           if (window.devLog) window.devLog(`audio_tune_payload_error ${JSON.stringify(payload)}`);
         }
       } else {
         const text = await resp.text();
-        result.innerHTML = `<span style="color:red">处理失败：${text}</span>`;
+        result.innerHTML = `<span style="color:red">处理失败：${escapeHtml(text)}</span>`;
         setResultState('result-error');
         if (window.devLog) window.devLog(`audio_tune_http_error ${text}`);
       }
     }).catch(err => {
       progress.style.display = 'none';
-      result.innerHTML = `<span style="color:red">网络错误：${err}</span>`;
+      result.innerHTML = `<span style="color:red">网络错误：${escapeHtml(String(err))}</span>`;
       setResultState('result-error');
       if (window.devLog) window.devLog(`audio_tune_network_error ${String(err)}`);
     }).finally(() => {
