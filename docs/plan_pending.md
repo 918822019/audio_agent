@@ -61,6 +61,13 @@
 对应提交：
 - `bf235e2` — `refactor: centralize audio tune response assembly via builder`
 
+### 文档与示例导航收敛（第一轮）✅
+- [x] README 收敛为统一主入口（运行 + 阅读路径）
+- [x] 新增 `docs/docs_and_examples_guide.md` 作为导航中枢
+- [x] `getting-started.md` 聚焦最短可运行路径，减少重复
+- [x] `development.md` 增补“文档去重规范 + 示例维护规范”
+- [x] `project_structure.md` 增补文档/示例分层说明
+
 ---
 
 ## 待完成（下一步）
@@ -124,6 +131,35 @@
   - `docs/audio_tune.md`（新增 AB 评测接口说明）
   - `docs/error_codes.md`（新增评测错误码）
   - `docs/event_schema.md`（新增评测事件）
+
+---
+
+### 文档与示例收敛（第二轮，新增）🆕
+
+目标：继续降低阅读成本，减少“重复文档 + 示例过多”造成的维护负担。
+
+#### [P0] D1 文档去重与权威来源固化
+- [ ] 建立“文档权威来源映射表”（每个主题只保留一个主文档）
+- [ ] 清理 README / getting-started / development 的重复段落
+- [ ] 在重复信息处改为链接，不复制内容
+- [ ] 为主要文档补充“适读对象”与“前置阅读”小节
+
+#### [P0] D2 示例分层与归档落地
+- [ ] 建立 `examples/legacy/`（或 `examples/experimental/`）并迁移低频示例
+- [ ] 保留主目录“少量高频示例”（默认不超过 5 个）
+- [ ] 为每个示例补齐“用途/输入/预期输出”头部说明
+- [ ] README 仅暴露主入口与高频示例
+
+#### [P1] D3 文档索引与导航一致性
+- [ ] 将 `docs/docs_and_examples_guide.md` 纳入 MkDocs 导航
+- [ ] 在 `docs/index.md` 增加“阅读路径”入口
+- [ ] 补充断链检查（本地脚本或 CI 轻量检查）
+
+#### [P1] D4 维护机制与门禁
+- [ ] PR 模板增加“文档影响范围”必填项
+- [ ] 对新增示例要求附最小运行命令
+- [ ] 对新增文档要求写明“是否与现有文档重叠”
+- [ ] 在 CI 中增加基础 docs build（mkdocs build）
 
 ---
 

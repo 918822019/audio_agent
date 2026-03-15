@@ -1,11 +1,16 @@
 # 快速开始
 
-> 如果你在 Windows 上部署，请优先参考 [Windows 部署指南](windows-deployment.md)。
+> Windows 用户请优先看：`windows-deployment.md`
+
+本文档只保留“最短可运行路径”。  
+更完整导航见：`docs_and_examples_guide.md`
+
+---
 
 ## 1. 环境准备
 
-- 建议 Python 3.10+
-- 建议使用虚拟环境（项目中已有 `.venv`）
+- Python 3.10+
+- 建议使用虚拟环境
 
 安装依赖：
 
@@ -13,7 +18,7 @@
 pip install -r requirements.txt
 ```
 
-Windows PowerShell 对应命令：
+Windows PowerShell：
 
 ```powershell
 python -m venv .venv
@@ -22,64 +27,61 @@ python -m pip install --upgrade pip
 python -m pip install -r requirements.txt
 ```
 
-## 2. 常用运行命令
+---
+
+## 2. 启动项目（唯一推荐入口）
 
 在项目根目录执行：
 
 ```bash
-PYTHONPATH=$PWD python examples/list_devices.py
-PYTHONPATH=$PWD python examples/stream_demo.py
-PYTHONPATH=$PWD python examples/analyze_demo.py
-PYTHONPATH=$PWD python examples/decision_demo.py
+python examples/run_backend.py
 ```
 
-Windows PowerShell 对应写法：
+浏览器打开：
 
-```powershell
-$env:PYTHONPATH = (Get-Location).Path
-python examples\list_devices.py
-python examples\stream_demo.py
-python examples\analyze_demo.py
-python examples\decision_demo.py
-```
+- http://127.0.0.1:9000/
 
-macOS 集成测试（需麦克风权限）：
-
-```bash
-PYTHONPATH=$PWD python examples/macos_integration_test.py
-```
+---
 
 ## 3. 快速验证（推荐顺序）
 
-1. 先跑 `list_devices.py`，确认设备枚举正常。
-2. 再跑 `stream_demo.py`，确认输入流可开启。
-3. 跑 `analyze_demo.py`，确认分析指标可输出。
-4. 跑 `decision_demo.py`，确认规则与策略链路可执行。
+1. 打开首页，进入开发者平台
+2. 执行一次硬件信息刷新
+3. 执行一次虚拟调优（无需真实麦克风）
+4. 执行一次 API 测试：
 
-## 4. 常见问题
+```bash
+pytest -q -m unit
+```
 
-### 无法打开输入设备
+---
 
-- 检查系统麦克风权限（尤其 macOS）
-- 确认设备未被其他应用独占
-- 降低采样率或通道数重试
+## 4. 常用命令（按需）
 
-### Windows 下命令执行策略报错（`Activate.ps1`）
+```bash
+pytest -q
+pytest -q -m integration
+pytest -q -m contract
+```
 
-- 可先执行：
+---
+
+## 5. 常见问题
+
+### 5.1 无法打开输入设备
+
+- 检查系统麦克风权限
+- 确认设备未被其它应用独占
+- 降低采样率或通道数后重试
+
+### 5.2 Windows 激活脚本报错（`Activate.ps1`）
 
 ```powershell
 Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass
 ```
 
-### 分析结果异常（例如全是 `-inf`）
+### 5.3 分析结果异常（如全是 `-inf`）
 
-- 检查输入数据是否为静音
-- 检查 PCM 范围是否在 `[-1.0, 1.0]`
-- 检查 `samplerate` 与真实流参数是否一致
-
-### 延迟估计不稳定
-
-- 使用包含瞬态的参考信号（脉冲、扫频）
-- 提高信号信噪比后再估计
-- 适当缩小 `max_lag_seconds`
+- 输入可能是静音
+- PCM 范围是否在 `[-1.0, 1.0]`
+- `samplerate` 与真实流参数是否一致

@@ -1,139 +1,101 @@
-# 开发运行入口（P1-3 已完成）
+# Audio Agent（统一开发入口）
 
-当前项目已统一开发启动方式，避免“多个入口并存”导致的新同学上手成本和维护歧义。
+本项目是一个“音频采集 + 分析 + 决策 + 调音”的工程化工具箱。  
+为降低认知成本，本文档作为唯一主入口：先跑起来，再按路径深入。
 
-## 1. 唯一推荐启动入口（Backend + Frontend）
+---
+
+## 1. 最短路径：3 分钟跑起来
+
+### 1.1 安装依赖
+
+```bash
+python -m pip install -r requirements.txt
+```
+
+### 1.2 启动后端（同时挂载前端）
 
 ```bash
 python examples/run_backend.py
 ```
 
-启动后访问：
+### 1.3 打开控制台
 
-- `http://127.0.0.1:9000/`
-
-说明：
-
-- `audio_agent.api.server` 已挂载 API 与前端静态资源；
-- 日常开发、联调、回归验证统一使用此入口。
+- http://127.0.0.1:9000/
 
 ---
 
-## 2. 其它脚本的定位（非默认入口）
+## 2. 两类前端入口
 
-以下脚本保留，但仅用于特定用途：
-
-- `examples/run_app.py`
-  - 用途：最小 Application 生命周期演示（`start/stop`）
-  - 不用于完整 API/前端联调
-- `examples/serve_frontend.py`
-  - 用途：仅静态页面预览
-  - 不包含后端 API 能力，适合纯前端样式调试
+- 开发者平台：`/static/developer.html`  
+  用于完整调试（动作执行、审计、硬件、调优、AB评测等）。
+- 使用者平台：`/static/user.html`  
+  用于简化操作与实时观察。
 
 ---
 
-## 3. examples 可选清理（已执行）
+## 3. 文档阅读顺序（推荐）
 
-为降低新同学认知负担，历史 demo 脚本已从 `examples/` 主目录归档到：
+> 文档较多，请按下面顺序阅读，避免跳读导致重复信息负担。
 
-- `examples/legacy/`
+1) `docs/getting-started.md`  
+   快速上手与常见命令（最少必要信息）
 
-归档脚本包含（如）：
+2) `docs/docs_and_examples_guide.md`  
+   文档与示例导航中枢（看全貌、找入口）
 
-- `examples/analyze_demo.py`
-- `examples/analyze_live.py`
-- `examples/analyze_usage.py`
-- `examples/decision_demo.py`
-- `examples/list_devices.py`
-- `examples/macos_integration_test.py`
-- `examples/run_mic_realtime.py`
-- `examples/run_virtual_realtime.py`
-- `examples/stream_demo.py`
-- `examples/ab_judge_real_call.py`
-- `examples/run_macos_integration.sh`
+3) `docs/agent_architecture.md`  
+   架构分层与调用关系
 
-建议：
+4) 领域文档（按需）  
+   - `docs/hardware.md`
+   - `docs/analysis.md`
+   - `docs/decision.md`
+   - `docs/audio_tune.md`
+   - `docs/event_schema.md`
+   - `docs/error_codes.md`
 
-- 日常开发只关注 `examples/run_backend.py`
-- 若需要历史样例或专项调试，再进入 `examples/legacy/` 查找
+5) 开发与维护  
+   - `docs/development.md`
+   - `docs/project_structure.md`
+
+6) 计划与进度  
+   - `docs/plan.md`
+   - `docs/plan_completed.md`
+   - `docs/plan_pending.md`
 
 ---
 
-## 4. tests 分层说明（P1-2）
+## 4. 示例使用策略（避免示例过载）
 
-当前已完成“可执行分层”：
+当前约定：
 
-- 逻辑分层：通过 `pytest marker`
-- 物理分层：通过目录 `tests/unit` / `tests/integration` / `tests/contract`
+- 默认只用：`examples/run_backend.py`
+- 其它示例按“任务驱动”选择，不建议全跑一遍
+- 历史/专项示例可逐步归档到 `examples/legacy/`（见计划文档）
 
-> 说明：历史测试可暂时保留在 `tests/` 根目录；它们会由 `conftest.py` 自动分类到对应 marker。后续可逐步迁移到分层目录。
+常用示例（按需）：
 
-### 4.1 分层定义
+- `examples/list_devices.py`：设备枚举
+- `examples/stream_demo.py`：输入流基础验证
+- `examples/analyze_demo.py`：分析模块最小例子
+- `examples/decision_demo.py`：规则与策略链路
 
-- **unit**
-  - 纯函数/模块级测试
-  - 尽量不依赖外部网络、真实硬件、全局状态
-- **integration**
-  - 跨模块链路测试（例如 API + orchestrator + adapter）
-  - 可使用 `TestClient` / `monkeypatch`
-- **contract**
-  - 对外结构契约测试（字段稳定、错误结构稳定、快照语义）
+---
 
-### 4.2 目录分层（已启用）
+## 5. 测试分层（执行建议）
 
-- `tests/unit/`
-- `tests/integration/`
-- `tests/contract/`
-
-目录优先级高于文件名推断：  
-若测试文件位于上述目录，将直接赋予对应层级 marker。
-
-### 4.3 自动打标规则
-
-在 `tests/conftest.py` 中通过 `pytest_collection_modifyitems` 自动按“目录 + 文件名”打 marker：
-
-- 目录命中：
-  - `tests/contract/**` -> `contract`
-  - `tests/integration/**` -> `integration`
-  - `tests/unit/**` -> `unit`
-- 文件名兜底：
-  - 含 `contract`/`snapshot` -> `contract`
-  - 含 `integration`/`_smoke`/`ws_` -> `integration`
-  - 其余 -> `unit`
-- 同时追加领域标签：
-  - `api / decision / tune / hardware / events / style`
-
-### 4.4 常用运行方式
-
-#### 4.4.1 全量
 ```bash
 pytest -q
-```
-
-#### 4.4.2 仅 unit
-```bash
 pytest -q -m unit
-```
-
-#### 4.4.3 仅 integration
-```bash
 pytest -q -m integration
-```
-
-#### 4.4.4 仅 contract
-```bash
 pytest -q -m contract
 ```
 
-#### 4.4.5 组合筛选
-```bash
-pytest -q -m "tune and unit"
-pytest -q -m "api and contract"
-pytest -q -m "decision and not integration"
-```
+---
 
-### 4.5 迁移建议（下一步）
+## 6. 一句话原则
 
-1. 逐步把 `tests/*.py` 迁移到物理分层目录（每次小批量）  
-2. 每批迁移后跑一遍 `pytest -q` 与关键 marker 子集  
-3. 后续可新增 `slow` marker 并在 CI 里分阶段执行
+- **入口单一**：启动只认 `examples/run_backend.py`
+- **文档分层**：主线文档短，细节文档深
+- **示例收敛**：默认示例少而精，历史示例归档
