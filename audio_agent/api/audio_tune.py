@@ -7,10 +7,13 @@ import uuid
 import urllib.request
 import urllib.error
 
-# 尝试优先从 decision.engine 直接导入 tune_audio
-# 设计意图：
-# 1) 运行时如果模块依赖完整，使用真实的调优函数；
-# 2) 如果导入失败，降级到通过 getattr 动态获取，避免启动期硬失败。
+# =========================================================
+# tune_audio 函数加载策略说明
+# =========================================================
+# 设计目标：尽量在启动期避免硬失败。
+# 1) 优先从 audio_agent.decision.engine 直接导入 tune_audio；
+# 2) 若导入异常（例如依赖链未就绪），回退到动态 getattr；
+# 3) 若最终不可用，direct fallback 会走本模块的简单增益兜底。
 try:
     from audio_agent.decision.engine import tune_audio as _imported_tune_audio
 
@@ -22,22 +25,26 @@ except Exception:
         Callable[[np.ndarray, int], np.ndarray] | None,
         getattr(engine, "tune_audio", None),
     )
+
 import tempfile
 import os
 
-# 事件模块是可选依赖：若不存在，不影响主流程。
+# =========================================================
+# 事件模块可选依赖
+# =========================================================
+# 如果 events 模块不可用，不阻断主流程，只是失去 WS/事件通知能力。
 try:
     from audio_agent.api import events as api_events
 except Exception:
     api_events = None  # type: ignore[assignment]
 
-# soundfile 可选：存在时优先用于写 WAV（通常支持 float）。
+# soundfile 可选：可用时优先写 float WAV
 try:
     import soundfile as sf  # type: ignore[import-untyped]
 except Exception:
     sf = None
 
-# 兜底 WAV 写入方案（int16）
+# scipy wavfile 作为兜底输出实现（int16）
 from scipy.io import wavfile  # type: ignore[import-untyped]
 import base64
 
@@ -48,10 +55,15 @@ from audio_agent.api.tune import orchestrator
 from audio_agent.api.tune import prompt_parser
 from audio_agent.api.tune.tools import AGENT_TOOLS, execute_tool
 
-# 将 urllib 注入 llm_adapter，便于其内部统一网络访问实现（可测试/可替换）。
+# =========================================================
+# 依赖注入说明
+# =========================================================
+# 将 urllib 模块显式挂给 llm_adapter，便于：
+# 1) 统一网络实现来源
+# 2) 测试中 monkeypatch llm_adapter.urllib.request.urlopen
 llm_adapter.urllib = urllib  # type: ignore[attr-defined]
 
-# 当前模块的路由与日志器
+# 路由与日志器
 router = APIRouter()
 logger = logging.getLogger("audio_agent.api.audio_tune")
 
@@ -65,10 +77,17 @@ def _emit_tune_event(
     source: str = "api.audio_tune",
 ) -> None:
     """
-    统一事件上报封装。
+    统一事件上报封装（best-effort）。
 
-    - 若事件模块不可用，直接返回；
-    - 若事件上报失败，静默忽略，不阻断接口主流程。
+    行为：
+      - 若 api_events 不可用，直接跳过；
+      - 若 notify 抛异常，吞掉异常，不影响接口返回。
+
+    参数：
+      event_type: 事件类型，如 upload_tune_started/step/completed
+      request_id/trace_id: 链路标识
+      payload: 业务内容
+      source: 事件来源（默认 api.audio_tune）
     """
     if api_events is None:
         return
@@ -88,14 +107,16 @@ def _emit_tune_event(
 
 def _err(code: str, message: str, *, request_id: str | None = None, trace_id: str | None = None, **extra: Any) -> dict:
     """
-    统一错误响应体结构，确保前端/调用方可稳定解析：
-    {
-      "ok": false,
-      "error": {"code": "...", "message": "..."},
-      "request_id": "...",
-      "trace_id": "...",
-      ...
-    }
+    构造统一错误响应体（稳定契约）。
+
+    结构：
+      {
+        "ok": false,
+        "error": {"code": "...", "message": "..."},
+        "request_id": "...",
+        "trace_id": "...",
+        ...
+      }
     """
     body: dict[str, Any] = {
         "ok": False,
@@ -112,10 +133,12 @@ def _err(code: str, message: str, *, request_id: str | None = None, trace_id: st
 
 def _parse_bool_form(value: Any, default: bool = True) -> bool:
     """
-    表单布尔值解析：
-    - 支持 1/true/yes/on => True
-    - 支持 0/false/no/off => False
-    - 其余非法值回退 default
+    解析 Form 字段中的布尔值。
+
+    支持：
+      True 语义: 1/true/yes/on
+      False语义: 0/false/no/off
+    其他值：回退 default
     """
     if value is None:
         return default
@@ -129,7 +152,9 @@ def _parse_bool_form(value: Any, default: bool = True) -> bool:
 
 def _style_from_prompt(prompt: str) -> dict[str, Any]:
     """
-    非 LLM 的 prompt 风格解析路径（规则/关键词等）。
+    非 LLM 路径的 prompt 风格解析（关键词规则）。
+
+    实际实现委托给 prompt_parser.style_from_prompt。
     """
     return prompt_parser.style_from_prompt(prompt)
 
@@ -139,9 +164,12 @@ def _llm_parse_prompt(
     api_key_override: str | None = None,
 ) -> dict[str, Any]:
     """
-    LLM 解析 prompt：
-    - 结合 STYLE_TARGET_CENTER_DB 进行风格映射；
-    - 若 LLM 失败，内部可回落到 style_fallback_fn。
+    LLM 路径的 prompt 解析。
+
+    说明：
+      - 使用 llm_adapter.llm_parse_prompt；
+      - 注入 STYLE_TARGET_CENTER_DB 便于风格合法性约束；
+      - 注入 style_fallback_fn 便于 LLM 异常时关键词回退。
     """
     return llm_adapter.llm_parse_prompt(
         prompt,
@@ -153,9 +181,11 @@ def _llm_parse_prompt(
 
 def _safe_float(value: Any) -> float | None:
     """
-    安全浮点转换：
-    - 转换失败返回 None
-    - NaN/Inf 返回 None
+    安全转换为 finite float。
+
+    返回：
+      - 有效浮点 -> float
+      - 非法/NaN/Inf -> None
     """
     try:
         val = float(value)
@@ -167,9 +197,7 @@ def _safe_float(value: Any) -> float | None:
 
 
 def _default_agent_profile() -> dict[str, float]:
-    """
-    获取 agent 默认调音参数配置。
-    """
+    """返回默认调音 profile。"""
     return profile_opt.default_agent_profile()
 
 
@@ -177,9 +205,7 @@ def _apply_agent_profile(
     audio: np.ndarray,
     profile: dict[str, float],
 ) -> np.ndarray:
-    """
-    将 profile 应用于音频，返回处理后的音频。
-    """
+    """将 profile 应用于音频（委托给 profile_optimizer）。"""
     return profile_opt.apply_agent_profile(audio, profile)
 
 
@@ -188,32 +214,36 @@ def _extract_audio_features(
     samplerate: int,
 ) -> dict[str, Any]:
     """
-    音频特征提取封装，输出结构尽量稳定：
-    - avg_rms_db: 平均响度（RMS dB）
-    - peak_db: 峰值电平（dB）
-    - dynamic_span_db: 峰值与 RMS 的差值（动态跨度）
-    - bands: 分频段能量（dB）
+    从音频中提取决策特征。
+
+    当前输出字段：
+      - avg_rms_db
+      - peak_db
+      - dynamic_span_db
+      - bands（频带能量字典）
+
+    实现细节：
+      - band_levels_db 优先尝试 dynamics 模块（若存在）
+      - 若无则回退到 analysis.metrics.band_levels_db
+      - 所有数值经 _safe_float 规整，避免 NaN/Inf 泄露到响应
     """
     avg_rms_db = _safe_float(dynamics.rms_db(audio))
     peak_db = _safe_float(dynamics.peak_db(audio))
 
     bands = {}
     try:
-        # 优先使用 dynamics 下的实现（若存在）
         bands = dynamics.band_levels_db(  # type: ignore[attr-defined]
             audio,
             samplerate=samplerate,
         )
     except Exception:
         try:
-            # 兜底到 metrics 模块
             from audio_agent.analysis.metrics import band_levels_db
 
             bands = band_levels_db(audio, samplerate=samplerate)
         except Exception:
             bands = {}
 
-    # 标准化 band 输出：key 统一字符串，value 统一安全浮点或 None
     normalized_bands = {}
     if isinstance(bands, dict):
         for key, value in bands.items():
@@ -236,11 +266,19 @@ def _evaluate_agent_step(
     target_center_db: float,
 ) -> dict[str, Any]:
     """
-    对当前一步调优效果做打分：
-    - 以 avg_rms_db 与 target_center_db 的误差为核心指标；
-    - |误差| <= 1dB => good
-    - |误差| <= 4dB => warn
-    - 其余 => bad
+    对当前调音结果进行单步评估。
+
+    判定逻辑（按响度误差）：
+      - |error_db| <= 1.0  -> good
+      - |error_db| <= 4.0  -> warn
+      - else               -> bad
+
+    返回：
+      {
+        "fit": "good|warn|bad",
+        "message": "...",
+        "error_db": float|None
+      }
     """
     rms_db = features.get("avg_rms_db")
     if rms_db is None:
@@ -265,9 +303,7 @@ def _step_agent_profile(
     features: dict[str, Any],
     target_center_db: float,
 ) -> dict[str, float]:
-    """
-    数值法 profile 单步更新（非 LLM）。
-    """
+    """数值法 profile 单步更新。"""
     return profile_opt.step_agent_profile(profile, features, target_center_db)
 
 
@@ -280,9 +316,12 @@ def _llm_step_agent_profile(
     api_key_override: str | None = None,
 ) -> dict[str, Any]:
     """
-    LLM+工具链的 profile 单步更新：
-    - 提供 AGENT_TOOLS 与 execute_tool；
-    - 当 LLM 输出不可用时，允许 numeric_step_fn 兜底。
+    LLM 单步调参封装。
+
+    注入内容：
+      - agent_tools 定义（AGENT_TOOLS）
+      - execute_tool_fn（执行工具）
+      - numeric_step_fn（失败时数值兜底）
     """
     return llm_adapter.llm_step_agent_profile(
         profile=profile,
@@ -299,10 +338,14 @@ def _llm_step_agent_profile(
 
 def _write_wav_file(path: str, audio: np.ndarray, samplerate: int) -> None:
     """
-    将音频写入 WAV：
-    1) 统一为 float64 并裁剪到 [-1, 1]
-    2) 若 soundfile 可用，直接写浮点 WAV
-    3) 否则转 int16，用 scipy.io.wavfile 写入
+    将音频写入 WAV 文件（统一输出链路）。
+
+    处理流程：
+      1) 转 float64 并 clip 到 [-1, 1]
+      2) 若 soundfile 可用：直接写 float wav
+      3) 否则：转 int16 后用 scipy.io.wavfile 写
+
+    这样可兼容不同部署环境，同时保证输出可播放。
     """
     data = np.asarray(audio, dtype=np.float64)
     data = np.clip(data, -1.0, 1.0)
@@ -324,10 +367,30 @@ def _auto_judge_tuned_audio(
     request_api_key: str,
 ) -> dict[str, Any]:
     """
-    自动 A/B 评价（LLM）：
-    - 将原始与调优后音频编码为 WAV base64；
-    - 调用 llm_ab_judge_audio_pair 进行主观偏好判断；
-    - 返回统一结构，失败时按错误前缀归类 error_code。
+    自动 A/B 评测：比较“调优前 vs 调优后”哪个更符合 prompt。
+
+    流程：
+      1) prompt 为空则直接跳过（返回 enabled=False）
+      2) 将 before/after 写临时 wav -> base64
+      3) 调用 llm_adapter.llm_ab_judge_audio_pair
+      4) 输出结构化结果；失败时映射 error_code
+
+    返回成功示例：
+      {
+        "enabled": True,
+        "ok": True,
+        "winner": "after",
+        "confidence": 0.88,
+        ...
+      }
+
+    返回失败示例：
+      {
+        "enabled": True,
+        "ok": False,
+        "error_code": "ab_judge_parse_failed",
+        "message": "..."
+      }
     """
     if not str(prompt_text or "").strip():
         return {
@@ -338,7 +401,7 @@ def _auto_judge_tuned_audio(
         }
 
     try:
-        # 内部工具：把 numpy 音频临时写成 wav，再读出为 base64
+        # 内部小工具：数组 -> 临时 wav -> base64
         def _wav_base64(arr: np.ndarray) -> str:
             with tempfile.NamedTemporaryFile(delete=False, suffix=".wav") as tmp:
                 tmp_path = tmp.name
@@ -374,7 +437,6 @@ def _auto_judge_tuned_audio(
             "api_url": judged.get("api_url"),
         }
     except Exception as e:
-        # 通过错误消息前缀做细分，便于前端和日志快速定位问题类型
         msg = str(e)
         if msg.startswith("ab_judge_missing_api_key"):
             code = "ab_judge_missing_api_key"
@@ -407,20 +469,27 @@ def audio_tune_endpoint(
     trace_id: str = Form(""),
 ):
     """
-    音频调优 API 主入口。
+    上传音频并执行调优（主入口）。
 
-    整体流程：
-    1) 接收上传文件并写入临时文件；
-    2) 解析音频；
-    3) 优先走 agent 编排调优（LLM + 数值兜底）；
-    4) agent 异常时自动回退 direct 模式；
-    5) 返回调优后音频（base64）及过程信息。
+    高层流程：
+      A. 读取上传文件到临时路径并解析音频
+      B. 统一 mode（当前 endpoint 以 agent 为主）
+      C. 进入 agent 编排：
+         - prompt 解析（LLM 或关键词）
+         - orchestrator 迭代调优
+         - 自动 A/B 评测（可选）
+      D. 若 agent 异常，自动回退 direct 路径
+      E. 输出 JSON（含 audio_base64）
+
+    注意：
+      - 响应以 JSON 为主，不直接流式返回音频；
+      - audio_base64 为调优后 wav 数据，前端可自行下载/播放。
     """
-    # 请求标识：若调用方没传，自动生成并让 trace_id 跟随 request_id
+    # 统一请求链路 ID
     req_id = str(request_id or uuid.uuid4().hex)
     trc_id = str(trace_id or req_id)
 
-    # 保留原始后缀，便于 process_audio_file 兼容不同输入格式
+    # 保留上传文件后缀，便于 process_audio_file 自动识别格式
     filename = file.filename or "upload.wav"
     suffix = os.path.splitext(filename)[-1]
     with tempfile.NamedTemporaryFile(delete=False, suffix=suffix) as tmp_in:
@@ -428,11 +497,14 @@ def audio_tune_endpoint(
         tmp_in_path = tmp_in.name
 
     try:
-        # 解析输入音频为 numpy 与采样率
+        # 解析音频（返回 ndarray + samplerate）
         audio_data, samplerate = fft.process_audio_file(tmp_in_path)
 
-        # mode 解析策略：
-        # 当前 endpoint 逻辑上仅支持 agent，其他 mode 会被覆盖或警告后回落 agent。
+        # =====================================================
+        # mode 策略说明
+        # =====================================================
+        # 当前端点逻辑主路径是 agent；
+        # direct 会被覆盖为 agent（若 agent 异常再内部 fallback 到 direct）。
         requested_mode = str(mode or "").strip().lower()
         resolved_mode = "agent"
         if requested_mode in {"direct"}:
@@ -447,7 +519,7 @@ def audio_tune_endpoint(
                 requested_mode,
             )
 
-        # 请求级日志，方便线上排查输入规模和参数分流
+        # 关键请求日志（便于排障）
         logger.info(
             "audio_tune_request request_id=%s trace_id=%s requested_mode=%s resolved_mode=%s file=%s samplerate=%s samples=%s",
             req_id,
@@ -459,25 +531,28 @@ def audio_tune_endpoint(
             int(np.asarray(audio_data).size),
         )
 
-        # --- Agent 主路径 ---
+        # =====================================================
+        # Agent 主路径
+        # =====================================================
         if resolved_mode == "agent":
             try:
                 prompt_text = str(prompt or "").strip()
                 use_llm_flag = _parse_bool_form(use_llm, default=True)
                 request_api_key = str(llm_api_key or "").strip()
 
-                # prompt 解析：有 prompt 且允许 LLM => 走 LLM；否则规则解析
+                # prompt 解析策略：
+                # - 有 prompt 且开启 use_llm -> LLM 解析
+                # - 否则 -> 关键词解析
                 parsed = (
                     _llm_parse_prompt(prompt_text, api_key_override=request_api_key)
                     if (prompt_text and use_llm_flag)
                     else _style_from_prompt(prompt_text)
                 )
 
-                # 风格映射目标中心响度（未知风格给默认值）
                 style_id = str(parsed.get("style_id") or "natural_chat")
                 target_center = float(STYLE_TARGET_CENTER_DB.get(style_id, -47.0))
 
-                # 调 orchestrator 执行多步调优
+                # 运行编排器
                 run_result = orchestrator.run_agent_tuning(
                     audio_data=np.asarray(audio_data, dtype=np.float64),
                     samplerate=int(samplerate),
@@ -499,7 +574,7 @@ def audio_tune_endpoint(
                     emit_event_fn=_emit_tune_event,
                 )
 
-                # 解包 orchestrator 结果
+                # 解包编排结果
                 applied = run_result["applied_audio"]
                 profile = run_result["profile"]
                 history = run_result["history"]
@@ -514,7 +589,7 @@ def audio_tune_endpoint(
                 total_elapsed_ms = run_result["total_elapsed_ms"]
                 agent_debug = run_result.get("agent_debug", {})
 
-                # 可选：自动 A/B 评价（取决于 prompt 和 API key 等条件）
+                # 自动 A/B 评测（可选）
                 auto_judge = _auto_judge_tuned_audio(
                     prompt_text=prompt_text,
                     original_audio=np.asarray(audio_data, dtype=np.float64),
@@ -530,7 +605,7 @@ def audio_tune_endpoint(
                     payload=auto_judge,
                 )
 
-                # 输出调优后音频为 WAV 并回传 base64
+                # 输出调优后 wav 并编码 base64
                 with tempfile.NamedTemporaryFile(delete=False, suffix=".wav") as tmp_out:
                     _write_wav_file(tmp_out.name, applied, samplerate)
                     tmp_out_path = tmp_out.name
@@ -539,7 +614,7 @@ def audio_tune_endpoint(
                 os.remove(tmp_in_path)
                 os.remove(tmp_out_path)
 
-                # 前端友好的 profile 摘要（保留关键参数并四舍五入）
+                # profile 摘要（对外展示做 round）
                 tuning_profile = {
                     "gain_db": round(float(profile.get("gain_db", 0.0)), 2),
                     "eq_low_db": round(float(profile.get("eq_low_db", 0.0)), 2),
@@ -548,7 +623,6 @@ def audio_tune_endpoint(
                     "compressor_threshold_db": round(float(profile.get("compressor_threshold_db", -18.0)), 2),
                 }
 
-                # Agent 成功响应
                 return {
                     "ok": True,
                     "request_id": req_id,
@@ -595,8 +669,9 @@ def audio_tune_endpoint(
                     "auto_judge": auto_judge,
                     "audio_base64": base64.b64encode(result).decode("ascii"),
                 }
+
             except Exception as agent_exc:
-                # agent 路径失败后自动回退 direct，保障接口尽量可用
+                # agent 异常 -> 回退 direct
                 logger.warning(
                     "audio_tune_agent_error request_id=%s fallback=direct file=%s error=%s",
                     req_id,
@@ -605,11 +680,13 @@ def audio_tune_endpoint(
                 )
                 resolved_mode = "direct"
 
-        # --- Direct 回退路径 ---
+        # =====================================================
+        # direct 回退路径
+        # =====================================================
         if resolved_mode == "direct":
             fallback_error = str(locals().get("agent_exc", "unknown"))
 
-            # 优先使用外部导入 tune_audio；若无则用简单增益+防削波处理
+            # 优先用外部 tune_audio；不可用则简单 +3dB 并防削波
             if tune_audio_fn is not None:
                 applied = tune_audio_fn(audio_data, samplerate)
             else:
@@ -627,8 +704,8 @@ def audio_tune_endpoint(
             os.remove(tmp_in_path)
             os.remove(tmp_out_path)
 
-            # direct 仅给最终特征，不包含迭代 history
             direct_features = _extract_audio_features(applied, samplerate)
+
             _emit_tune_event(
                 event_type="upload_tune_completed",
                 request_id=req_id,
@@ -640,6 +717,7 @@ def audio_tune_endpoint(
                     "fallback_reason": f"agent 异常，已回退到 direct 模式: {fallback_error}",
                 },
             )
+
             return {
                 "ok": True,
                 "request_id": req_id,
@@ -657,7 +735,7 @@ def audio_tune_endpoint(
             }
 
     except Exception as e:
-        # 顶层兜底：记录完整堆栈，清理输入临时文件，返回统一错误结构
+        # 顶层兜底：记录 exception + 尽力清理临时输入文件
         logger.exception(
             "audio_tune_failed request_id=%s file=%s mode=%s error=%s",
             req_id,
