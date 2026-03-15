@@ -18,13 +18,8 @@ markdown_extensions:
 nav:
   - 首页: index.md
   - 快速开始: getting-started.md
-  - Windows 部署: getting-started.md
   - 架构与模块: 架构与模块.md
-  - 模块说明:
-    - 音频调优 API: 音频调优.md
-  - 契约:
-    - 契约总览: contracts.md
-  - 开发与项目结构: development_and_structure.md
+  - 音频调优与契约: 音频调优.md
   - 计划: plans.md
 
 extra:

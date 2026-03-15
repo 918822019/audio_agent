@@ -1,9 +1,7 @@
 # 快速开始
 
-> Windows 用户请优先看：`windows-deployment.md`
-
-本文档只保留“最短可运行路径”。  
-更完整导航见：`docs_and_examples_guide.md`
+本文档包含 Linux/macOS/Windows 的最短可运行路径与常见排障。
+本文档定位为运行入口文档，完整导航请返回 `docs/index.md`。
 
 ---
 
@@ -90,7 +88,7 @@ Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass
 
 ## Windows 部署
 
-本文节合并自 `windows-deployment.md`，包含在 Windows 上的快速部署与排障要点。
+本文节为已合并的 Windows 部署内容，包含在 Windows 上的快速部署与排障要点。
 
 ### 前置要求
 
