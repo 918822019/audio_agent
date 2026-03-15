@@ -401,3 +401,57 @@ def test_orchestrator_thought_fallback_when_empty():
     assert len(out["history"]) == 1
     thought = out["history"][0].get("thought", "")
     assert isinstance(thought, str) and len(thought.strip()) > 0
+
+
+def test_orchestrator_use_llm_true_without_key_falls_back_numeric():
+    audio = np.zeros(320, dtype=np.float64)
+    samplerate = 16000
+
+    llm_called = {"v": False}
+
+    def apply_profile_fn(x, profile):
+        _ = profile
+        return np.asarray(x, dtype=np.float64)
+
+    def extract_features_fn(applied, sr):
+        _ = applied, sr
+        return {"avg_rms_db": -59.0, "peak_db": -23.0, "dynamic_span_db": 9.0, "bands": {}}
+
+    def evaluate_step_fn(features, target):
+        _ = features, target
+        return {"fit": "warn", "error_db": 5.0, "message": "warn"}
+
+    def numeric_step_fn(profile, features, target, history=None):
+        _ = features, target, history
+        out = dict(profile)
+        out["gain_db"] = float(out.get("gain_db", 0.0)) + 0.8
+        return out
+
+    def llm_step_fn(**kwargs):
+        llm_called["v"] = True
+        return {"next_profile": kwargs["profile"], "thought": "llm", "llm_used": True}
+
+    out = orchestrator.run_agent_tuning(
+        audio_data=audio,
+        samplerate=samplerate,
+        style_id="natural_chat",
+        target_center=-47.0,
+        max_steps=1,
+        min_step_ms=0,
+        use_llm=True,
+        request_api_key="",
+        request_id="rid-8",
+        trace_id="tid-8",
+        filename="demo.wav",
+        apply_profile_fn=apply_profile_fn,
+        extract_features_fn=extract_features_fn,
+        evaluate_step_fn=evaluate_step_fn,
+        numeric_step_fn=numeric_step_fn,
+        llm_step_fn=llm_step_fn,
+        default_profile_fn=lambda: {"gain_db": 0.0},
+        emit_event_fn=lambda **kwargs: None,
+    )
+
+    assert llm_called["v"] is False
+    assert len(out["history"]) == 1
+    assert out["history"][0]["llm_used"] is False
