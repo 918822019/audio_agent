@@ -32,7 +32,34 @@ python examples/run_backend.py
 
 ---
 
-## 3. tests 分层说明（P1-2）
+## 3. examples 可选清理（已执行）
+
+为降低新同学认知负担，历史 demo 脚本已从 `examples/` 主目录归档到：
+
+- `examples/legacy/`
+
+归档脚本包含（如）：
+
+- `examples/analyze_demo.py`
+- `examples/analyze_live.py`
+- `examples/analyze_usage.py`
+- `examples/decision_demo.py`
+- `examples/list_devices.py`
+- `examples/macos_integration_test.py`
+- `examples/run_mic_realtime.py`
+- `examples/run_virtual_realtime.py`
+- `examples/stream_demo.py`
+- `examples/ab_judge_real_call.py`
+- `examples/run_macos_integration.sh`
+
+建议：
+
+- 日常开发只关注 `examples/run_backend.py`
+- 若需要历史样例或专项调试，再进入 `examples/legacy/` 查找
+
+---
+
+## 4. tests 分层说明（P1-2）
 
 当前已完成“可执行分层”：
 
@@ -41,7 +68,7 @@ python examples/run_backend.py
 
 > 说明：历史测试可暂时保留在 `tests/` 根目录；它们会由 `conftest.py` 自动分类到对应 marker。后续可逐步迁移到分层目录。
 
-### 3.1 分层定义
+### 4.1 分层定义
 
 - **unit**
   - 纯函数/模块级测试
@@ -52,7 +79,7 @@ python examples/run_backend.py
 - **contract**
   - 对外结构契约测试（字段稳定、错误结构稳定、快照语义）
 
-### 3.2 目录分层（已启用）
+### 4.2 目录分层（已启用）
 
 - `tests/unit/`
 - `tests/integration/`
@@ -61,7 +88,7 @@ python examples/run_backend.py
 目录优先级高于文件名推断：  
 若测试文件位于上述目录，将直接赋予对应层级 marker。
 
-### 3.3 自动打标规则
+### 4.3 自动打标规则
 
 在 `tests/conftest.py` 中通过 `pytest_collection_modifyitems` 自动按“目录 + 文件名”打 marker：
 
@@ -76,36 +103,36 @@ python examples/run_backend.py
 - 同时追加领域标签：
   - `api / decision / tune / hardware / events / style`
 
-### 3.4 常用运行方式
+### 4.4 常用运行方式
 
-#### 3.4.1 全量
+#### 4.4.1 全量
 ```bash
 pytest -q
 ```
 
-#### 3.4.2 仅 unit
+#### 4.4.2 仅 unit
 ```bash
 pytest -q -m unit
 ```
 
-#### 3.4.3 仅 integration
+#### 4.4.3 仅 integration
 ```bash
 pytest -q -m integration
 ```
 
-#### 3.4.4 仅 contract
+#### 4.4.4 仅 contract
 ```bash
 pytest -q -m contract
 ```
 
-#### 3.4.5 组合筛选
+#### 4.4.5 组合筛选
 ```bash
 pytest -q -m "tune and unit"
 pytest -q -m "api and contract"
 pytest -q -m "decision and not integration"
 ```
 
-### 3.5 迁移建议（下一步）
+### 4.5 迁移建议（下一步）
 
 1. 逐步把 `tests/*.py` 迁移到物理分层目录（每次小批量）  
 2. 每批迁移后跑一遍 `pytest -q` 与关键 marker 子集  
