@@ -53,6 +53,14 @@
 对应提交：
 - `194cb33` — `feat: 增加LLM工具名与参数校验并补充异常回退测试`
 
+### P1-1（调音链路接口契约集中）✅
+- [x] `audio_tune.py` 中响应组装改为调用 Builder，减少内联复杂字典拼装
+- [x] 新增 `audio_agent/api/tune/response_builder.py`，统一 Agent/Direct 响应结构
+- [x] 契约定义集中到 `audio_agent/api/tune/contracts.py`（风格目标、Prompt 关键词、默认请求参数）
+
+对应提交：
+- `bf235e2` — `refactor: centralize audio tune response assembly via builder`
+
 ---
 
 ## 待完成（下一步）
