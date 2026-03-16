@@ -11,10 +11,41 @@ from audio_agent.api import events as api_events
 
 
 def _emit_trace(request_id: str, trace_id: str, span: str, stage: str, status: str, **fields: Any) -> None:
+    """
+    发送统一 trace 事件（service 层）。
+
+    参数说明（细化到变量）：
+    - request_id:
+      请求唯一标识。用于把同一请求在不同模块中的日志串起来。
+    - trace_id:
+      链路标识。用于跨 span 的追踪聚合。
+    - span:
+      当前追踪节点名，例如：
+      - tuning_service.run_audio_tune
+      - tuning_service.make_ab_judge_result
+    - stage:
+      当前阶段，常用值：
+      - start: 节点开始
+      - end:   节点结束
+      - 也可扩展 summary 等阶段
+    - status:
+      节点状态，常用 ok / error。
+    - **fields:
+      其余附加字段，会拆分成：
+      - io: 输入输出摘要（若传入）
+      - payload fields: 其他结构化字段（如 error、elapsed_ms）
+
+    设计说明：
+    - 该函数是 service 层最底层 trace 发送器；
+    - 上层函数通过 _trace_start/_trace_end_ok/_trace_end_error 复用。
+    """
     payload_fields = dict(fields)
+
+    # io 字段单独提取，避免和普通字段混在一起
     io_payload = payload_fields.pop("io", {})
     if not isinstance(io_payload, dict):
         io_payload = {}
+
     api_events.notify(
         api_events.build_trace_event(
             request_id=request_id,
@@ -37,6 +68,19 @@ def _trace_start(
     io_in: dict[str, Any],
     **fields: Any,
 ) -> float:
+    """
+    发送 start trace，并返回开始计时点。
+
+    返回值：
+    - started (float):
+      使用 perf_counter 的起始时间戳，后续用于计算 elapsed_ms。
+
+    参数说明：
+    - io_in:
+      输入摘要，最终会落到 trace.io.in，便于排查参数问题。
+    - **fields:
+      额外结构化字段，如 mode/mime_type 等。
+    """
     started = time.perf_counter()
     _emit_trace(
         request_id,
@@ -59,6 +103,17 @@ def _trace_end_ok(
     io_out: dict[str, Any],
     **fields: Any,
 ) -> None:
+    """
+    发送成功结束 trace。
+
+    参数说明：
+    - started:
+      与 _trace_start 返回值配对，计算耗时。
+    - io_out:
+      输出摘要，最终写入 trace.io.out。
+    - **fields:
+      可附加额外结构化字段。
+    """
     _emit_trace(
         request_id,
         trace_id,
@@ -79,6 +134,13 @@ def _trace_end_error(
     started: float,
     error: Exception,
 ) -> None:
+    """
+    发送失败结束 trace。
+
+    参数说明：
+    - error:
+      捕获到的异常对象，将被转成字符串写入 fields.error。
+    """
     _emit_trace(
         request_id,
         trace_id,
@@ -100,6 +162,21 @@ def _build_tune_service_io(
     llm_api_key: str,
     upload_file: Any,
 ) -> dict[str, Any]:
+    """
+    构建 run_audio_tune 的输入摘要（用于 trace.io.in）。
+
+    字段说明：
+    - mode/max_steps/min_step_ms:
+      调优流程核心控制参数。
+    - prompt_len:
+      prompt 长度（不直接放全文，避免日志过大与隐私风险）。
+    - use_llm:
+      原始字符串开关（便于复盘客户端实际传参）。
+    - llm_api_key_present:
+      仅记录 key 是否存在，不记录 key 内容。
+    - filename:
+      上传文件名（用于快速定位请求来源）。
+    """
     return {
         "mode": mode,
         "max_steps": max_steps,
@@ -112,11 +189,32 @@ def _build_tune_service_io(
 
 
 def safe_json_float(value: Any):
+    """
+    将输入转换为可 JSON 安全输出的 float。
+
+    规则：
+    - 成功转换且 finite（非 NaN/Inf）：返回 float
+    - 否则返回 None
+
+    作用：
+    - 防止 NaN/Inf 在 JSON 序列化或前端展示时引发异常。
+    """
     val = float(value)
     return val if np.isfinite(val) else None
 
 
 def clamp_int(value: Any, default: int, min_v: int, max_v: int) -> int:
+    """
+    将任意输入解析为 int，并钳制到 [min_v, max_v]。
+
+    参数说明：
+    - value:
+      原始输入，可能来自外部请求（类型不可信）。
+    - default:
+      解析失败时的默认值。
+    - min_v/max_v:
+      安全范围边界。
+    """
     try:
         parsed = int(value)
     except Exception:
@@ -125,6 +223,19 @@ def clamp_int(value: Any, default: int, min_v: int, max_v: int) -> int:
 
 
 def extract_stream_params(payload: dict) -> dict:
+    """
+    从 payload 中提取并规范化流参数。
+
+    输出字段：
+    - samplerate:
+      采样率，范围 [8000, 192000]
+    - channels:
+      通道数，范围 [1, 2]
+    - frames_per_block:
+      每次读取帧数，范围 [256, 96000]
+    - loops:
+      循环次数，范围 [1, 20]
+    """
     return {
         "samplerate": clamp_int(payload.get("samplerate", 48000), 48000, 8000, 192000),
         "channels": clamp_int(payload.get("channels", 1), 1, 1, 2),
@@ -134,24 +245,68 @@ def extract_stream_params(payload: dict) -> dict:
 
 
 def collect_stream_metrics(stream, frames_per_block: int, loops: int, samplerate: int):
+    """
+    从输入流中循环采样并计算基础指标。
+
+    参数说明：
+    - stream:
+      可读音频流对象，需支持 .read(frames_per_block)。
+    - frames_per_block:
+      每次读取的帧数。
+    - loops:
+      采样次数。
+    - samplerate:
+      用于频段分析函数 band_levels_db。
+
+    返回：
+    - iterations:
+      每次采样的指标列表，每项包含：
+      {rms_db, peak_db, bands_db}
+    - rms_values:
+      所有循环的 rms_db 列表（用于聚合统计）
+    - peak_values:
+      所有循环的 peak_db 列表（用于聚合统计）
+
+    兼容细节：
+    - stream.read 可能返回 (data, overflow_flag) 或直接 data；
+      本函数统一取 data 部分。
+    """
     iterations = []
     rms_values = []
     peak_values = []
+
     for _ in range(loops):
         chunk = stream.read(frames_per_block)
         data = chunk[0] if isinstance(chunk, tuple) else chunk
         arr = np.asarray(data, dtype=np.float64).reshape(-1)
+
         rms_value = safe_json_float(rms_db(arr))
         peak_value = safe_json_float(peak_db(arr))
         bands = band_levels_db(arr, samplerate=samplerate)
         band_values = {k: safe_json_float(v) for k, v in bands.items()}
+
         iterations.append({"rms_db": rms_value, "peak_db": peak_value, "bands_db": band_values})
         rms_values.append(rms_value)
         peak_values.append(peak_value)
+
     return iterations, rms_values, peak_values
 
 
 def build_summary(rms_values: list, peak_values: list, elapsed_ms: float) -> dict:
+    """
+    构建流采样汇总信息。
+
+    输出字段：
+    - avg_rms_db:
+      有效 rms 均值（过滤 None）
+    - avg_peak_db:
+      有效 peak 均值（过滤 None）
+    - elapsed_ms:
+      总耗时（毫秒）
+
+    备注：
+    - 若无有效值，avg_* 返回 None。
+    """
     finite_rms = [v for v in rms_values if v is not None]
     finite_peak = [v for v in peak_values if v is not None]
     return {
@@ -162,10 +317,16 @@ def build_summary(rms_values: list, peak_values: list, elapsed_ms: float) -> dic
 
 
 def style_from_prompt(prompt: str) -> dict:
+    """
+    兼容导出：通过 services 层转发 prompt 风格解析。
+    """
     return tuning_llm.parse_style_from_prompt(prompt)
 
 
 def llm_parse_prompt(prompt: str, api_key_override: str | None = None) -> dict:
+    """
+    兼容导出：通过 services 层转发 LLM prompt 解析。
+    """
     return tuning_llm.llm_parse_prompt(prompt=prompt, api_key_override=api_key_override)
 
 
@@ -181,6 +342,28 @@ def run_audio_tune(
     trace_id: str,
     logger,
 ) -> dict:
+    """
+    音频调优 service 入口（供 handler 调用）。
+
+    职责边界：
+    1) 发 service 层 trace（start/end）；
+    2) 调用 tuning_llm.run_audio_tune 执行核心流程；
+    3) 对输出做 postprocess（统一字段、兜底结构）；
+    4) 失败时补充 error trace 后抛出异常给上层处理。
+
+    参数说明（关键变量）：
+    - upload_file:
+      上传文件对象。
+    - mode/max_steps/min_step_ms/prompt/use_llm/llm_api_key:
+      调优控制参数。
+    - request_id/trace_id:
+      链路追踪标识。
+    - logger:
+      上层传入 logger（保持日志上下文一致）。
+
+    返回：
+    - dict: 标准化后的调优结果对象。
+    """
     span = "tuning_service.run_audio_tune"
     started = _trace_start(
         request_id=request_id,
@@ -210,6 +393,7 @@ def run_audio_tune(
             trace_id=trace_id,
             logger=logger,
         )
+
         out = postprocess_tune_service_output(
             out=out,
             request_id=request_id,
@@ -218,6 +402,7 @@ def run_audio_tune(
             resolved_mode="agent",
             max_steps=max_steps,
         )
+
         _trace_end_ok(
             request_id=request_id,
             trace_id=trace_id,
@@ -254,6 +439,34 @@ def make_ab_judge_result(
     notify_fn,
     err_builder,
 ) -> dict:
+    """
+    AB 评测 service 入口（供 handler 调用）。
+
+    职责边界：
+    1) 发送 service 层 trace；
+    2) 调用 tuning_llm.make_ab_judge_result；
+    3) 返回结果并记录输出摘要；
+    4) 失败时记录 error trace 并继续抛出。
+
+    参数说明：
+    - prompt:
+      用户目标描述。
+    - before_bytes/after_bytes:
+      两段音频字节。
+    - mime_type:
+      音频 mime（如 audio/wav）。
+    - llm_api_key:
+      请求级 API key。
+    - request_id/trace_id:
+      链路标识。
+    - notify_fn:
+      事件通知函数（由上层注入，可替换为 noop）。
+    - err_builder:
+      错误对象构造器（保持统一错误结构）。
+
+    返回：
+    - dict: AB 评测结果对象。
+    """
     span = "tuning_service.make_ab_judge_result"
     started = _trace_start(
         request_id=request_id,
@@ -280,6 +493,7 @@ def make_ab_judge_result(
             notify_fn=notify_fn,
             err_builder=err_builder,
         )
+
         _trace_end_ok(
             request_id=request_id,
             trace_id=trace_id,
