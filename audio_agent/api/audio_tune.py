@@ -11,7 +11,7 @@ from contextlib import contextmanager
 from typing import Any
 
 from audio_agent.api.services import tuning_service as tune_service
-from audio_agent.api.services.error_utils import build_error
+from audio_agent.api.services.error_utils import build_error, normalize_error_code
 from audio_agent.api.tune import llm_adapter
 from audio_agent.api import events as api_events
 from audio_agent.api.state import (
@@ -342,9 +342,14 @@ def _build_tune_error_summary_payload(
         "total_elapsed_ms": round((time.perf_counter() - endpoint_started) * 1000.0, 2),
     }
     if isinstance(out, dict):
+        err_obj = out.get("error") or {}
+        code = None
+        if isinstance(err_obj, dict):
+            code = err_obj.get("code")
         payload.update(
             {
-                "error": api_events.summarize_for_trace(out.get("error") or {}),
+                "error": api_events.summarize_for_trace(err_obj),
+                "error_code": normalize_error_code(code),
                 "steps": len(out.get("history") or []),
                 "actions": len(out.get("actions") or []),
                 "stop_reason": out.get("stop_reason"),
@@ -352,6 +357,7 @@ def _build_tune_error_summary_payload(
         )
     if error is not None:
         payload["error"] = error
+        payload["error_code"] = normalize_error_code("audio_tune_failed")
     return payload
 
 
@@ -639,7 +645,7 @@ async def audio_ab_judge_endpoint(
                 io={"out": {"ok": False, "error": str(e)}},
             )
             return build_error(
-                code="audio_ab_judge_failed",
+                code="ab_judge_failed",
                 message=str(e),
                 request_id=req_id,
                 trace_id=trc_id,

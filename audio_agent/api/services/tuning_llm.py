@@ -22,6 +22,7 @@ from audio_agent.api.tune import tools as agent_tools_mod
 from audio_agent.api.tune import orchestrator
 from audio_agent.api.tune import response_builder
 from audio_agent.api.style_presets import target_center_db as style_target_center_db
+from audio_agent.api.services.error_utils import normalize_error_code
 
 
 JsonDict = dict[str, Any]
@@ -224,7 +225,7 @@ def run_audio_tune(
             "ok": False,
             "request_id": request_id,
             "trace_id": trace_id,
-            "error": {"code": "upload_read_failed", "message": str(e)},
+            "error": {"code": normalize_error_code("upload_read_failed"), "message": str(e)},
         }
 
     if not raw:
@@ -233,7 +234,7 @@ def run_audio_tune(
             "ok": False,
             "request_id": request_id,
             "trace_id": trace_id,
-            "error": {"code": "empty_upload", "message": "uploaded file is empty"},
+            "error": {"code": normalize_error_code("empty_upload"), "message": "uploaded file is empty"},
         }
 
     try:
@@ -244,7 +245,7 @@ def run_audio_tune(
             "ok": False,
             "request_id": request_id,
             "trace_id": trace_id,
-            "error": {"code": "audio_decode_failed", "message": str(e)},
+            "error": {"code": normalize_error_code("audio_decode_failed"), "message": str(e)},
         }
 
     prompt_text = str(prompt or "").strip()
@@ -294,7 +295,7 @@ def run_audio_tune(
             "ok": False,
             "request_id": request_id,
             "trace_id": trace_id,
-            "error": {"code": "orchestrator_failed", "message": str(e)},
+            "error": {"code": normalize_error_code("orchestrator_failed"), "message": str(e)},
         }
 
     applied_audio = np.asarray(result.get("applied_audio"), dtype=np.float64)
@@ -693,16 +694,16 @@ def _emit_ab_judge_completed(
 
 def _ab_judge_error_code(message: str) -> str:
     if message.startswith("ab_judge_missing_api_key"):
-        return "ab_judge_missing_api_key"
+        return normalize_error_code("ab_judge_missing_api_key")
     if message.startswith("ab_judge_gateway_error"):
-        return "ab_judge_gateway_error"
+        return normalize_error_code("ab_judge_gateway_error")
     if message.startswith("ab_judge_http_error"):
-        return "ab_judge_http_error"
+        return normalize_error_code("ab_judge_http_error")
     if message.startswith("ab_judge_network_error"):
-        return "ab_judge_network_error"
+        return normalize_error_code("ab_judge_network_error")
     if message.startswith("ab_judge_parse_failed"):
-        return "ab_judge_parse_failed"
-    return "ab_judge_failed"
+        return normalize_error_code("ab_judge_parse_failed")
+    return normalize_error_code("ab_judge_failed")
 
 
 def _build_ab_judge_success_response(
@@ -746,7 +747,7 @@ def make_ab_judge_result(
 
     if not str(prompt or "").strip() or not before_bytes or not after_bytes:
         return err_builder(
-            code="ab_judge_invalid_request",
+            code=normalize_error_code("ab_judge_invalid_request"),
             message="ab_judge_invalid_request: prompt and audio files are required",
             request_id=request_id,
             trace_id=trace_id,

@@ -12,6 +12,7 @@ import urllib.request
 import logging
 
 from audio_agent.api import events as api_events
+from audio_agent.api.services.error_utils import normalize_error_code
 
 
 class AbJudgeError(RuntimeError):
@@ -21,7 +22,7 @@ class AbJudgeError(RuntimeError):
         self, message: str, *, code: str | None = None, preview: str | None = None
     ):
         super().__init__(message)
-        self.code = code
+        self.code = normalize_error_code(code)
         self.preview = preview
 
 
@@ -764,7 +765,7 @@ def _numeric_fallback_result(
         "tool_args": {},
         "llm_used": False,
         "elapsed_ms": _elapsed_ms(started),
-        "error_code": error_code,
+        "error_code": normalize_error_code(error_code),
     }
 
 
@@ -1028,7 +1029,7 @@ def llm_step_agent_profile(
             "parse_reason": "json",
         }
         if has_invalid_arg:
-            out["error_code"] = "llm_invalid_tool_args"
+            out["error_code"] = normalize_error_code("llm_invalid_tool_args")
         return out
 
     except urllib.error.HTTPError as exc:
