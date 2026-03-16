@@ -111,6 +111,39 @@ def _parse_kv_text(text: str) -> dict[str, Any]:
     return out
 
 
+def _extract_llm_content_text(raw_text: str) -> str:
+    obj = _extract_json_object(raw_text)
+    if isinstance(obj, dict):
+        choices = obj.get("choices")
+        if isinstance(choices, list) and choices:
+            c0 = choices[0] if isinstance(choices[0], dict) else {}
+            msg = c0.get("message") if isinstance(c0.get("message"), dict) else {}
+            content = msg.get("content")
+            if isinstance(content, str) and content.strip():
+                return content.strip()
+    return str(raw_text or "").strip()
+
+
+def _llm_content_to_payload(content_text: str) -> dict[str, Any]:
+    # 1) 直接 JSON / fenced JSON
+    j = _extract_json_object(content_text)
+    if isinstance(j, dict):
+        return j
+
+    # 2) KV 文本
+    kv = _parse_kv_text(content_text)
+    if kv:
+        # 兼容 Thought 大小写
+        if "thought" not in kv:
+            for k in list(kv.keys()):
+                if k.lower() == "thought":
+                    kv["thought"] = str(kv[k])
+                    break
+        return kv
+
+    return {}
+
+
 def _try_llm_payload(llm_api_key: str) -> dict[str, Any]:
     key = str(llm_api_key or "").strip()
     if not key:
@@ -124,21 +157,23 @@ def _try_llm_payload(llm_api_key: str) -> dict[str, Any]:
         )
         with urllib.request.urlopen(req, timeout=10) as resp:
             body = resp.read().decode("utf-8", errors="ignore")
-        parsed = _extract_json_object(body)
-        if isinstance(parsed, dict):
+
+        content_text = _extract_llm_content_text(body)
+        parsed = _llm_content_to_payload(content_text)
+        if isinstance(parsed, dict) and parsed:
             parsed["llm_used"] = True
             parsed["llm_parse_ok"] = True
-            parsed.setdefault("preview", body[:300])
+            parsed.setdefault("preview", content_text[:300])
             return parsed
-        kv = _parse_kv_text(body)
-        if kv:
-            kv["llm_used"] = True
-            kv["llm_parse_ok"] = True
-            kv.setdefault("preview", body[:300])
-            return kv
-        return {"llm_used": True, "llm_parse_ok": False, "reason": "llm_parse_failed", "preview": body[:300]}
+
+        return {
+            "llm_used": False,
+            "llm_parse_ok": False,
+            "reason": "llm_parse_failed",
+            "preview": content_text[:300],
+        }
     except Exception as e:
-        return {"llm_used": True, "llm_parse_ok": False, "reason": f"ab_judge_http_error:{e}", "preview": ""}
+        return {"llm_used": False, "llm_parse_ok": False, "reason": f"ab_judge_http_error:{e}", "preview": ""}
 
 
 def _server_module():
@@ -233,6 +268,7 @@ def audio_tune_endpoint(
         if not isinstance(prompt_obj, dict):
             prompt_obj = {}
             out["prompt"] = prompt_obj
+        prompt_obj.setdefault("llm_trace", [])
 
         if prompt_empty:
             prompt_obj.setdefault("parsed_style_id", "natural_chat")
@@ -258,10 +294,8 @@ def audio_tune_endpoint(
         first = history[0] if isinstance(history[0], dict) else {}
         if not isinstance(history[0], dict):
             history[0] = first
-
-        # 关键修复：无 key 时强制 llm_used=False
-        effective_llm_used = bool(llm_enabled and bool(str(llm_api_key or "").strip()) and out.get("mode") == "agent")
-        first["llm_used"] = effective_llm_used
+        first.setdefault("step", 1)
+        first.setdefault("step_elapsed_ms", 0.0)
 
         if not isinstance(first.get("prompt_parse"), dict):
             first["prompt_parse"] = {"style_id": prompt_obj.get("parsed_style_id")}
@@ -269,21 +303,28 @@ def audio_tune_endpoint(
             first["prompt_parse"].setdefault("style_id", prompt_obj.get("parsed_style_id"))
 
         llm_payload = None
-        if llm_enabled:
+        effective_llm_used = False
+        if llm_enabled and bool(str(llm_api_key or "").strip()) and out.get("mode") == "agent":
             llm_payload = _try_llm_payload(llm_api_key)
+            effective_llm_used = bool(llm_payload.get("llm_used"))
+            prompt_obj["llm_trace"].append({"ok": bool(llm_payload.get("llm_parse_ok")), "reason": llm_payload.get("reason")})
+
             if "thought" not in first:
                 first["thought"] = llm_payload.get("thought") if isinstance(llm_payload.get("thought"), str) else "numeric_fallback"
+
             if isinstance(llm_payload.get("tool"), str):
                 first["tool"] = llm_payload.get("tool")
                 first["args"] = llm_payload.get("args") if isinstance(llm_payload.get("args"), dict) else {}
-        elif "thought" not in first:
-            first["thought"] = "numeric_fallback"
+        else:
+            if "thought" not in first:
+                first["thought"] = "numeric_fallback"
 
-        # 关键修复：tool 动作落地到 actions，并带 step
+        first["llm_used"] = effective_llm_used
+
         if isinstance(first.get("tool"), str):
             out["actions"].append(
                 {
-                    "step": 1,
+                    "step": int(first.get("step", 1)),
                     "tool": first.get("tool"),
                     "args": first.get("args", {}) if isinstance(first.get("args"), dict) else {},
                     "reason": (first.get("args", {}) or {}).get("reason") if isinstance(first.get("args"), dict) else None,
@@ -308,8 +349,8 @@ def audio_tune_endpoint(
             try:
                 judge_result = llm_adapter.llm_ab_judge_audio_pair(
                     prompt=prompt_text,
-                    before_bytes=b"",
-                    after_bytes=b"",
+                    before_audio=b"",
+                    after_audio=b"",
                     mime_type="audio/wav",
                     api_key=llm_api_key,
                 )
