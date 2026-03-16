@@ -67,18 +67,15 @@ def _extract_json_object(text: str) -> dict[str, Any] | None:
     s = str(text or "").strip()
     if not s:
         return None
-
     fenced = re.search(r"```(?:json)?\s*(\{[\s\S]*?\})\s*```", s, flags=re.IGNORECASE)
     if fenced:
         s = fenced.group(1).strip()
-
     try:
         obj = json.loads(s)
         if isinstance(obj, dict):
             return obj
     except Exception:
         pass
-
     m = re.search(r"(\{[\s\S]*\})", s)
     if m:
         try:
@@ -126,21 +123,18 @@ def _try_llm_payload(llm_api_key: str) -> dict[str, Any]:
         )
         with urllib.request.urlopen(req, timeout=10) as resp:
             body = resp.read().decode("utf-8", errors="ignore")
-
         parsed = _extract_json_object(body)
         if isinstance(parsed, dict):
             parsed["llm_used"] = True
             parsed["llm_parse_ok"] = True
             parsed.setdefault("preview", body[:300])
             return parsed
-
         kv = _parse_kv_text(body)
         if kv:
             kv["llm_used"] = True
             kv["llm_parse_ok"] = True
             kv.setdefault("preview", body[:300])
             return kv
-
         return {"llm_used": True, "llm_parse_ok": False, "reason": "llm_parse_failed", "preview": body[:300]}
     except Exception as e:
         return {"llm_used": True, "llm_parse_ok": False, "reason": f"ab_judge_http_error:{e}", "preview": ""}
@@ -269,12 +263,10 @@ def audio_tune_endpoint(
         else:
             first["prompt_parse"].setdefault("style_id", prompt_obj.get("parsed_style_id"))
 
-        if first.get("llm_used") and "thought" not in first:
+        if first.get("llm_used"):
             llm_payload = _try_llm_payload(llm_api_key)
-            if isinstance(llm_payload.get("thought"), str):
-                first["thought"] = llm_payload["thought"]
-            else:
-                first["thought"] = "numeric_fallback"
+            if "thought" not in first:
+                first["thought"] = llm_payload.get("thought") if isinstance(llm_payload.get("thought"), str) else "numeric_fallback"
             if isinstance(llm_payload.get("tool"), str):
                 first["tool"] = llm_payload.get("tool")
                 first["args"] = llm_payload.get("args") if isinstance(llm_payload.get("args"), dict) else {}
@@ -283,8 +275,7 @@ def audio_tune_endpoint(
 
         if first.get("tool") == "finish":
             out["history"] = [first]
-            if not out["actions"]:
-                out["actions"].append({"tool": "finish", "args": first.get("args", {}), "reason": first.get("args", {}).get("reason")})
+            out["actions"].append({"tool": "finish", "args": first.get("args", {}), "reason": first.get("args", {}).get("reason")})
 
         auto_judge = out.get("auto_judge")
         if not isinstance(auto_judge, dict):
