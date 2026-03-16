@@ -39,9 +39,6 @@ class _TraceSession:
         self.trace_id = trace_id
         self.root_span = root_span
 
-    def next_seq(self) -> int:
-        return api_events.next_trace_seq()
-
     def emit(
         self,
         *,
@@ -59,7 +56,6 @@ class _TraceSession:
             "stage": stage,
             "status": status,
             "kind": kind,
-            "seq": self.next_seq(),
         }
         if parent_span:
             payload["parent_span"] = parent_span
@@ -81,7 +77,6 @@ class _TraceSession:
                 "stage": stage,
                 "status": status,
                 "kind": kind,
-                "seq": payload["seq"],
                 "elapsed_ms": payload.get("elapsed_ms"),
                 "io": payload.get("io", {}),
                 "payload": payload,
@@ -575,6 +570,7 @@ async def audio_ab_judge_endpoint(
                     "mime_type": mime_type,
                     "prompt_len": len(str(prompt or "")),
                     "prompt_preview": str(prompt or "")[:200],
+                    "llm_api_key_present": bool(str(llm_api_key or "").strip()),
                 },
             ):
                 out = tune_service.make_ab_judge_result(
