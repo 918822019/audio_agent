@@ -9,6 +9,7 @@ import socket
 import time
 import urllib.error
 import urllib.request
+import logging
 
 
 class AbJudgeError(RuntimeError):
@@ -35,6 +36,8 @@ class AbJudgeError(RuntimeError):
 - 将 LLM 返回解析为结构化 profile 或工具调用
 - 简单的 A/B 音频判定接口包装
 """
+
+logger = logging.getLogger("audio_agent.api.tune.llm_adapter")
 
 
 def maybe_load_env_file() -> None:
@@ -344,6 +347,15 @@ def _response_preview(content: str, response_text: str, max_len: int = 280) -> s
     return re.sub(r"\s+", " ", str(preview_source or "")).strip()[:max_len] or "<empty>"
 
 
+def _response_full_for_log(content: str, response_text: str, max_len: int = 50000) -> str:
+    """构造“尽可能完整”的日志输出文本（仍做上限保护，避免日志爆炸）。"""
+    source = content if str(content or "").strip() else response_text
+    normalized = re.sub(r"\r\n?", "\n", str(source or ""))
+    if len(normalized) <= max_len:
+        return normalized
+    return normalized[:max_len] + "\n...[truncated]"
+
+
 def _numeric_fallback_result(
     *,
     profile: dict[str, float],
@@ -554,6 +566,7 @@ def _execute_ab_judge_candidate_call(
 ) -> dict[str, Any]:
     """执行一次 A/B 候选调用并解析结果；HTTPError 交由上层决定是否重试下一个形态。"""
     response_text = ""
+    content = ""
     try:
         req = urllib.request.Request(
             call_url,
@@ -565,6 +578,14 @@ def _execute_ab_judge_candidate_call(
             response_text = resp.read().decode("utf-8", errors="replace")
 
         content = extract_llm_message_content(response_text)
+        logger.info(
+            "ab_judge_raw_response shape=%s url=%s model=%s raw_content=%s",
+            call_tag,
+            call_url,
+            model_name,
+            _response_full_for_log(content, response_text),
+        )
+
         parsed = parse_llm_json_object(content)
         return _build_ab_judge_output(
             parsed=parsed,
@@ -573,14 +594,49 @@ def _execute_ab_judge_candidate_call(
             call_url=call_url,
             call_tag=call_tag,
         )
-    except urllib.error.HTTPError:
+    except urllib.error.HTTPError as exc:
+        body = ""
+        try:
+            body = exc.read().decode("utf-8", errors="replace")
+        except Exception:
+            body = ""
+        logger.warning(
+            "ab_judge_http_error_detail shape=%s url=%s model=%s status=%s body=%s",
+            call_tag,
+            call_url,
+            model_name,
+            getattr(exc, "code", "unknown"),
+            _response_full_for_log("", body),
+        )
         raise
     except urllib.error.URLError as exc:
+        logger.warning(
+            "ab_judge_url_error_detail shape=%s url=%s model=%s error=%s",
+            call_tag,
+            call_url,
+            model_name,
+            str(exc),
+        )
         raise RuntimeError(f"ab_judge_network_error:{exc}") from exc
     except ValueError as exc:
+        logger.warning(
+            "ab_judge_parse_error_detail shape=%s url=%s model=%s error=%s raw_content=%s",
+            call_tag,
+            call_url,
+            model_name,
+            str(exc),
+            _response_full_for_log(content, response_text),
+        )
         preview = _response_preview("", response_text, max_len=280)
         raise RuntimeError(f"ab_judge_parse_failed:{exc};preview={preview}") from exc
     except Exception as exc:
+        logger.exception(
+            "ab_judge_exception_detail shape=%s url=%s model=%s raw_content=%s",
+            call_tag,
+            call_url,
+            model_name,
+            _response_full_for_log(content, response_text),
+        )
         raise RuntimeError(f"ab_judge_exception:{exc}") from exc
 
 
@@ -981,29 +1037,45 @@ def llm_ab_judge_audio_pair(
                 if pre_json:
                     body = pre_json
             preview = re.sub(r"\s+", " ", body).strip()[:280] if body else ""
+            logger.warning(
+                "ab_judge_attempt_failed_http shape=%s url=%s model=%s status=%s body_full=%s",
+                call_tag,
+                call_url,
+                model_name,
+                getattr(exc, "code", "unknown"),
+                _response_full_for_log("", body),
+            )
             last_http_err = f"{exc};shape={call_tag};url={call_url};model={model_name};body={preview}"
             continue
         except RuntimeError as exc:
-            # 将解析失败视为该调用形态不可用，记录最后错误并尝试下一个候选
             msg = str(exc)
             if msg.startswith("ab_judge_parse_failed:"):
-                # 提取 preview 以便诊断
+                logger.warning(
+                    "ab_judge_attempt_failed_parse shape=%s url=%s model=%s error=%s",
+                    call_tag,
+                    call_url,
+                    model_name,
+                    msg,
+                )
                 try:
                     preview = msg.split(";preview=", 1)[1]
                 except Exception:
                     preview = ""
                 last_http_err = f"parse_failed;shape={call_tag};url={call_url};model={model_name};preview={preview}"
                 continue
-            # 其它 RuntimeError 不吞并，向上抛出
+            logger.warning(
+                "ab_judge_attempt_failed_runtime shape=%s url=%s model=%s error=%s",
+                call_tag,
+                call_url,
+                model_name,
+                msg,
+            )
             raise
 
     msg = f"ab_judge_http_error:{last_http_err or 'unknown_http_error'}"
-    # 如果最后的错误是解析失败（parse_failed），历史上某些调用期望抛出 RuntimeError
-    # 包含 'ab_judge_parse_failed'，为了兼容测试与调用方，我们在此情形下改为抛出 RuntimeError
     if last_http_err and str(last_http_err).startswith("parse_failed"):
         raise RuntimeError(f"ab_judge_parse_failed:{last_http_err}")
 
-    # 提供结构化异常以便上层更可靠地处理和诊断
     raise AbJudgeError(msg, code="ab_judge_http_error", preview=(last_http_err or None))
 
 
