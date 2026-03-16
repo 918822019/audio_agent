@@ -1,110 +1,147 @@
-"""常用信号指标计算：SNR、THD、频率响应带能量等。
+"""音频指标计算模块（analysis.metrics）。
 
-本模块提供直播/录音场景中实用的信号质量估计函数：
-- `snr_db`: 基于 RMS 的信噪比估计（支持传入噪声或自动估计背景噪声）。
-- `thd_percent`: 总谐波失真（THD %），对含基频的信号使用时域投影估计谐波幅值以提高精度。
-- `band_levels_db`: 计算指定频带的幅值能量并以 dB 报告，便于快速诊断频谱不平衡。
+设计目标：
+- 提供稳健的工程化音频分析特征；
+- 覆盖时域、频域、声卡调校相关（频响/工频/立体声一致性）指标；
+- 保持输入友好：支持 1-D（mono）与 2-D（多通道）数组。
 
-注意：这些方法为工程估计，针对实时/批量场景做了权衡，若需符合工业测量标准（如 IEC）请使用专门测量流程。
+说明：
+- 大多数函数返回 float 或 Dict[str, float]，便于直接入库或规则引擎消费；
+- 默认假设满刻度 ref=1.0（dBFS 语义）；
+- 对空输入、极短输入做了防御性处理，避免抛异常。
 """
 
-from typing import List, Tuple, Dict, Optional
+from __future__ import annotations
+
+from typing import Dict, List, Optional, Tuple
+
 import numpy as np
 
-from .fft import compute_spectrum
 from .dynamics import rms_db
+from .fft import compute_spectrum
+
+
+# -----------------------------
+# 基础工具
+# -----------------------------
+_EPS = 1e-20
+
+
+def _safe_float(x: float, default: float = 0.0) -> float:
+    """将数值安全转换为有限 float。"""
+    v = float(x)
+    if not np.isfinite(v):
+        return default
+    return v
 
 
 def _to_mono_float64(signal: np.ndarray) -> np.ndarray:
-    """将输入信号转换为 float64 单声道。"""
+    """转换为 float64 单声道。"""
     x = np.asarray(signal, dtype=np.float64)
+    if x.ndim == 0:
+        x = x.reshape(1)
     if x.ndim > 1:
         x = np.mean(x, axis=1)
+    if x.size == 0:
+        return np.zeros(1, dtype=np.float64)
     return x
 
 
 def _to_stereo_float64(signal: np.ndarray) -> np.ndarray:
-    """将输入转换为 shape=(N, C) 的 float64，多通道不足2时复制。"""
+    """转换为 shape=(N, 2+) 的 float64；不足双通道时复制。"""
     x = np.asarray(signal, dtype=np.float64)
+    if x.ndim == 0:
+        x = x.reshape(1, 1)
     if x.ndim == 1:
         x = np.stack([x, x], axis=1)
     elif x.ndim == 2 and x.shape[1] == 1:
         x = np.repeat(x, 2, axis=1)
+    if x.shape[0] == 0:
+        x = np.zeros((1, 2), dtype=np.float64)
     return x
 
 
-def _frame_rms(
-    signal: np.ndarray, frame_size: int = 2048, hop: int = 1024
-) -> np.ndarray:
-    """计算信号的帧级 RMS（Root Mean Square）序列。"""
-    x = _to_mono_float64(signal)
-    N = x.shape[0]
-    if N < frame_size:
-        return np.array([np.sqrt(np.mean(x**2))])
-    frames = []
-    for i in range(0, N - frame_size + 1, hop):
-        f = x[i : i + frame_size]
-        frames.append(np.sqrt(np.mean(f * f)))
-    return np.array(frames)
-
-
 def _frame_signal(
-    signal: np.ndarray, frame_size: int = 2048, hop: int = 1024
+    signal: np.ndarray,
+    frame_size: int = 2048,
+    hop: int = 1024,
 ) -> np.ndarray:
-    """将信号按帧切分为 shape=(n_frames, frame_size) 的数组。"""
+    """分帧，返回 (n_frames, frame_size)。"""
+    frame_size = max(1, int(frame_size))
+    hop = max(1, int(hop))
+
     x = _to_mono_float64(signal)
-    N = x.shape[0]
-    if N < frame_size:
+    n = x.shape[0]
+
+    if n < frame_size:
         pad = np.zeros(frame_size, dtype=np.float64)
-        pad[:N] = x
+        pad[:n] = x
         return pad[None, :]
+
     frames = []
-    for i in range(0, N - frame_size + 1, hop):
+    for i in range(0, n - frame_size + 1, hop):
         frames.append(x[i : i + frame_size])
+    if not frames:
+        pad = np.zeros(frame_size, dtype=np.float64)
+        pad[: min(n, frame_size)] = x[: min(n, frame_size)]
+        return pad[None, :]
     return np.stack(frames, axis=0)
 
 
+def _frame_rms(
+    signal: np.ndarray,
+    frame_size: int = 2048,
+    hop: int = 1024,
+) -> np.ndarray:
+    """帧级 RMS 序列。"""
+    frames = _frame_signal(signal, frame_size=frame_size, hop=hop)
+    return np.sqrt(np.mean(frames * frames, axis=1))
+
+
+# -----------------------------
+# 经典指标
+# -----------------------------
 def estimate_noise_rms(
     signal: np.ndarray,
     frame_size: int = 2048,
     hop: int = 1024,
     percentile: float = 10.0,
 ) -> float:
-    """估计信号中的背景噪声 RMS 水平。"""
+    """基于低能量分位帧估计噪声 RMS。"""
     frms = _frame_rms(signal, frame_size=frame_size, hop=hop)
     if frms.size == 0:
         return 0.0
-    threshold = np.percentile(frms, percentile)
-    noise_frames = frms[frms <= threshold]
-    if noise_frames.size == 0:
-        noise_frames = np.array([np.min(frms)])
-    return float(np.sqrt(np.mean(noise_frames**2)))
+    q = float(np.clip(percentile, 0.0, 100.0))
+    thr = np.percentile(frms, q)
+    nframes = frms[frms <= thr]
+    if nframes.size == 0:
+        nframes = np.array([np.min(frms)])
+    return _safe_float(np.sqrt(np.mean(nframes**2)), default=0.0)
 
 
 def snr_db(signal: np.ndarray, noise: Optional[np.ndarray] = None, **kwargs) -> float:
-    """计算信噪比 SNR（dB）。"""
+    """SNR(dB)；若 noise=None 则自动估噪。"""
     x = _to_mono_float64(signal)
     if noise is None:
-        noise_rms = estimate_noise_rms(
+        n_rms = estimate_noise_rms(
             x,
-            **{
-                k: v
-                for k, v in kwargs.items()
-                if k in ("frame_size", "hop", "percentile")
-            },
+            frame_size=kwargs.get("frame_size", 2048),
+            hop=kwargs.get("hop", 1024),
+            percentile=kwargs.get("percentile", 10.0),
         )
-        sig_rms = float(np.sqrt(np.mean(x**2)))
+        s_rms = _safe_float(np.sqrt(np.mean(x**2)), default=0.0)
     else:
         n = _to_mono_float64(noise)
-        noise_rms = float(np.sqrt(np.mean(n**2)))
+        n_rms = _safe_float(np.sqrt(np.mean(n**2)), default=0.0)
         if n.shape == x.shape:
-            sig_clean = x - n
-            sig_rms = float(np.sqrt(np.mean(sig_clean**2)))
+            clean = x - n
+            s_rms = _safe_float(np.sqrt(np.mean(clean**2)), default=0.0)
         else:
-            sig_rms = float(np.sqrt(np.mean(x**2)))
-    if noise_rms <= 0 or sig_rms <= 0:
+            s_rms = _safe_float(np.sqrt(np.mean(x**2)), default=0.0)
+
+    if s_rms <= _EPS or n_rms <= _EPS:
         return float("-inf")
-    return 20.0 * np.log10(sig_rms / noise_rms)
+    return _safe_float(20.0 * np.log10(s_rms / n_rms), default=float("-inf"))
 
 
 def thd_percent(
@@ -114,43 +151,47 @@ def thd_percent(
     fmin: float = 50.0,
     fmax: float = 2000.0,
 ) -> float:
-    """估算总谐波失真 THD（%）。"""
+    """总谐波失真（THD, %）。"""
     x = _to_mono_float64(signal)
-    N = x.shape[0]
-    n_fft = max(4096, N * 8)
+    n = x.shape[0]
+    if n <= 4 or samplerate <= 0:
+        return float("nan")
+
+    n_fft = max(4096, n * 8)
     freqs, mag = compute_spectrum(x, samplerate, n_fft=n_fft)
-    mask = (freqs >= fmin) & (freqs <= fmax)
-    if not np.any(mask):
-        return float("nan")
-    idx_range = np.where(mask)[0]
-    idx_fund_offset = int(idx_range[np.argmax(mag[idx_range])])
-    fund_freq = freqs[idx_fund_offset]
-    fund_mag = mag[idx_fund_offset]
-    if fund_mag <= 0 or fund_freq <= 0:
+
+    m = (freqs >= fmin) & (freqs <= fmax)
+    if not np.any(m):
         return float("nan")
 
-    t = np.arange(N) / float(samplerate)
+    idxs = np.where(m)[0]
+    fund_idx = int(idxs[np.argmax(mag[idxs])])
+    fund_f = float(freqs[fund_idx])
+    if fund_f <= 0:
+        return float("nan")
 
-    def amp_at(freq: float) -> float:
+    t = np.arange(n) / float(samplerate)
+
+    def _amp_at(freq: float) -> float:
         c = np.cos(2.0 * np.pi * freq * t)
         s = np.sin(2.0 * np.pi * freq * t)
-        re = 2.0 / N * float(np.sum(x * c))
-        im = 2.0 / N * float(np.sum(x * s))
+        re = 2.0 / n * float(np.sum(x * c))
+        im = 2.0 / n * float(np.sum(x * s))
         return float(np.sqrt(re * re + im * im))
 
-    fund_amp = amp_at(fund_freq)
-    if fund_amp <= 0:
+    a1 = _amp_at(fund_f)
+    if a1 <= _EPS:
         return float("nan")
-    harm_sum_sq = 0.0
-    for k in range(2, n_harmonics + 1):
-        target = fund_freq * k
-        if target > samplerate / 2.0:
-            break
-        a = amp_at(target)
-        harm_sum_sq += a * a
 
-    thd = (np.sqrt(harm_sum_sq) / fund_amp) * 100.0
-    return float(thd)
+    harm_sq = 0.0
+    for k in range(2, max(2, int(n_harmonics)) + 1):
+        fk = fund_f * k
+        if fk >= samplerate / 2.0:
+            break
+        ak = _amp_at(fk)
+        harm_sq += ak * ak
+
+    return _safe_float((np.sqrt(harm_sq) / a1) * 100.0, default=float("nan"))
 
 
 def band_levels_db(
@@ -159,25 +200,30 @@ def band_levels_db(
     bands: Optional[List[Tuple[float, float]]] = None,
     ref: float = 1.0,
 ) -> Dict[str, float]:
-    """返回若干频带（Hz）内的能量（dB）。"""
+    """频带能量（dB）。"""
     if bands is None:
         bands = [(30.0, 150.0), (150.0, 500.0), (500.0, 5000.0)]
+
     freqs, mag = compute_spectrum(signal, samplerate)
     out: Dict[str, float] = {}
+    refv = max(float(ref), _EPS)
     for low, high in bands:
-        mask = (freqs >= low) & (freqs < high)
-        if not np.any(mask):
-            out[f"{int(low)}-{int(high)}Hz"] = float("-inf")
+        key = f"{int(low)}-{int(high)}Hz"
+        m = (freqs >= low) & (freqs < high)
+        if not np.any(m):
+            out[key] = float("-inf")
             continue
-        band_mag = mag[mask]
-        band_rms = float(np.sqrt(np.mean(band_mag**2)))
-        if band_rms <= 0:
-            out[f"{int(low)}-{int(high)}Hz"] = float("-inf")
+        v = float(np.sqrt(np.mean(mag[m] ** 2)))
+        if v <= _EPS:
+            out[key] = float("-inf")
         else:
-            out[f"{int(low)}-{int(high)}Hz"] = 20.0 * np.log10(band_rms / ref)
+            out[key] = _safe_float(20.0 * np.log10(v / refv), default=float("-inf"))
     return out
 
 
+# -----------------------------
+# 声卡调校相关指标
+# -----------------------------
 def frequency_response_deviation_db(
     signal: np.ndarray,
     samplerate: float,
@@ -186,30 +232,29 @@ def frequency_response_deviation_db(
     fmax: Optional[float] = None,
     n_fft: Optional[int] = None,
 ) -> Dict[str, float]:
-    """频响偏离（相对目标斜率）统计。"""
+    """相对目标斜率的频响偏离统计（mean/p95/max）。"""
     x = _to_mono_float64(signal)
+    if samplerate <= 0:
+        return {"fr_dev_db_mean": 0.0, "fr_dev_db_p95": 0.0, "fr_dev_db_max": 0.0}
     if fmax is None:
         fmax = samplerate / 2.0
+
     freqs, mag = compute_spectrum(x, samplerate, n_fft=n_fft)
-    mask = (freqs >= fmin) & (freqs <= fmax)
-    if not np.any(mask):
-        return {
-            "fr_dev_db_mean": 0.0,
-            "fr_dev_db_p95": 0.0,
-            "fr_dev_db_max": 0.0,
-        }
-    f = freqs[mask]
-    m = 20.0 * np.log10(np.maximum(mag[mask], 1e-20))
-    # 目标曲线：以 fmin 为参考的线性 octave 斜率
-    target = target_slope_db_per_octave * np.log2(np.maximum(f, 1e-20) / fmin)
-    dev = m - target
-    # 去掉整体增益偏移，只看“形状偏差”
+    m = (freqs >= fmin) & (freqs <= fmax)
+    if not np.any(m):
+        return {"fr_dev_db_mean": 0.0, "fr_dev_db_p95": 0.0, "fr_dev_db_max": 0.0}
+
+    f = freqs[m]
+    db = 20.0 * np.log10(np.maximum(mag[m], _EPS))
+    target = target_slope_db_per_octave * np.log2(np.maximum(f, _EPS) / max(fmin, _EPS))
+    dev = db - target
     dev = dev - np.mean(dev)
     adev = np.abs(dev)
+
     return {
-        "fr_dev_db_mean": float(np.mean(adev)),
-        "fr_dev_db_p95": float(np.percentile(adev, 95)),
-        "fr_dev_db_max": float(np.max(adev)),
+        "fr_dev_db_mean": _safe_float(np.mean(adev)),
+        "fr_dev_db_p95": _safe_float(np.percentile(adev, 95)),
+        "fr_dev_db_max": _safe_float(np.max(adev)),
     }
 
 
@@ -218,27 +263,36 @@ def stereo_consistency(
     samplerate: float,
     max_lag_ms: float = 2.0,
 ) -> Dict[str, float]:
-    """左右声道一致性：电平差、相关性、相对延迟。"""
+    """立体声一致性：电平差、相关系数、相对时延。"""
     x = _to_stereo_float64(signal)
-    left = x[:, 0]
-    right = x[:, 1]
-    l_rms = np.sqrt(np.mean(left**2)) + 1e-20
-    r_rms = np.sqrt(np.mean(right**2)) + 1e-20
-    lr_level_diff_db = float(20.0 * np.log10(l_rms / r_rms))
+    l = x[:, 0]
+    r = x[:, 1]
 
-    if np.std(left) <= 1e-20 or np.std(right) <= 1e-20:
+    lr_level_diff_db = _safe_float(
+        20.0 * np.log10((np.sqrt(np.mean(l**2)) + _EPS) / (np.sqrt(np.mean(r**2)) + _EPS))
+    )
+
+    if np.std(l) <= _EPS or np.std(r) <= _EPS:
         lr_corr = 0.0
     else:
-        lr_corr = float(np.corrcoef(left, right)[0, 1])
+        lr_corr = _safe_float(np.corrcoef(l, r)[0, 1], default=0.0)
 
-    max_lag = int(max_lag_ms * 1e-3 * samplerate)
-    max_lag = max(1, max_lag)
-    n = 1 << ((len(left) + len(right) - 1) - 1).bit_length()
-    R = np.fft.rfft(left, n=n)
-    S = np.fft.rfft(right, n=n)
-    corr = np.fft.irfft(R * np.conj(S), n=n)
-    corr = np.concatenate([corr[-max_lag:], corr[: max_lag + 1]])
-    lag = int(np.argmax(np.abs(corr)) - max_lag)
+    if samplerate <= 0:
+        return {
+            "lr_level_diff_db": lr_level_diff_db,
+            "lr_corr": lr_corr,
+            "lr_delay_samples": 0.0,
+            "lr_delay_ms": 0.0,
+        }
+
+    max_lag = max(1, int(max_lag_ms * 1e-3 * samplerate))
+    n = 1 << ((len(l) + len(r) - 1) - 1).bit_length()
+    L = np.fft.rfft(l, n=n)
+    R = np.fft.rfft(r, n=n)
+    c = np.fft.irfft(L * np.conj(R), n=n)
+    c = np.concatenate([c[-max_lag:], c[: max_lag + 1]])
+    lag = int(np.argmax(np.abs(c)) - max_lag)
+
     return {
         "lr_level_diff_db": lr_level_diff_db,
         "lr_corr": lr_corr,
@@ -255,24 +309,23 @@ def hum_components_db(
     bandwidth_hz: float = 1.0,
     n_fft: Optional[int] = None,
 ) -> Dict[str, float]:
-    """工频嗡声分量（基波及谐波）幅值 dBFS 与总量。"""
+    """工频嗡声分量（基波+谐波）与总量。"""
     x = _to_mono_float64(signal)
     freqs, mag = compute_spectrum(x, samplerate, n_fft=n_fft)
+
     out: Dict[str, float] = {}
-    powers = []
-    for k in range(1, n_harmonics + 1):
-        f0 = mains_freq * k
-        if f0 >= samplerate / 2.0:
+    ps: List[float] = []
+    for k in range(1, max(1, int(n_harmonics)) + 1):
+        fk = mains_freq * k
+        if fk >= samplerate / 2.0:
             break
-        mask = (freqs >= (f0 - bandwidth_hz)) & (freqs <= (f0 + bandwidth_hz))
-        if not np.any(mask):
-            amp = 0.0
-        else:
-            amp = float(np.sqrt(np.mean(mag[mask] ** 2)))
-        out[f"hum_{int(round(f0))}hz_db"] = float(20.0 * np.log10(max(amp, 1e-20)))
-        powers.append(amp * amp)
-    hum_total = float(np.sqrt(np.sum(powers))) if powers else 0.0
-    out["hum_total_db"] = float(20.0 * np.log10(max(hum_total, 1e-20)))
+        m = (freqs >= fk - bandwidth_hz) & (freqs <= fk + bandwidth_hz)
+        a = float(np.sqrt(np.mean(mag[m] ** 2))) if np.any(m) else 0.0
+        out[f"hum_{int(round(fk))}hz_db"] = _safe_float(20.0 * np.log10(max(a, _EPS)))
+        ps.append(a * a)
+
+    total = float(np.sqrt(np.sum(ps))) if ps else 0.0
+    out["hum_total_db"] = _safe_float(20.0 * np.log10(max(total, _EPS)))
     return out
 
 
@@ -282,22 +335,18 @@ def noise_floor_dbfs(
     hop: int = 2048,
     percentile: float = 10.0,
 ) -> Dict[str, float]:
-    """噪声底（dBFS）与 A 加权近似噪声底（dBFS）。"""
+    """噪声底（普通 + A-weight 近似）。"""
     x = _to_mono_float64(signal)
     nrms = estimate_noise_rms(x, frame_size=frame_size, hop=hop, percentile=percentile)
-    base_db = float(20.0 * np.log10(max(nrms, 1e-20)))
+    base_db = _safe_float(20.0 * np.log10(max(nrms, _EPS)))
 
-    # A-weight 近似：简化高通 + 高频提升（工程近似）
-    # y[n] = x[n] - x[n-1] （高通）后再做轻微一阶 pre-emphasis
+    # 轻量近似：高通 + pre-emphasis
     y = np.empty_like(x)
-    if x.size == 0:
-        y = x
-    else:
-        y[0] = x[0]
-        y[1:] = x[1:] - x[:-1]
-        y[1:] = y[1:] - 0.95 * y[:-1]
+    y[0] = x[0]
+    y[1:] = x[1:] - x[:-1]
+    y[1:] = y[1:] - 0.95 * y[:-1]
     nrms_a = estimate_noise_rms(y, frame_size=frame_size, hop=hop, percentile=percentile)
-    a_db = float(20.0 * np.log10(max(nrms_a, 1e-20)))
+    a_db = _safe_float(20.0 * np.log10(max(nrms_a, _EPS)))
 
     return {
         "noise_floor_dbfs": base_db,
@@ -311,15 +360,16 @@ def clipping_events(
     min_event_len: int = 2,
     samplerate: Optional[float] = None,
 ) -> Dict[str, float]:
-    """削波事件统计（连续超阈值段）。"""
+    """削波事件统计（连续超阈值段计数）。"""
     x = _to_mono_float64(signal)
-    if x.size == 0:
-        return {"clip_event_count": 0.0, "clip_event_rate_per_s": 0.0}
-    mask = np.abs(x) >= clip_threshold
+    th = abs(float(clip_threshold))
+    min_event_len = max(1, int(min_event_len))
+
+    mask = np.abs(x) >= th
     count = 0
     run = 0
-    for m in mask:
-        if m:
+    for b in mask:
+        if b:
             run += 1
         else:
             if run >= min_event_len:
@@ -327,29 +377,38 @@ def clipping_events(
             run = 0
     if run >= min_event_len:
         count += 1
+
     if samplerate is not None and samplerate > 0:
-        rate = float(count / (x.size / samplerate))
+        rate = float(count / (len(x) / samplerate))
     else:
         rate = 0.0
-    return {"clip_event_count": float(count), "clip_event_rate_per_s": rate}
+
+    return {
+        "clip_event_count": float(count),
+        "clip_event_rate_per_s": _safe_float(rate),
+    }
 
 
+# -----------------------------
+# 时频统计特征
+# -----------------------------
 def zero_crossing_rate(
-    signal: np.ndarray, frame_size: int = 2048, hop: int = 1024
+    signal: np.ndarray,
+    frame_size: int = 2048,
+    hop: int = 1024,
 ) -> Dict[str, float]:
-    """计算过零率（ZCR）统计特征。"""
+    """过零率统计。"""
     frames = _frame_signal(signal, frame_size=frame_size, hop=hop)
-    zcr_vals = []
+    vals = []
     for f in frames:
         s = np.sign(f)
         s[s == 0] = 1
-        z = np.mean(s[:-1] != s[1:]) if f.size > 1 else 0.0
-        zcr_vals.append(float(z))
-    arr = np.asarray(zcr_vals, dtype=np.float64)
+        vals.append(float(np.mean(s[:-1] != s[1:])) if f.size > 1 else 0.0)
+    a = np.asarray(vals, dtype=np.float64)
     return {
-        "zcr_mean": float(np.mean(arr)),
-        "zcr_std": float(np.std(arr)),
-        "zcr_median": float(np.median(arr)),
+        "zcr_mean": _safe_float(np.mean(a)),
+        "zcr_std": _safe_float(np.std(a)),
+        "zcr_median": _safe_float(np.median(a)),
     }
 
 
@@ -359,14 +418,13 @@ def spectral_shape_features(
     rolloff_percent: float = 0.85,
     n_fft: Optional[int] = None,
 ) -> Dict[str, float]:
-    """计算谱形状特征：质心、带宽、滚降、平坦度。"""
+    """谱形状：质心、带宽、滚降、平坦度。"""
     x = _to_mono_float64(signal)
     freqs, mag = compute_spectrum(x, samplerate, n_fft=n_fft)
-    eps = 1e-20
-    m = np.maximum(mag, eps)
-    power = m * m
-    p_sum = float(np.sum(power))
-    if p_sum <= 0:
+    m = np.maximum(mag, _EPS)
+    p = m * m
+    ps = float(np.sum(p))
+    if ps <= _EPS:
         return {
             "spectral_centroid_hz": 0.0,
             "spectral_bandwidth_hz": 0.0,
@@ -374,23 +432,24 @@ def spectral_shape_features(
             "spectral_flatness": 0.0,
         }
 
-    centroid = float(np.sum(freqs * power) / p_sum)
-    bandwidth = float(np.sqrt(np.sum(((freqs - centroid) ** 2) * power) / p_sum))
-    csum = np.cumsum(power)
-    target = rolloff_percent * csum[-1]
+    centroid = float(np.sum(freqs * p) / ps)
+    bandwidth = float(np.sqrt(np.sum(((freqs - centroid) ** 2) * p) / ps))
+
+    csum = np.cumsum(p)
+    target = float(np.clip(rolloff_percent, 0.0, 1.0)) * csum[-1]
     idx = int(np.searchsorted(csum, target))
-    idx = min(max(idx, 0), len(freqs) - 1)
+    idx = min(max(0, idx), len(freqs) - 1)
     rolloff = float(freqs[idx])
 
     gmean = float(np.exp(np.mean(np.log(m))))
     amean = float(np.mean(m))
-    flatness = float(gmean / amean) if amean > 0 else 0.0
+    flatness = float(gmean / amean) if amean > _EPS else 0.0
 
     return {
-        "spectral_centroid_hz": centroid,
-        "spectral_bandwidth_hz": bandwidth,
-        "spectral_rolloff_hz": rolloff,
-        "spectral_flatness": flatness,
+        "spectral_centroid_hz": _safe_float(centroid),
+        "spectral_bandwidth_hz": _safe_float(bandwidth),
+        "spectral_rolloff_hz": _safe_float(rolloff),
+        "spectral_flatness": _safe_float(flatness),
     }
 
 
@@ -401,25 +460,31 @@ def spectral_flux(
     hop: int = 1024,
     n_fft: Optional[int] = None,
 ) -> Dict[str, float]:
-    """谱流量：相邻帧归一化谱差异（越大表示时变越剧烈）。"""
+    """谱流量（相邻帧归一化谱距离）。"""
+    _ = samplerate
     frames = _frame_signal(signal, frame_size=frame_size, hop=hop)
     if frames.shape[0] < 2:
         return {"spectral_flux_mean": 0.0, "spectral_flux_std": 0.0}
+
     if n_fft is None:
         n_fft = frame_size
-    prev = None
+
     vals = []
+    prev = None
     w = np.hanning(frame_size)
     for f in frames:
         X = np.fft.rfft(f * w, n=n_fft)
         m = np.abs(X)
-        denom = np.linalg.norm(m) + 1e-20
-        m = m / denom
+        m = m / (np.linalg.norm(m) + _EPS)
         if prev is not None:
             vals.append(float(np.sqrt(np.sum((m - prev) ** 2))))
         prev = m
-    arr = np.asarray(vals, dtype=np.float64)
-    return {"spectral_flux_mean": float(np.mean(arr)), "spectral_flux_std": float(np.std(arr))}
+
+    a = np.asarray(vals, dtype=np.float64)
+    return {
+        "spectral_flux_mean": _safe_float(np.mean(a)),
+        "spectral_flux_std": _safe_float(np.std(a)),
+    }
 
 
 def harmonic_ratio(
@@ -430,28 +495,34 @@ def harmonic_ratio(
     fmin: float = 50.0,
     fmax: float = 500.0,
 ) -> Dict[str, float]:
-    """谐波比（近似 HNR）：基于自相关峰值与零延迟能量比。"""
+    """谐波比（自相关近似）与 HNR 近似。"""
     frames = _frame_signal(signal, frame_size=frame_size, hop=hop)
-    min_lag = max(1, int(samplerate / fmax))
-    max_lag = max(min_lag + 1, int(samplerate / fmin))
-    ratios = []
+    min_lag = max(1, int(samplerate / max(fmax, 1.0)))
+    max_lag = max(min_lag + 1, int(samplerate / max(fmin, 1.0)))
+
+    vals = []
     for f in frames:
-        f0 = f - np.mean(f)
-        ac = np.correlate(f0, f0, mode="full")
-        ac = ac[len(ac) // 2 :]
-        if ac[0] <= 1e-20:
-            ratios.append(0.0)
+        z = f - np.mean(f)
+        ac = np.correlate(z, z, mode="full")[len(z) - 1 :]
+        if ac[0] <= _EPS:
+            vals.append(0.0)
             continue
         end = min(max_lag + 1, ac.size)
         if min_lag >= end:
-            ratios.append(0.0)
+            vals.append(0.0)
             continue
         peak = float(np.max(ac[min_lag:end]))
-        ratios.append(max(0.0, peak / float(ac[0])))
-    arr = np.asarray(ratios, dtype=np.float64)
-    mean_ratio = float(np.mean(arr)) if arr.size > 0 else 0.0
-    hnr_db = float(10.0 * np.log10(mean_ratio / max(1e-20, 1.0 - mean_ratio))) if 0.0 < mean_ratio < 1.0 else (100.0 if mean_ratio >= 1.0 else -100.0)
-    return {"harmonic_ratio_mean": mean_ratio, "hnr_db_approx": hnr_db}
+        vals.append(max(0.0, peak / float(ac[0])))
+
+    a = np.asarray(vals, dtype=np.float64)
+    ratio = _safe_float(np.mean(a), default=0.0)
+    if ratio <= 0.0:
+        hnr_db = -100.0
+    elif ratio >= 1.0:
+        hnr_db = 100.0
+    else:
+        hnr_db = _safe_float(10.0 * np.log10(ratio / max(_EPS, 1.0 - ratio)))
+    return {"harmonic_ratio_mean": ratio, "hnr_db_approx": hnr_db}
 
 
 def autocorr_pitch_confidence(
@@ -462,45 +533,42 @@ def autocorr_pitch_confidence(
     fmin: float = 50.0,
     fmax: float = 500.0,
 ) -> Dict[str, float]:
-    """自相关基频置信度：候选峰值归一化强度统计。"""
+    """基于自相关峰值的音高置信度统计。"""
     frames = _frame_signal(signal, frame_size=frame_size, hop=hop)
-    min_lag = max(1, int(samplerate / fmax))
-    max_lag = max(min_lag + 1, int(samplerate / fmin))
-    confs = []
+    min_lag = max(1, int(samplerate / max(fmax, 1.0)))
+    max_lag = max(min_lag + 1, int(samplerate / max(fmin, 1.0)))
+
+    vals = []
     for f in frames:
-        x = f - np.mean(f)
-        ac = np.correlate(x, x, mode="full")
-        ac = ac[len(ac) // 2 :]
-        if ac[0] <= 1e-20:
-            confs.append(0.0)
+        z = f - np.mean(f)
+        ac = np.correlate(z, z, mode="full")[len(z) - 1 :]
+        if ac[0] <= _EPS:
+            vals.append(0.0)
             continue
         end = min(max_lag + 1, ac.size)
         if min_lag >= end:
-            confs.append(0.0)
+            vals.append(0.0)
             continue
         peak = float(np.max(ac[min_lag:end]))
-        confs.append(max(0.0, min(1.0, peak / float(ac[0]))))
-    arr = np.asarray(confs, dtype=np.float64)
+        vals.append(float(np.clip(peak / float(ac[0]), 0.0, 1.0)))
+
+    a = np.asarray(vals, dtype=np.float64)
     return {
-        "pitch_confidence_mean": float(np.mean(arr)) if arr.size else 0.0,
-        "pitch_confidence_std": float(np.std(arr)) if arr.size else 0.0,
+        "pitch_confidence_mean": _safe_float(np.mean(a)),
+        "pitch_confidence_std": _safe_float(np.std(a)),
     }
 
 
 def clipping_ratio(signal: np.ndarray, clip_threshold: float = 0.999) -> float:
-    """削波占比：|x| >= clip_threshold 的样本比例。"""
+    """样本级削波比例。"""
     x = _to_mono_float64(signal)
-    if x.size == 0:
-        return 0.0
-    return float(np.mean(np.abs(x) >= clip_threshold))
+    return _safe_float(np.mean(np.abs(x) >= abs(float(clip_threshold))))
 
 
 def dc_offset(signal: np.ndarray) -> float:
     """直流偏置（均值）。"""
     x = _to_mono_float64(signal)
-    if x.size == 0:
-        return 0.0
-    return float(np.mean(x))
+    return _safe_float(np.mean(x))
 
 
 def envelope_attack_release(
@@ -509,17 +577,19 @@ def envelope_attack_release(
     frame_size: int = 1024,
     hop: int = 256,
 ) -> Dict[str, float]:
-    """包络攻击/释放速度统计（线性幅值每秒变化）。"""
+    """包络攻击/释放速度。"""
     frames = _frame_signal(signal, frame_size=frame_size, hop=hop)
     env = np.mean(np.abs(frames), axis=1)
-    if env.size < 2:
+    if env.size < 2 or samplerate <= 0:
         return {"attack_rate_mean": 0.0, "release_rate_mean": 0.0}
-    d = np.diff(env) / (hop / float(samplerate))
-    attack = d[d > 0]
-    release = -d[d < 0]
+
+    dt = hop / float(samplerate)
+    d = np.diff(env) / max(dt, _EPS)
+    atk = d[d > 0]
+    rel = -d[d < 0]
     return {
-        "attack_rate_mean": float(np.mean(attack)) if attack.size else 0.0,
-        "release_rate_mean": float(np.mean(release)) if release.size else 0.0,
+        "attack_rate_mean": _safe_float(np.mean(atk)) if atk.size else 0.0,
+        "release_rate_mean": _safe_float(np.mean(rel)) if rel.size else 0.0,
     }
 
 
@@ -531,11 +601,14 @@ def dynamic_range_percentile_db(
     p_high: float = 95.0,
     ref: float = 1.0,
 ) -> float:
-    """分位动态范围：P_high - P_low（基于帧级 RMS dB）。"""
+    """分位动态范围（P_high - P_low, dB）。"""
     frms = _frame_rms(signal, frame_size=frame_size, hop=hop)
-    eps = 1e-20
-    db = 20.0 * np.log10(np.maximum(frms, eps) / max(ref, eps))
-    return float(np.percentile(db, p_high) - np.percentile(db, p_low))
+    db = 20.0 * np.log10(np.maximum(frms, _EPS) / max(float(ref), _EPS))
+    lo = float(np.clip(p_low, 0.0, 100.0))
+    hi = float(np.clip(p_high, 0.0, 100.0))
+    if hi < lo:
+        lo, hi = hi, lo
+    return _safe_float(np.percentile(db, hi) - np.percentile(db, lo))
 
 
 def spectral_contrast(
@@ -545,13 +618,15 @@ def spectral_contrast(
     fmin: float = 50.0,
     n_fft: Optional[int] = None,
 ) -> Dict[str, float]:
-    """简化谱对比度：各子带内 P90-P10（dB）并做均值统计。"""
+    """简化谱对比度（子带 P90-P10）。"""
     x = _to_mono_float64(signal)
     freqs, mag = compute_spectrum(x, samplerate, n_fft=n_fft)
-    eps = 1e-20
-    mag_db = 20.0 * np.log10(np.maximum(mag, eps))
-    nyq = samplerate / 2.0
+    mag_db = 20.0 * np.log10(np.maximum(mag, _EPS))
+
+    nyq = max(1.0, samplerate / 2.0)
+    n_bands = max(1, int(n_bands))
     edges = np.geomspace(max(fmin, 1.0), nyq, num=n_bands + 1)
+
     vals = []
     for i in range(n_bands):
         lo, hi = edges[i], edges[i + 1]
@@ -560,21 +635,24 @@ def spectral_contrast(
             continue
         b = mag_db[m]
         vals.append(float(np.percentile(b, 90) - np.percentile(b, 10)))
-    arr = np.asarray(vals, dtype=np.float64)
+
+    if not vals:
+        return {"spectral_contrast_mean_db": 0.0, "spectral_contrast_std_db": 0.0}
+    a = np.asarray(vals, dtype=np.float64)
     return {
-        "spectral_contrast_mean_db": float(np.mean(arr)) if arr.size else 0.0,
-        "spectral_contrast_std_db": float(np.std(arr)) if arr.size else 0.0,
+        "spectral_contrast_mean_db": _safe_float(np.mean(a)),
+        "spectral_contrast_std_db": _safe_float(np.std(a)),
     }
 
 
-def crest_factor_db(signal: np.ndarray, eps: float = 1e-20) -> float:
-    """计算峰值因子（dB）：20*log10(peak/rms)。"""
+def crest_factor_db(signal: np.ndarray, eps: float = _EPS) -> float:
+    """峰值因子（dB）。"""
     x = _to_mono_float64(signal)
-    peak = float(np.max(np.abs(x))) if x.size > 0 else 0.0
-    rms = float(np.sqrt(np.mean(x**2))) if x.size > 0 else 0.0
+    peak = float(np.max(np.abs(x)))
+    rms = float(np.sqrt(np.mean(x**2)))
     if peak <= eps or rms <= eps:
         return 0.0
-    return float(20.0 * np.log10(peak / rms))
+    return _safe_float(20.0 * np.log10(peak / rms))
 
 
 def short_time_energy_stats(
@@ -582,15 +660,15 @@ def short_time_energy_stats(
     frame_size: int = 2048,
     hop: int = 1024,
 ) -> Dict[str, float]:
-    """短时能量统计：均值/标准差/中位数/分位数。"""
+    """短时能量统计。"""
     frms = _frame_rms(signal, frame_size=frame_size, hop=hop)
-    energy = frms**2
+    e = frms**2
     return {
-        "ste_mean": float(np.mean(energy)),
-        "ste_std": float(np.std(energy)),
-        "ste_median": float(np.median(energy)),
-        "ste_p10": float(np.percentile(energy, 10)),
-        "ste_p90": float(np.percentile(energy, 90)),
+        "ste_mean": _safe_float(np.mean(e)),
+        "ste_std": _safe_float(np.std(e)),
+        "ste_median": _safe_float(np.median(e)),
+        "ste_p10": _safe_float(np.percentile(e, 10)),
+        "ste_p90": _safe_float(np.percentile(e, 90)),
     }
 
 
@@ -601,11 +679,10 @@ def silence_ratio(
     threshold_db: float = -45.0,
     ref: float = 1.0,
 ) -> float:
-    """静音占比：低于阈值（dBFS）的帧比例。"""
+    """静音帧占比。"""
     frms = _frame_rms(signal, frame_size=frame_size, hop=hop)
-    eps = 1e-20
-    db = 20.0 * np.log10(np.maximum(frms, eps) / max(ref, eps))
-    return float(np.mean(db < threshold_db))
+    db = 20.0 * np.log10(np.maximum(frms, _EPS) / max(float(ref), _EPS))
+    return _safe_float(np.mean(db < float(threshold_db)))
 
 
 def rms_fluctuation_db(
@@ -614,15 +691,149 @@ def rms_fluctuation_db(
     hop: int = 1024,
     ref: float = 1.0,
 ) -> float:
-    """RMS 波动（dB 标准差）：反映时变动态起伏。"""
+    """RMS(dB) 随时间波动（标准差）。"""
     frames = _frame_signal(signal, frame_size=frame_size, hop=hop)
     vals = np.array([rms_db(f, ref=ref) for f in frames], dtype=np.float64)
-    finite = np.isfinite(vals)
-    if not np.any(finite):
+    vals = vals[np.isfinite(vals)]
+    if vals.size == 0:
         return 0.0
-    return float(np.std(vals[finite]))
+    return _safe_float(np.std(vals))
 
 
+# -----------------------------
+# 语音/音高特征
+# -----------------------------
+def yin_f0(
+    signal: np.ndarray,
+    samplerate: float,
+    frame_size: int = 2048,
+    hop: int = 512,
+    fmin: float = 50.0,
+    fmax: float = 500.0,
+    threshold: float = 0.1,
+) -> Tuple[np.ndarray, np.ndarray]:
+    """YIN 简化版基频估计，返回 (times, f0s)。"""
+    x = _to_mono_float64(signal)
+    n = x.shape[0]
+    if n < frame_size or samplerate <= 0:
+        return np.array([0.0]), np.array([0.0])
+
+    n_minlag = max(1, int(samplerate / max(fmax, 1.0)))
+    n_maxlag = max(n_minlag + 1, int(samplerate / max(fmin, 1.0)))
+
+    def _diff_fn(frame: np.ndarray, maxlag: int) -> np.ndarray:
+        df = np.zeros(maxlag + 1, dtype=np.float64)
+        for tau in range(1, maxlag + 1):
+            d = frame[:-tau] - frame[tau:]
+            df[tau] = np.sum(d * d)
+        return df
+
+    def _cmnd(df: np.ndarray) -> np.ndarray:
+        out = np.zeros_like(df)
+        out[0] = 1.0
+        run = 0.0
+        for tau in range(1, len(df)):
+            run += df[tau]
+            out[tau] = df[tau] * tau / run if run > _EPS else 1.0
+        return out
+
+    ts = []
+    f0s = []
+    win = np.hanning(frame_size)
+
+    for i in range(0, n - frame_size + 1, hop):
+        fr = x[i : i + frame_size] * win
+        df = _diff_fn(fr, n_maxlag)
+        cm = _cmnd(df)
+
+        cand = np.where(cm[n_minlag:] < threshold)[0]
+        if cand.size == 0:
+            f0 = 0.0
+        else:
+            tau = cand[0] + n_minlag
+            if 1 <= tau < len(cm) - 1:
+                a, b, c = cm[tau - 1], cm[tau], cm[tau + 1]
+                den = a + c - 2 * b
+                if abs(den) > _EPS:
+                    tau = tau + (a - c) / (2.0 * den)
+            f0 = float(samplerate / tau) if tau > 0 else 0.0
+
+        ts.append((i + frame_size / 2) / samplerate)
+        f0s.append(f0)
+
+    return np.asarray(ts, dtype=np.float64), np.asarray(f0s, dtype=np.float64)
+
+
+def f0_stats(f0s: np.ndarray) -> Dict[str, float]:
+    """基频统计：mean/median/valid_ratio。"""
+    f = np.asarray(f0s, dtype=np.float64)
+    m = f > 0
+    if not np.any(m):
+        return {"mean": 0.0, "median": 0.0, "valid_ratio": 0.0}
+    v = f[m]
+    return {
+        "mean": _safe_float(np.mean(v)),
+        "median": _safe_float(np.median(v)),
+        "valid_ratio": _safe_float(np.mean(m)),
+    }
+
+
+def voice_activity_ratio(
+    signal: np.ndarray,
+    frame_size: int = 2048,
+    hop: int = 1024,
+    percentile: float = 30.0,
+) -> float:
+    """简单 VAD：RMS 超过分位阈值视为有声。"""
+    frms = _frame_rms(signal, frame_size=frame_size, hop=hop)
+    if frms.size == 0:
+        return 0.0
+    thr = np.percentile(frms, np.clip(percentile, 0.0, 100.0))
+    return _safe_float(np.mean(frms > thr))
+
+
+def wpm_from_transcript(transcript: str, duration_seconds: float) -> float:
+    """根据转录文本计算 WPM。"""
+    if duration_seconds <= 0:
+        return 0.0
+    words = len(str(transcript).split())
+    return _safe_float(words / (duration_seconds / 60.0))
+
+
+def wpm_estimate(
+    signal: np.ndarray,
+    samplerate: float,
+    transcript: Optional[str] = None,
+    avg_wps: float = 2.0,
+) -> float:
+    """WPM 估计：优先 transcript，否则基于 VAD 近似。"""
+    x = _to_mono_float64(signal)
+    if samplerate <= 0:
+        return 0.0
+    dur = len(x) / float(samplerate)
+    if dur <= 0:
+        return 0.0
+    if transcript is not None:
+        return wpm_from_transcript(transcript, dur)
+    vad = voice_activity_ratio(x)
+    est_words = vad * dur * float(avg_wps)
+    return _safe_float(est_words / (dur / 60.0))
+
+
+def pitch_change_rate(f0s: np.ndarray, hop_seconds: float) -> float:
+    """音高变化率（Hz/s）。"""
+    if hop_seconds <= 0:
+        return 0.0
+    f = np.asarray(f0s, dtype=np.float64)
+    v = f[f > 0]
+    if v.size < 2:
+        return 0.0
+    return _safe_float(np.mean(np.abs(np.diff(v))) / hop_seconds)
+
+
+# -----------------------------
+# 聚合入口
+# -----------------------------
 def extract_features(
     signal: np.ndarray,
     samplerate: float,
@@ -633,78 +844,58 @@ def extract_features(
     rolloff_percent: float = 0.85,
     ref: float = 1.0,
 ) -> Dict[str, float]:
-    """统一提取常用分析特征，返回扁平字典。"""
+    """统一特征提取入口（扁平字典）。"""
     x = _to_mono_float64(signal)
     feats: Dict[str, float] = {}
 
-    feats["rms_db"] = float(rms_db(x, ref=ref))
-    feats["crest_factor_db"] = float(crest_factor_db(x))
-    feats["clipping_ratio"] = float(clipping_ratio(x))
-    feats["dc_offset"] = float(dc_offset(x))
-
-    noise_rms = estimate_noise_rms(
+    # 电平/噪声
+    feats["rms_db"] = _safe_float(rms_db(x, ref=ref), default=float("-inf"))
+    feats["crest_factor_db"] = crest_factor_db(x)
+    feats["clipping_ratio"] = clipping_ratio(x)
+    feats["dc_offset"] = dc_offset(x)
+    feats["noise_rms_est"] = estimate_noise_rms(
         x, frame_size=frame_size, hop=hop, percentile=noise_percentile
     )
-    feats["noise_rms_est"] = float(noise_rms)
-    feats["snr_db_est"] = float(
-        snr_db(
-            x,
-            noise=None,
-            frame_size=frame_size,
-            hop=hop,
-            percentile=noise_percentile,
-        )
+    feats["snr_db_est"] = snr_db(
+        x,
+        noise=None,
+        frame_size=frame_size,
+        hop=hop,
+        percentile=noise_percentile,
     )
 
+    # 时域统计
     feats.update(zero_crossing_rate(x, frame_size=frame_size, hop=hop))
     feats.update(short_time_energy_stats(x, frame_size=frame_size, hop=hop))
-    feats["silence_ratio"] = float(
-        silence_ratio(
-            x,
-            frame_size=frame_size,
-            hop=hop,
-            threshold_db=silence_threshold_db,
-            ref=ref,
-        )
+    feats["silence_ratio"] = silence_ratio(
+        x,
+        frame_size=frame_size,
+        hop=hop,
+        threshold_db=silence_threshold_db,
+        ref=ref,
     )
-    feats["rms_fluctuation_db"] = float(
-        rms_fluctuation_db(x, frame_size=frame_size, hop=hop, ref=ref)
+    feats["rms_fluctuation_db"] = rms_fluctuation_db(
+        x, frame_size=frame_size, hop=hop, ref=ref
     )
-    feats["dynamic_range_p95_p5_db"] = float(
-        dynamic_range_percentile_db(
-            x, frame_size=frame_size, hop=hop, p_low=5.0, p_high=95.0, ref=ref
-        )
+    feats["dynamic_range_p95_p5_db"] = dynamic_range_percentile_db(
+        x, frame_size=frame_size, hop=hop, p_low=5.0, p_high=95.0, ref=ref
     )
 
+    # 频域统计
     feats.update(
         spectral_shape_features(
-            x,
-            samplerate=samplerate,
-            rolloff_percent=rolloff_percent,
+            x, samplerate=samplerate, rolloff_percent=rolloff_percent
         )
     )
     feats.update(
-        spectral_flux(
-            x,
-            samplerate=samplerate,
-            frame_size=frame_size,
-            hop=hop,
-        )
+        spectral_flux(x, samplerate=samplerate, frame_size=frame_size, hop=hop)
     )
     feats.update(
-        harmonic_ratio(
-            x,
-            samplerate=samplerate,
-            frame_size=frame_size,
-            hop=hop,
-        )
+        harmonic_ratio(x, samplerate=samplerate, frame_size=frame_size, hop=hop)
     )
     feats.update(
         autocorr_pitch_confidence(
-            x,
-            samplerate=samplerate,
-            frame_size=frame_size,
-            hop=hop,
+            x, samplerate=samplerate, frame_size=frame_size, hop=hop
         )
     )
     feats.update(
@@ -715,21 +906,10 @@ def extract_features(
             hop=min(hop, 256),
         )
     )
-    feats.update(
-        spectral_contrast(
-            x,
-            samplerate=samplerate,
-        )
-    )
+    feats.update(spectral_contrast(x, samplerate=samplerate))
 
-    # 声卡调校增强特征
-    feats.update(
-        frequency_response_deviation_db(
-            x,
-            samplerate=samplerate,
-            target_slope_db_per_octave=0.0,
-        )
-    )
+    # 声卡调校增强
+    feats.update(frequency_response_deviation_db(x, samplerate=samplerate))
     feats.update(
         hum_components_db(
             x,
@@ -749,39 +929,31 @@ def extract_features(
     )
     feats.update(
         clipping_events(
-            x,
-            clip_threshold=0.999,
-            min_event_len=2,
-            samplerate=samplerate,
+            x, clip_threshold=0.999, min_event_len=2, samplerate=samplerate
         )
     )
+    feats.update(stereo_consistency(signal, samplerate=samplerate, max_lag_ms=2.0))
 
-    # 立体声一致性（若输入是单声道，也会按双通道复制后返回中性结果）
-    feats.update(
-        stereo_consistency(
-            signal,
-            samplerate=samplerate,
-            max_lag_ms=2.0,
-        )
-    )
-
-    levels = band_levels_db(x, samplerate=samplerate)
-    for k, v in levels.items():
+    # 频带
+    for k, v in band_levels_db(x, samplerate=samplerate).items():
         feats[f"band_{k}"] = float(v)
 
     return feats
 
 
 __all__ = [
+    # classic
     "snr_db",
     "thd_percent",
     "band_levels_db",
     "estimate_noise_rms",
+    # calibration
     "frequency_response_deviation_db",
     "stereo_consistency",
     "hum_components_db",
     "noise_floor_dbfs",
     "clipping_events",
+    # time/freq
     "zero_crossing_rate",
     "spectral_shape_features",
     "spectral_flux",
@@ -797,143 +969,11 @@ __all__ = [
     "silence_ratio",
     "rms_fluctuation_db",
     "extract_features",
+    # voice
+    "yin_f0",
+    "f0_stats",
+    "voice_activity_ratio",
+    "wpm_from_transcript",
+    "wpm_estimate",
+    "pitch_change_rate",
 ]
-
-
-def yin_f0(
-    signal: np.ndarray,
-    samplerate: float,
-    frame_size: int = 2048,
-    hop: int = 512,
-    fmin: float = 50.0,
-    fmax: float = 500.0,
-    threshold: float = 0.1,
-) -> Tuple[np.ndarray, np.ndarray]:
-    """使用 YIN 算法估计每帧基频 (F0)。"""
-    x = np.asarray(signal, dtype=np.float64)
-    if x.ndim > 1:
-        x = np.mean(x, axis=1)
-    N = x.shape[0]
-    if N < frame_size:
-        return np.array([0.0]), np.array([0.0])
-
-    def difference_function(frame: np.ndarray, n_maxlag: int) -> np.ndarray:
-        df = np.zeros(n_maxlag + 1, dtype=np.float64)
-        for tau in range(1, n_maxlag + 1):
-            diff = frame[:-tau] - frame[tau:]
-            df[tau] = np.sum(diff * diff)
-        return df
-
-    def cumulative_mean_normalized_difference(df: np.ndarray) -> np.ndarray:
-        cmnd = np.zeros_like(df)
-        cmnd[0] = 1.0
-        running_sum = 0.0
-        for tau in range(1, len(df)):
-            running_sum += df[tau]
-            cmnd[tau] = df[tau] * tau / running_sum if running_sum > 0 else 1.0
-        return cmnd
-
-    times = []
-    f0s = []
-    n_maxlag = int(samplerate / fmin)
-    n_minlag = max(1, int(samplerate / fmax))
-    for i in range(0, N - frame_size + 1, hop):
-        frame = x[i : i + frame_size] * np.hanning(frame_size)
-        df = difference_function(frame, n_maxlag)
-        cmnd = cumulative_mean_normalized_difference(df)
-        candidates = np.where(cmnd[n_minlag:] < threshold)[0]
-        if candidates.size == 0:
-            f0 = 0.0
-        else:
-            tau = candidates[0] + n_minlag
-            if 1 <= tau < len(cmnd) - 1:
-                a = cmnd[tau - 1]
-                b = cmnd[tau]
-                c = cmnd[tau + 1]
-                denom = a + c - 2 * b
-                if denom != 0:
-                    tau = tau + (a - c) / (2 * denom)
-            f0 = samplerate / float(tau) if tau > 0 else 0.0
-        times.append((i + frame_size / 2) / samplerate)
-        f0s.append(f0)
-
-    return np.array(times), np.array(f0s)
-
-
-def f0_stats(f0s: np.ndarray) -> Dict[str, float]:
-    """返回基频序列统计。"""
-    f = np.asarray(f0s, dtype=np.float64)
-    valid = f > 0
-    if not np.any(valid):
-        return {"mean": 0.0, "median": 0.0, "valid_ratio": 0.0}
-    vals = f[valid]
-    return {
-        "mean": float(np.mean(vals)),
-        "median": float(np.median(vals)),
-        "valid_ratio": float(np.mean(valid)),
-    }
-
-
-def voice_activity_ratio(
-    signal: np.ndarray,
-    frame_size: int = 2048,
-    hop: int = 1024,
-    percentile: float = 30.0,
-) -> float:
-    """估计话音比。"""
-    frms = _frame_rms(signal, frame_size=frame_size, hop=hop)
-    if frms.size == 0:
-        return 0.0
-    thresh = np.percentile(frms, percentile)
-    voiced = frms > thresh
-    return float(np.mean(voiced))
-
-
-def wpm_from_transcript(transcript: str, duration_seconds: float) -> float:
-    """根据转录计算 WPM。"""
-    if duration_seconds <= 0:
-        return 0.0
-    words = len(transcript.split())
-    return float(words / (duration_seconds / 60.0))
-
-
-def wpm_estimate(
-    signal: np.ndarray,
-    samplerate: float,
-    transcript: Optional[str] = None,
-    avg_wps: float = 2.0,
-) -> float:
-    """估算 WPM。"""
-    duration = float(np.asarray(signal).shape[0]) / float(samplerate)
-    if duration <= 0:
-        return 0.0
-    if transcript is not None:
-        return wpm_from_transcript(transcript, duration)
-    vad_ratio = voice_activity_ratio(signal)
-    speech_time = vad_ratio * duration
-    est_words = speech_time * avg_wps
-    return float(est_words / (duration / 60.0))
-
-
-def pitch_change_rate(f0s: np.ndarray, hop_seconds: float) -> float:
-    """计算基频变化率（Hz/s）。"""
-    f = np.asarray(f0s, dtype=np.float64)
-    valid = f > 0
-    if np.sum(valid) < 2:
-        return 0.0
-    vf = f[valid]
-    diffs = np.abs(np.diff(vf))
-    mean_diff_per_frame = np.mean(diffs)
-    return float(mean_diff_per_frame / hop_seconds)
-
-
-__all__.extend(
-    [
-        "yin_f0",
-        "f0_stats",
-        "voice_activity_ratio",
-        "wpm_from_transcript",
-        "wpm_estimate",
-        "pitch_change_rate",
-    ]
-)
