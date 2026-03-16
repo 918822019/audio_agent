@@ -10,6 +10,23 @@ import time
 import urllib.error
 import urllib.request
 
+
+class AbJudgeError(RuntimeError):
+    """自定义异常：A/B 判定调用最终失败时抛出。
+
+    Attributes:
+        code: 供上层识别的错误代码（如 'ab_judge_http_error' 等，含详细信息）
+        preview: 可选的响应预览文本，便于诊断
+    """
+
+    def __init__(
+        self, message: str, *, code: str | None = None, preview: str | None = None
+    ):
+        super().__init__(message)
+        self.code = code
+        self.preview = preview
+
+
 """llm_adapter: 解析 LLM 返回并驱动调音 Agent 的辅助函数集合。
 
 包含：
@@ -966,8 +983,23 @@ def llm_ab_judge_audio_pair(
             preview = re.sub(r"\s+", " ", body).strip()[:280] if body else ""
             last_http_err = f"{exc};shape={call_tag};url={call_url};model={model_name};body={preview}"
             continue
+        except RuntimeError as exc:
+            # 将解析失败视为该调用形态不可用，记录最后错误并尝试下一个候选
+            msg = str(exc)
+            if msg.startswith("ab_judge_parse_failed:"):
+                # 提取 preview 以便诊断
+                try:
+                    preview = msg.split(";preview=", 1)[1]
+                except Exception:
+                    preview = ""
+                last_http_err = f"parse_failed;shape={call_tag};url={call_url};model={model_name};preview={preview}"
+                continue
+            # 其它 RuntimeError 不吞并，向上抛出
+            raise
 
-    raise RuntimeError(f"ab_judge_http_error:{last_http_err or 'unknown_http_error'}")
+    msg = f"ab_judge_http_error:{last_http_err or 'unknown_http_error'}"
+    # 提供结构化异常以便上层更可靠地处理和诊断
+    raise AbJudgeError(msg, code="ab_judge_http_error", preview=(last_http_err or None))
 
 
 def llm_parse_prompt(
