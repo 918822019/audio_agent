@@ -30,6 +30,8 @@ def run_audio_tune(
     trace_id: str,
     logger,
 ) -> JsonDict:
+    # 注意：这里仍是占位实现（stub），并未接入真实 orchestrator/LLM 调优链路。
+    # 为避免调用方误判“已走大模型”，显式输出 debug 字段。
     return {
         "ok": True,
         "request_id": request_id,
@@ -50,6 +52,11 @@ def run_audio_tune(
             "compressor_threshold_db": -18.0,
             "eq_low_db": 0.0,
             "eq_presence_db": 0.0,
+        },
+        "agent_debug": {
+            "pipeline": "stub",
+            "llm_invoked": False,
+            "reason": "tuning_llm.run_audio_tune is stub and not wired to orchestrator",
         },
     }
 
