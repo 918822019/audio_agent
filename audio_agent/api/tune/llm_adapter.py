@@ -307,6 +307,56 @@ def _response_full_for_log(content: str, response_text: str, max_len: int = 5000
     return normalized[:max_len] + "\n...[truncated]"
 
 
+def _mask_auth_header(headers: dict[str, str]) -> dict[str, str]:
+    out: dict[str, str] = {}
+    for k, v in (headers or {}).items():
+        if str(k).lower() == "authorization":
+            vv = str(v or "")
+            if vv.lower().startswith("bearer "):
+                token = vv[7:]
+                if len(token) > 10:
+                    out[k] = f"Bearer {token[:4]}...{token[-4:]}"
+                else:
+                    out[k] = "Bearer ***"
+            else:
+                out[k] = "***"
+        else:
+            out[k] = v
+    return out
+
+
+def _shape_of_messages_payload(body: dict[str, Any]) -> str:
+    if not isinstance(body, dict):
+        return "unknown"
+    if "input" in body:
+        return "messages_input"
+    if "messages" in body:
+        return "messages"
+    return "unknown"
+
+
+def _log_llm_request(
+    *,
+    stage: str,
+    api_url: str,
+    model_name: str,
+    headers: dict[str, str],
+    body: dict[str, Any],
+) -> None:
+    try:
+        logger.info(
+            "llm_request stage=%s api_url=%s model=%s shape=%s headers=%s body=%s",
+            stage,
+            api_url,
+            model_name,
+            _shape_of_messages_payload(body),
+            _mask_auth_header(headers),
+            _response_full_for_log("", json.dumps(body, ensure_ascii=False)),
+        )
+    except Exception:
+        pass
+
+
 def _build_ab_judge_output(
     *,
     parsed: dict[str, Any],
@@ -507,6 +557,13 @@ def _execute_ab_judge_candidate_call(
 ) -> dict[str, Any]:
     response_text = ""
     try:
+        _log_llm_request(
+            stage=f"ab_judge.{call_tag}",
+            api_url=call_url,
+            model_name=model_name,
+            headers=headers,
+            body=payload,
+        )
         req = urllib.request.Request(
             call_url,
             data=json.dumps(payload, ensure_ascii=False).encode("utf-8"),
@@ -853,6 +910,14 @@ def llm_step_agent_profile(
 
     headers = {"Content-Type": "application/json", "Authorization": f"Bearer {api_key_resolved}"}
 
+    _log_llm_request(
+        stage="tune_agent_profile",
+        api_url=api_url,
+        model_name=model_name,
+        headers=headers,
+        body=body,
+    )
+
     started = time.perf_counter()
     response_text = ""
     content = ""
@@ -871,6 +936,14 @@ def llm_step_agent_profile(
             max_backoff=max_backoff,
         )
         content = extract_llm_message_content(response_text)
+
+        logger.info(
+            "llm_response stage=tune_agent_profile api_url=%s model=%s raw_response=%s content=%s",
+            api_url,
+            model_name,
+            _response_full_for_log("", response_text),
+            _response_full_for_log(content, response_text),
+        )
 
         parsed = parse_llm_json_object(content)
         thought = _sanitize_thought_short(
@@ -944,6 +1017,13 @@ def llm_step_agent_profile(
             err_body = exc.read().decode("utf-8", errors="replace")
         except Exception:
             err_body = ""
+        logger.warning(
+            "llm_http_error stage=tune_agent_profile api_url=%s model=%s status=%s body=%s",
+            api_url,
+            model_name,
+            getattr(exc, "code", None),
+            _response_full_for_log("", err_body),
+        )
         preview = _response_preview(content, err_body or response_text, max_len=280)
         return _numeric_fallback_result(
             profile=profile,

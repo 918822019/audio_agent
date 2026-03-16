@@ -485,6 +485,13 @@ def _build_llm_parse_success(
     }
 
 
+def _mask_api_key_for_log(api_key: str) -> str:
+    key = str(api_key or "")
+    if len(key) <= 8:
+        return "***"
+    return f"{key[:4]}...{key[-4:]}"
+
+
 def llm_parse_prompt(
     prompt: str,
     api_key_override: str | None = None,
@@ -539,6 +546,13 @@ def llm_parse_prompt(
         }
 
     headers = {"Content-Type": "application/json", "Authorization": f"Bearer {api_key}"}
+    logger.info(
+        "llm_parse_prompt_request api_url=%s model=%s api_key=%s payload=%s",
+        api_url,
+        model_name,
+        _mask_api_key_for_log(api_key),
+        json.dumps(payload, ensure_ascii=False),
+    )
     started = time.perf_counter()
     try:
         req = urllib.request.Request(
@@ -549,6 +563,12 @@ def llm_parse_prompt(
         )
         with urllib.request.urlopen(req, timeout=15) as resp:
             raw = resp.read().decode("utf-8")
+            logger.info(
+                "llm_parse_prompt_response api_url=%s model=%s raw=%s",
+                api_url,
+                model_name,
+                raw,
+            )
             parsed = _parse_openai_style_response(raw)
 
         elapsed_ms = round((time.perf_counter() - started) * 1000.0, 2)
@@ -570,6 +590,18 @@ def llm_parse_prompt(
             elapsed_ms=elapsed_ms,
         )
     except urllib.error.HTTPError as exc:
+        err_body = ""
+        try:
+            err_body = exc.read().decode("utf-8", errors="replace")
+        except Exception:
+            err_body = ""
+        logger.warning(
+            "llm_parse_prompt_http_error api_url=%s model=%s status=%s body=%s",
+            api_url,
+            model_name,
+            getattr(exc, "code", None),
+            err_body,
+        )
         return _style_fallback_with_trace(
             prompt=prompt,
             reason="llm_http_error",
@@ -580,6 +612,12 @@ def llm_parse_prompt(
             error=str(exc),
         )
     except Exception as exc:
+        logger.warning(
+            "llm_parse_prompt_exception api_url=%s model=%s error=%s",
+            api_url,
+            model_name,
+            str(exc),
+        )
         return _style_fallback_with_trace(
             prompt=prompt,
             reason="llm_exception",
