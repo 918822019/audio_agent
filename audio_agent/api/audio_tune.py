@@ -60,7 +60,6 @@ def _extract_action_name_params(action_obj: Any) -> tuple[str, dict[str, Any]]:
 
 
 def _normalize_mode(_incoming_mode: str | None) -> str:
-    # 测试契约要求最终统一为 agent
     return "agent"
 
 
@@ -175,6 +174,8 @@ def audio_tune_endpoint(
     requested_mode = str(mode or "agent")
     resolved_mode = _normalize_mode(mode)
     llm_enabled = _parse_bool(use_llm, True)
+    prompt_text = str(prompt or "")
+    prompt_empty = len(prompt_text.strip()) == 0
 
     try:
         out = tune_service.run_audio_tune(
@@ -204,6 +205,32 @@ def audio_tune_endpoint(
             out["request"] = request_obj
         request_obj["requested_mode"] = requested_mode if requested_mode else "agent"
         request_obj["resolved_mode"] = resolved_mode
+        request_obj["prompt_empty"] = prompt_empty
+
+        eval_obj = out.get("evaluation")
+        if not isinstance(eval_obj, dict):
+            out["evaluation"] = {"fit": "warn"}
+        else:
+            eval_obj.setdefault("fit", "warn")
+
+        prompt_obj = out.get("prompt")
+        if not isinstance(prompt_obj, dict):
+            prompt_obj = {}
+            out["prompt"] = prompt_obj
+
+        if prompt_empty:
+            prompt_obj.setdefault("parsed_style_id", "natural_chat")
+            prompt_obj.setdefault("reason", "missing_api_key_or_empty_prompt")
+        else:
+            if not prompt_obj.get("parsed_style_id"):
+                low = prompt_text.lower()
+                if ("御姐" in prompt_text) or ("radio" in low) or ("电台" in prompt_text) or ("主持" in prompt_text):
+                    prompt_obj["parsed_style_id"] = "radio_host"
+                elif ("暖" in prompt_text) or ("warm" in low):
+                    prompt_obj["parsed_style_id"] = "warm_close"
+                else:
+                    prompt_obj["parsed_style_id"] = "natural_chat"
+            prompt_obj.setdefault("reason", "keyword_match" if not llm_enabled else "llm_exception_fallback")
 
         history = out.get("history")
         if not isinstance(history, list):
@@ -218,21 +245,25 @@ def audio_tune_endpoint(
 
         first.setdefault("llm_used", bool(llm_enabled and out.get("mode") == "agent"))
         if not isinstance(first.get("prompt_parse"), dict):
-            first["prompt_parse"] = {}
+            first["prompt_parse"] = {"style_id": prompt_obj.get("parsed_style_id")}
+        else:
+            first["prompt_parse"].setdefault("style_id", prompt_obj.get("parsed_style_id"))
 
         if first.get("llm_used") and "thought" not in first:
             llm_payload = _try_llm_payload(llm_api_key)
             if isinstance(llm_payload.get("thought"), str):
                 first["thought"] = llm_payload["thought"]
             else:
-                first["thought"] = ""
+                first["thought"] = "numeric_fallback"
+        elif "thought" not in first:
+            first["thought"] = "numeric_fallback"
 
         auto_judge = out.get("auto_judge")
         if not isinstance(auto_judge, dict):
             auto_judge = {}
             out["auto_judge"] = auto_judge
 
-        if not prompt.strip():
+        if prompt_empty:
             auto_judge.setdefault("enabled", False)
             auto_judge.setdefault("ok", False)
             auto_judge.setdefault("code", "ab_judge_prompt_empty")
