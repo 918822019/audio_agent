@@ -4,6 +4,11 @@ from audio_agent.analysis import (
     thd_percent,
     band_levels_db,
     estimate_noise_rms,
+    frequency_response_deviation_db,
+    stereo_consistency,
+    hum_components_db,
+    noise_floor_dbfs,
+    clipping_events,
     zero_crossing_rate,
     spectral_shape_features,
     spectral_flux,
@@ -81,6 +86,51 @@ def test_band_levels_identify_dominant_band():
     levels = band_levels_db(sig, FS)
     assert levels["30-150Hz"] > levels["150-500Hz"]
     assert levels["150-500Hz"] > levels["500-5000Hz"]
+
+
+def test_frequency_response_deviation_returns_nonnegative_stats():
+    t = np.arange(0, 1.0, 1.0 / FS)
+    sig = np.sin(2 * np.pi * 1000.0 * t)
+    fr = frequency_response_deviation_db(sig, FS)
+    assert fr["fr_dev_db_mean"] >= 0.0
+    assert fr["fr_dev_db_p95"] >= fr["fr_dev_db_mean"]
+    assert fr["fr_dev_db_max"] >= fr["fr_dev_db_p95"]
+
+
+def test_stereo_consistency_basic():
+    t = np.arange(0, 1.0, 1.0 / FS)
+    l = np.sin(2 * np.pi * 440.0 * t)
+    r = np.sin(2 * np.pi * 440.0 * t)
+    x = np.stack([l, r], axis=1)
+    st = stereo_consistency(x, FS)
+    assert abs(st["lr_level_diff_db"]) < 0.5
+    assert st["lr_corr"] > 0.9
+
+
+def test_hum_components_detects_50hz():
+    t = np.arange(0, 1.0, 1.0 / FS)
+    hum = 0.1 * np.sin(2 * np.pi * 50.0 * t)
+    hm = hum_components_db(hum, FS, mains_freq=50.0, n_harmonics=3)
+    assert "hum_50hz_db" in hm
+    assert hm["hum_50hz_db"] > hm["hum_total_db"] - 3.5
+
+
+def test_noise_floor_returns_finite_values():
+    rng = np.random.RandomState(3)
+    x = 0.01 * rng.randn(FS)
+    nf = noise_floor_dbfs(x)
+    assert np.isfinite(nf["noise_floor_dbfs"])
+    assert np.isfinite(nf["noise_floor_a_weighted_dbfs"])
+
+
+def test_clipping_events_counts_runs():
+    x = np.array(
+        [0.0, 1.0, 1.0, 0.5, -1.0, -1.0, -1.0, 0.0],
+        dtype=np.float64,
+    )
+    ce = clipping_events(x, clip_threshold=0.999, min_event_len=2, samplerate=8.0)
+    assert ce["clip_event_count"] == 2.0
+    assert ce["clip_event_rate_per_s"] > 0.0
 
 
 def test_zero_crossing_rate_higher_for_high_freq():
@@ -210,6 +260,12 @@ def test_extract_features_contains_expected_keys():
         "attack_rate_mean",
         "release_rate_mean",
         "spectral_contrast_mean_db",
+        "fr_dev_db_mean",
+        "lr_level_diff_db",
+        "lr_corr",
+        "hum_total_db",
+        "noise_floor_dbfs",
+        "clip_event_count",
         "band_30-150Hz",
         "band_150-500Hz",
         "band_500-5000Hz",

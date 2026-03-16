@@ -37,4 +37,13 @@
 - `short_time_energy_stats`：短时能量统计（均值/方差/分位数）
 - `silence_ratio`：静音占比（低于阈值 dBFS 的帧比例）
 - `rms_fluctuation_db`：RMS 时变波动（dB 标准差）
+
+### 面向声卡调校新增
+
+- `frequency_response_deviation_db`：频响偏离目标曲线（mean/p95/max）
+- `stereo_consistency`：左右声道一致性（电平差、相关、延迟）
+- `hum_components_db`：50/60Hz 工频及谐波分量与总量
+- `noise_floor_dbfs`：噪声底与 A 加权近似噪声底
+- `clipping_events`：削波事件数与每秒事件率
+
 - `extract_features`：统一聚合特征接口，返回扁平 `Dict[str, float]`（自动并入上述特征）

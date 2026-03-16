@@ -23,6 +23,16 @@ def _to_mono_float64(signal: np.ndarray) -> np.ndarray:
     return x
 
 
+def _to_stereo_float64(signal: np.ndarray) -> np.ndarray:
+    """将输入转换为 shape=(N, C) 的 float64，多通道不足2时复制。"""
+    x = np.asarray(signal, dtype=np.float64)
+    if x.ndim == 1:
+        x = np.stack([x, x], axis=1)
+    elif x.ndim == 2 and x.shape[1] == 1:
+        x = np.repeat(x, 2, axis=1)
+    return x
+
+
 def _frame_rms(
     signal: np.ndarray, frame_size: int = 2048, hop: int = 1024
 ) -> np.ndarray:
@@ -166,6 +176,162 @@ def band_levels_db(
         else:
             out[f"{int(low)}-{int(high)}Hz"] = 20.0 * np.log10(band_rms / ref)
     return out
+
+
+def frequency_response_deviation_db(
+    signal: np.ndarray,
+    samplerate: float,
+    target_slope_db_per_octave: float = 0.0,
+    fmin: float = 20.0,
+    fmax: Optional[float] = None,
+    n_fft: Optional[int] = None,
+) -> Dict[str, float]:
+    """频响偏离（相对目标斜率）统计。"""
+    x = _to_mono_float64(signal)
+    if fmax is None:
+        fmax = samplerate / 2.0
+    freqs, mag = compute_spectrum(x, samplerate, n_fft=n_fft)
+    mask = (freqs >= fmin) & (freqs <= fmax)
+    if not np.any(mask):
+        return {
+            "fr_dev_db_mean": 0.0,
+            "fr_dev_db_p95": 0.0,
+            "fr_dev_db_max": 0.0,
+        }
+    f = freqs[mask]
+    m = 20.0 * np.log10(np.maximum(mag[mask], 1e-20))
+    # 目标曲线：以 fmin 为参考的线性 octave 斜率
+    target = target_slope_db_per_octave * np.log2(np.maximum(f, 1e-20) / fmin)
+    dev = m - target
+    # 去掉整体增益偏移，只看“形状偏差”
+    dev = dev - np.mean(dev)
+    adev = np.abs(dev)
+    return {
+        "fr_dev_db_mean": float(np.mean(adev)),
+        "fr_dev_db_p95": float(np.percentile(adev, 95)),
+        "fr_dev_db_max": float(np.max(adev)),
+    }
+
+
+def stereo_consistency(
+    signal: np.ndarray,
+    samplerate: float,
+    max_lag_ms: float = 2.0,
+) -> Dict[str, float]:
+    """左右声道一致性：电平差、相关性、相对延迟。"""
+    x = _to_stereo_float64(signal)
+    left = x[:, 0]
+    right = x[:, 1]
+    l_rms = np.sqrt(np.mean(left**2)) + 1e-20
+    r_rms = np.sqrt(np.mean(right**2)) + 1e-20
+    lr_level_diff_db = float(20.0 * np.log10(l_rms / r_rms))
+
+    if np.std(left) <= 1e-20 or np.std(right) <= 1e-20:
+        lr_corr = 0.0
+    else:
+        lr_corr = float(np.corrcoef(left, right)[0, 1])
+
+    max_lag = int(max_lag_ms * 1e-3 * samplerate)
+    max_lag = max(1, max_lag)
+    n = 1 << ((len(left) + len(right) - 1) - 1).bit_length()
+    R = np.fft.rfft(left, n=n)
+    S = np.fft.rfft(right, n=n)
+    corr = np.fft.irfft(R * np.conj(S), n=n)
+    corr = np.concatenate([corr[-max_lag:], corr[: max_lag + 1]])
+    lag = int(np.argmax(np.abs(corr)) - max_lag)
+    return {
+        "lr_level_diff_db": lr_level_diff_db,
+        "lr_corr": lr_corr,
+        "lr_delay_samples": float(lag),
+        "lr_delay_ms": float(lag / samplerate * 1000.0),
+    }
+
+
+def hum_components_db(
+    signal: np.ndarray,
+    samplerate: float,
+    mains_freq: float = 50.0,
+    n_harmonics: int = 6,
+    bandwidth_hz: float = 1.0,
+    n_fft: Optional[int] = None,
+) -> Dict[str, float]:
+    """工频嗡声分量（基波及谐波）幅值 dBFS 与总量。"""
+    x = _to_mono_float64(signal)
+    freqs, mag = compute_spectrum(x, samplerate, n_fft=n_fft)
+    out: Dict[str, float] = {}
+    powers = []
+    for k in range(1, n_harmonics + 1):
+        f0 = mains_freq * k
+        if f0 >= samplerate / 2.0:
+            break
+        mask = (freqs >= (f0 - bandwidth_hz)) & (freqs <= (f0 + bandwidth_hz))
+        if not np.any(mask):
+            amp = 0.0
+        else:
+            amp = float(np.sqrt(np.mean(mag[mask] ** 2)))
+        out[f"hum_{int(round(f0))}hz_db"] = float(20.0 * np.log10(max(amp, 1e-20)))
+        powers.append(amp * amp)
+    hum_total = float(np.sqrt(np.sum(powers))) if powers else 0.0
+    out["hum_total_db"] = float(20.0 * np.log10(max(hum_total, 1e-20)))
+    return out
+
+
+def noise_floor_dbfs(
+    signal: np.ndarray,
+    frame_size: int = 4096,
+    hop: int = 2048,
+    percentile: float = 10.0,
+) -> Dict[str, float]:
+    """噪声底（dBFS）与 A 加权近似噪声底（dBFS）。"""
+    x = _to_mono_float64(signal)
+    nrms = estimate_noise_rms(x, frame_size=frame_size, hop=hop, percentile=percentile)
+    base_db = float(20.0 * np.log10(max(nrms, 1e-20)))
+
+    # A-weight 近似：简化高通 + 高频提升（工程近似）
+    # y[n] = x[n] - x[n-1] （高通）后再做轻微一阶 pre-emphasis
+    y = np.empty_like(x)
+    if x.size == 0:
+        y = x
+    else:
+        y[0] = x[0]
+        y[1:] = x[1:] - x[:-1]
+        y[1:] = y[1:] - 0.95 * y[:-1]
+    nrms_a = estimate_noise_rms(y, frame_size=frame_size, hop=hop, percentile=percentile)
+    a_db = float(20.0 * np.log10(max(nrms_a, 1e-20)))
+
+    return {
+        "noise_floor_dbfs": base_db,
+        "noise_floor_a_weighted_dbfs": a_db,
+    }
+
+
+def clipping_events(
+    signal: np.ndarray,
+    clip_threshold: float = 0.999,
+    min_event_len: int = 2,
+    samplerate: Optional[float] = None,
+) -> Dict[str, float]:
+    """削波事件统计（连续超阈值段）。"""
+    x = _to_mono_float64(signal)
+    if x.size == 0:
+        return {"clip_event_count": 0.0, "clip_event_rate_per_s": 0.0}
+    mask = np.abs(x) >= clip_threshold
+    count = 0
+    run = 0
+    for m in mask:
+        if m:
+            run += 1
+        else:
+            if run >= min_event_len:
+                count += 1
+            run = 0
+    if run >= min_event_len:
+        count += 1
+    if samplerate is not None and samplerate > 0:
+        rate = float(count / (x.size / samplerate))
+    else:
+        rate = 0.0
+    return {"clip_event_count": float(count), "clip_event_rate_per_s": rate}
 
 
 def zero_crossing_rate(
@@ -556,6 +722,49 @@ def extract_features(
         )
     )
 
+    # 声卡调校增强特征
+    feats.update(
+        frequency_response_deviation_db(
+            x,
+            samplerate=samplerate,
+            target_slope_db_per_octave=0.0,
+        )
+    )
+    feats.update(
+        hum_components_db(
+            x,
+            samplerate=samplerate,
+            mains_freq=50.0,
+            n_harmonics=6,
+            bandwidth_hz=1.0,
+        )
+    )
+    feats.update(
+        noise_floor_dbfs(
+            x,
+            frame_size=max(frame_size, 4096),
+            hop=max(hop, 2048),
+            percentile=noise_percentile,
+        )
+    )
+    feats.update(
+        clipping_events(
+            x,
+            clip_threshold=0.999,
+            min_event_len=2,
+            samplerate=samplerate,
+        )
+    )
+
+    # 立体声一致性（若输入是单声道，也会按双通道复制后返回中性结果）
+    feats.update(
+        stereo_consistency(
+            signal,
+            samplerate=samplerate,
+            max_lag_ms=2.0,
+        )
+    )
+
     levels = band_levels_db(x, samplerate=samplerate)
     for k, v in levels.items():
         feats[f"band_{k}"] = float(v)
@@ -568,6 +777,11 @@ __all__ = [
     "thd_percent",
     "band_levels_db",
     "estimate_noise_rms",
+    "frequency_response_deviation_db",
+    "stereo_consistency",
+    "hum_components_db",
+    "noise_floor_dbfs",
+    "clipping_events",
     "zero_crossing_rate",
     "spectral_shape_features",
     "spectral_flux",
