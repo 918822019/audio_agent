@@ -10,6 +10,7 @@ import re
 import sys
 import base64
 import traceback
+import inspect
 from typing import Any
 
 from audio_agent.api.services import tuning_service as tune_service
@@ -203,24 +204,27 @@ def _error_code_from_exception_message(msg: str) -> str:
 
 
 def _call_llm_ab_judge(prompt_text: str, llm_api_key: str) -> dict[str, Any]:
-    try:
-        return llm_adapter.llm_ab_judge_audio_pair(
-            prompt=prompt_text,
-            before_audio=b"",
-            after_audio=b"",
-            mime_type="audio/wav",
-            api_key=llm_api_key,
-        )
-    except TypeError as e:
-        if "unexpected keyword argument 'before_audio'" in str(e):
-            return llm_adapter.llm_ab_judge_audio_pair(
-                prompt=prompt_text,
-                before_bytes=b"",
-                after_bytes=b"",
-                mime_type="audio/wav",
-                api_key=llm_api_key,
-            )
-        raise
+    fn = llm_adapter.llm_ab_judge_audio_pair
+    sig = inspect.signature(fn)
+    params = sig.parameters
+
+    kwargs: dict[str, Any] = {
+        "prompt": prompt_text,
+        "mime_type": "audio/wav",
+        "api_key": llm_api_key,
+    }
+
+    if "before_audio" in params:
+        kwargs["before_audio"] = b""
+    elif "before_bytes" in params:
+        kwargs["before_bytes"] = b""
+
+    if "after_audio" in params:
+        kwargs["after_audio"] = b""
+    elif "after_bytes" in params:
+        kwargs["after_bytes"] = b""
+
+    return fn(**kwargs)
 
 
 @router.post("/audio/tune", summary="上传音频并调优，返回调优后音频")
