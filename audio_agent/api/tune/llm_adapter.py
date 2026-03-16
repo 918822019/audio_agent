@@ -722,11 +722,17 @@ def llm_step_agent_profile(
     execute_tool_fn,
     numeric_step_fn,
     api_key_override: str | None = None,
+    api_key: str | None = None,
+    request_api_key: str | None = None,
+    llm_api_key: str | None = None,
 ) -> dict[str, Any]:
     maybe_load_env_file()
     model_name = os.environ.get("LLM_MODEL", "gpt-4o-mini")
-    api_key = (
+    api_key_resolved = (
         str(api_key_override or "").strip()
+        or str(api_key or "").strip()
+        or str(request_api_key or "").strip()
+        or str(llm_api_key or "").strip()
         or os.environ.get("OPENAI_API_KEY")
         or os.environ.get("LLM_API_KEY")
     )
@@ -737,7 +743,7 @@ def llm_step_agent_profile(
     temperature = float(os.environ.get("LLM_TEMPERATURE", "0.2"))
     max_tokens = int(os.environ.get("LLM_MAX_TOKENS", "10240"))
 
-    if not api_key:
+    if not api_key_resolved:
         return _numeric_fallback_result(
             profile=profile,
             features=features,
@@ -812,7 +818,7 @@ def llm_step_agent_profile(
         "temperature": temperature,
         "max_tokens": max_tokens,
     }
-    headers = {"Content-Type": "application/json", "Authorization": f"Bearer {api_key}"}
+    headers = {"Content-Type": "application/json", "Authorization": f"Bearer {api_key_resolved}"}
 
     started = time.perf_counter()
     response_text = ""
