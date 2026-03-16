@@ -356,8 +356,17 @@ def _notify_via_background_thread(event: Any) -> None:
 
 def notify(event: Any) -> None:
     normalized = _normalize_event(event)
+
+    payload_obj = normalized.get("payload") or {}
+    io_obj = normalized.get("io") or {}
+    trace_obj = normalized.get("trace") or {}
+
+    payload_summary = summarize_for_trace(payload_obj)
+    io_summary = summarize_for_trace(io_obj)
+
+    # 1) 结构化主日志（单行，便于 grep / Loki / ELK 检索）
     logger.info(
-        "trace_event event_id=%s event_type=%s span=%s parent_span=%s stage=%s status=%s kind=%s seq=%s elapsed_ms=%s io=%s payload=%s request_id=%s trace_id=%s",
+        "trace_event event_id=%s event_type=%s span=%s parent_span=%s stage=%s status=%s kind=%s seq=%s elapsed_ms=%s source=%s ts=%s trace_root=%s trace_depth=%s trace_component=%s request_id=%s trace_id=%s io=%s payload=%s",
         normalized.get("event_id"),
         normalized.get("event_type"),
         normalized.get("span") or "-",
@@ -367,15 +376,36 @@ def notify(event: Any) -> None:
         normalized.get("kind") or "-",
         normalized.get("seq") if normalized.get("seq") is not None else "-",
         normalized.get("elapsed_ms"),
-        summarize_for_trace(normalized.get("io") or {}),
-        summarize_for_trace(normalized.get("payload") or {}),
+        normalized.get("source") or "-",
+        normalized.get("ts"),
+        trace_obj.get("root_span") or "-",
+        trace_obj.get("depth"),
+        trace_obj.get("component") or "-",
         normalized.get("request_id"),
         normalized.get("trace_id"),
+        io_summary,
+        payload_summary,
         extra={
             "request_id": normalized.get("request_id"),
             "trace_id": normalized.get("trace_id"),
         },
     )
+
+    # 2) 详细分解日志（多行，观察完整链路字段）
+    logger.info(
+        "trace_event_detail event_id=%s payload_fields=%s io_fields=%s payload_raw=%s io_raw=%s trace_raw=%s",
+        normalized.get("event_id"),
+        list(payload_obj.keys()) if isinstance(payload_obj, dict) else [],
+        list(io_obj.keys()) if isinstance(io_obj, dict) else [],
+        payload_obj,
+        io_obj,
+        trace_obj,
+        extra={
+            "request_id": normalized.get("request_id"),
+            "trace_id": normalized.get("trace_id"),
+        },
+    )
+
     if _try_notify_on_registered_loop(normalized):
         return
     if _try_notify_on_current_loop(normalized):
