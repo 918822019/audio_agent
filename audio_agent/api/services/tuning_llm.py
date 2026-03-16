@@ -149,6 +149,34 @@ def _read_upload_bytes(upload_file) -> bytes:
     raise RuntimeError("unsupported upload_file type for sync read")
 
 
+def _decode_audio_bytes(raw: bytes) -> tuple[np.ndarray, int]:
+    # 先按标准 WAV 解码
+    try:
+        with wave.open(io.BytesIO(raw), "rb") as wf:
+            sr = int(wf.getframerate())
+            ch = int(wf.getnchannels())
+            sw = int(wf.getsampwidth())
+            n = int(wf.getnframes())
+            frames = wf.readframes(n)
+        if sw != 2:
+            raise RuntimeError("unsupported_wav_sampwidth")
+        audio_i16 = np.frombuffer(frames, dtype=np.int16)
+        if ch > 1:
+            audio_i16 = audio_i16.reshape(-1, ch)
+        return _to_mono_float64(audio_i16), sr
+    except Exception:
+        pass
+
+    # WAV 失败则尝试 soundfile（支持更多格式）
+    try:
+        import soundfile as sf  # type: ignore
+
+        data, sr = sf.read(io.BytesIO(raw), always_2d=False)
+        return _to_mono_float64(np.asarray(data)), int(sr)
+    except Exception as e:
+        raise RuntimeError(f"audio_decode_failed:{e}")
+
+
 def run_audio_tune(
     *,
     upload_file,
@@ -187,30 +215,14 @@ def run_audio_tune(
         }
 
     try:
-        with wave.open(io.BytesIO(raw), "rb") as wf:
-            sr = int(wf.getframerate())
-            ch = int(wf.getnchannels())
-            sw = int(wf.getsampwidth())
-            n = int(wf.getnframes())
-            frames = wf.readframes(n)
-        if sw != 2:
-            return {
-                "ok": False,
-                "request_id": request_id,
-                "trace_id": trace_id,
-                "error": {"code": "unsupported_wav", "message": "only 16-bit PCM wav is supported"},
-            }
-        audio_i16 = np.frombuffer(frames, dtype=np.int16)
-        if ch > 1:
-            audio_i16 = audio_i16.reshape(-1, ch)
-        audio = _to_mono_float64(audio_i16)
+        audio, sr = _decode_audio_bytes(raw)
     except Exception as e:
-        logger.exception("run_audio_tune.wav_decode_failed")
+        logger.exception("run_audio_tune.audio_decode_failed")
         return {
             "ok": False,
             "request_id": request_id,
             "trace_id": trace_id,
-            "error": {"code": "wav_decode_failed", "message": str(e)},
+            "error": {"code": "audio_decode_failed", "message": str(e)},
         }
 
     prompt_text = str(prompt or "").strip()
