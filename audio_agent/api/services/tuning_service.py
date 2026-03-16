@@ -17,6 +17,10 @@ logger = logging.getLogger("audio_agent.api.services.tuning_service")
 
 
 def _emit_trace(request_id: str, trace_id: str, span: str, stage: str, status: str, **fields: Any) -> None:
+    payload_fields = dict(fields)
+    io_payload = payload_fields.pop("io", {})
+    if not isinstance(io_payload, dict):
+        io_payload = {}
     api_events.notify(
         {
             "event_type": "trace_span",
@@ -26,8 +30,8 @@ def _emit_trace(request_id: str, trace_id: str, span: str, stage: str, status: s
             "span": span,
             "stage": stage,
             "status": status,
-            "payload": {"span": span, "stage": stage, "status": status, "fields": fields},
-            "io": fields.get("io", {}),
+            "payload": {"span": span, "stage": stage, "status": status, "fields": payload_fields},
+            "io": io_payload,
         }
     )
 

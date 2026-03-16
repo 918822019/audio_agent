@@ -38,11 +38,9 @@ class _TraceSession:
         self.request_id = request_id
         self.trace_id = trace_id
         self.root_span = root_span
-        self._seq = 0
 
     def next_seq(self) -> int:
-        self._seq += 1
-        return self._seq
+        return api_events.next_trace_seq()
 
     def emit(
         self,
