@@ -100,11 +100,14 @@ logger = logging.getLogger("audio_agent.api.server")
 # 统一路由注册
 include_all_routers(app)
 
-# 向后兼容：显式挂载 audio_tune 路由
+# 向后兼容：显式挂载 audio_tune 路由（带 /api 与 legacy /audio）
+app.include_router(audio_tune.router, prefix="/api")
 app.include_router(audio_tune.router)
-app.include_router(audio_tune.decision_router)
-app.include_router(audio_tune.style_router)
-app.include_router(audio_tune.mic_router)
+
+# decision/style/mic 仅保留 /api 前缀
+app.include_router(audio_tune.decision_router, prefix="/api")
+app.include_router(audio_tune.style_router, prefix="/api")
+app.include_router(audio_tune.mic_router, prefix="/api")
 
 # 向后兼容：为集成测试保留可 monkeypatch 的模块级别名
 _run_virtual_test = getattr(
@@ -150,12 +153,6 @@ def _parse_cli_args():
 
 
 def main():
-    """Entry point to run the FastAPI app using uvicorn so you can start it with
-    `python -m audio_agent.api.server` or `python audio_agent/api/server.py`.
-
-    Example:
-      python -m audio_agent.api.server --host 0.0.0.0 --port 8009 --reload
-    """
     import sys
 
     args = _parse_cli_args()
@@ -174,7 +171,6 @@ def main():
         )
         sys.exit(1)
 
-    # Use programmatic server so KeyboardInterrupt is handled and you can attach a debugger
     config = uvicorn.Config(
         app=app, host=args.host, port=args.port, log_level=log_level, reload=args.reload
     )
