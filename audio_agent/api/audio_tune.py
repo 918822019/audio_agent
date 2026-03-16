@@ -33,38 +33,58 @@ mic_router = APIRouter()
 logger = logging.getLogger("audio_agent.api.audio_tune")
 
 
-def _emit_trace(
-    *,
-    request_id: str,
-    trace_id: str,
-    span: str,
-    stage: str,
-    status: str,
-    elapsed_ms: float | None = None,
-    fields: dict[str, Any] | None = None,
-) -> None:
-    payload: dict[str, Any] = {
-        "span": span,
-        "stage": stage,
-        "status": status,
-    }
-    if elapsed_ms is not None:
-        payload["elapsed_ms"] = round(float(elapsed_ms), 2)
-    if isinstance(fields, dict) and fields:
-        payload["fields"] = fields
-    api_events.notify(
-        {
-            "event_type": "trace_span",
-            "request_id": request_id,
-            "trace_id": trace_id,
-            "source": "api.audio_tune",
+class _TraceSession:
+    def __init__(self, request_id: str, trace_id: str, root_span: str):
+        self.request_id = request_id
+        self.trace_id = trace_id
+        self.root_span = root_span
+        self._seq = 0
+
+    def next_seq(self) -> int:
+        self._seq += 1
+        return self._seq
+
+    def emit(
+        self,
+        *,
+        span: str,
+        stage: str,
+        status: str,
+        kind: str = "internal",
+        parent_span: str | None = None,
+        elapsed_ms: float | None = None,
+        fields: dict[str, Any] | None = None,
+    ) -> None:
+        payload: dict[str, Any] = {
             "span": span,
             "stage": stage,
             "status": status,
-            "elapsed_ms": payload.get("elapsed_ms"),
-            "payload": payload,
+            "kind": kind,
+            "seq": self.next_seq(),
         }
-    )
+        if parent_span:
+            payload["parent_span"] = parent_span
+        if elapsed_ms is not None:
+            payload["elapsed_ms"] = round(float(elapsed_ms), 2)
+        if isinstance(fields, dict) and fields:
+            payload["fields"] = fields
+
+        api_events.notify(
+            {
+                "event_type": "trace_span",
+                "request_id": self.request_id,
+                "trace_id": self.trace_id,
+                "source": "api.audio_tune",
+                "span": span,
+                "parent_span": parent_span or "",
+                "stage": stage,
+                "status": status,
+                "kind": kind,
+                "seq": payload["seq"],
+                "elapsed_ms": payload.get("elapsed_ms"),
+                "payload": payload,
+            }
+        )
 
 
 def _log_info(msg: str, *args: Any, request_id: str | None = None, trace_id: str | None = None):
@@ -78,30 +98,40 @@ def _log_exception(msg: str, *args: Any, request_id: str | None = None, trace_id
 
 
 @contextmanager
-def _trace_span(request_id: str, trace_id: str, span: str, **fields: Any):
+def _trace_span(
+    request_id: str,
+    trace_id: str,
+    span: str,
+    trace: _TraceSession | None = None,
+    parent_span: str | None = None,
+    kind: str = "internal",
+    **fields: Any,
+):
     started = time.perf_counter()
     safe_fields = {k: v for k, v in fields.items() if v is not None}
     _log_info("trace_start span=%s fields=%s", span, safe_fields, request_id=request_id, trace_id=trace_id)
-    _emit_trace(
-        request_id=request_id,
-        trace_id=trace_id,
-        span=span,
-        stage="start",
-        status="ok",
-        fields=safe_fields,
-    )
+    if trace is not None:
+        trace.emit(
+            span=span,
+            stage="start",
+            status="ok",
+            kind=kind,
+            parent_span=parent_span,
+            fields=safe_fields,
+        )
     try:
         yield
         elapsed_ms = round((time.perf_counter() - started) * 1000.0, 2)
         _log_info("trace_end span=%s elapsed_ms=%s", span, elapsed_ms, request_id=request_id, trace_id=trace_id)
-        _emit_trace(
-            request_id=request_id,
-            trace_id=trace_id,
-            span=span,
-            stage="end",
-            status="ok",
-            elapsed_ms=elapsed_ms,
-        )
+        if trace is not None:
+            trace.emit(
+                span=span,
+                stage="end",
+                status="ok",
+                kind=kind,
+                parent_span=parent_span,
+                elapsed_ms=elapsed_ms,
+            )
     except Exception as e:
         elapsed_ms = round((time.perf_counter() - started) * 1000.0, 2)
         _log_exception(
@@ -112,15 +142,16 @@ def _trace_span(request_id: str, trace_id: str, span: str, **fields: Any):
             request_id=request_id,
             trace_id=trace_id,
         )
-        _emit_trace(
-            request_id=request_id,
-            trace_id=trace_id,
-            span=span,
-            stage="end",
-            status="error",
-            elapsed_ms=elapsed_ms,
-            fields={"error": str(e)},
-        )
+        if trace is not None:
+            trace.emit(
+                span=span,
+                stage="end",
+                status="error",
+                kind=kind,
+                parent_span=parent_span,
+                elapsed_ms=elapsed_ms,
+                fields={"error": str(e)},
+            )
         raise
 
 
@@ -339,14 +370,36 @@ def audio_tune_endpoint(
 ):
     req_id = str(request_id or uuid.uuid4().hex)
     trc_id = str(trace_id or req_id)
-    with _trace_span(req_id, trc_id, "audio_tune_endpoint", filename=getattr(file, "filename", "<unknown>"), mode=mode):
+
+    api_events.set_trace_context(req_id, trc_id)
+    trace = _TraceSession(req_id, trc_id, "audio_tune_endpoint")
+
+    with _trace_span(
+        req_id,
+        trc_id,
+        "audio_tune_endpoint",
+        trace=trace,
+        parent_span="",
+        kind="server",
+        filename=getattr(file, "filename", "<unknown>"),
+        mode=mode,
+    ):
         requested_mode = str(mode or "agent")
         resolved_mode = _normalize_mode(mode)
         llm_enabled = _parse_bool(use_llm, True)
         prompt_text = str(prompt or "")
         prompt_empty = len(prompt_text.strip()) == 0
         try:
-            with _trace_span(req_id, trc_id, "service.run_audio_tune", resolved_mode=resolved_mode, llm_enabled=llm_enabled):
+            with _trace_span(
+                req_id,
+                trc_id,
+                "service.run_audio_tune",
+                trace=trace,
+                parent_span="audio_tune_endpoint",
+                kind="service_call",
+                resolved_mode=resolved_mode,
+                llm_enabled=llm_enabled,
+            ):
                 out = tune_service.run_audio_tune(
                     upload_file=file,
                     mode=resolved_mode,
@@ -386,20 +439,31 @@ def audio_tune_endpoint(
                 request_id=req_id,
                 trace_id=trc_id,
             )
-            _emit_trace(
-                request_id=req_id,
-                trace_id=trc_id,
+            trace.emit(
                 span="audio_tune_endpoint",
+                parent_span="",
                 stage="summary",
                 status="ok",
+                kind="summary",
                 fields={
                     "ok": bool(out.get("ok")),
                     "steps": len(out.get("history") or []),
                     "actions": len(out.get("actions") or []),
+                    "mode": out.get("mode"),
                 },
             )
             return out
         except Exception as e:
             tb = traceback.format_exc()
             _log_info("audio_tune_failed_with_traceback\n%s", tb, request_id=req_id, trace_id=trc_id)
+            trace.emit(
+                span="audio_tune_endpoint",
+                parent_span="",
+                stage="summary",
+                status="error",
+                kind="summary",
+                fields={"error": str(e)},
+            )
             return build_error(code="audio_tune_failed", message=str(e), request_id=req_id, trace_id=trc_id)
+        finally:
+            api_events.clear_trace_context()

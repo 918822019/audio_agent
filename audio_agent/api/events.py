@@ -2,6 +2,7 @@ import asyncio
 import logging
 import time
 import uuid
+from contextvars import ContextVar
 from typing import Any, Set
 from fastapi import WebSocket
 
@@ -9,6 +10,23 @@ _connections: Set[WebSocket] = set()
 _lock = asyncio.Lock()
 _loop: asyncio.AbstractEventLoop | None = None
 logger = logging.getLogger("audio_agent.api.events")
+
+_trace_request_id_var: ContextVar[str] = ContextVar("trace_request_id", default="")
+_trace_trace_id_var: ContextVar[str] = ContextVar("trace_trace_id", default="")
+
+
+def set_trace_context(request_id: str | None, trace_id: str | None) -> None:
+    _trace_request_id_var.set(str(request_id or "").strip())
+    _trace_trace_id_var.set(str(trace_id or "").strip())
+
+
+def get_trace_context() -> tuple[str, str]:
+    return _trace_request_id_var.get(), _trace_trace_id_var.get()
+
+
+def clear_trace_context() -> None:
+    _trace_request_id_var.set("")
+    _trace_trace_id_var.set("")
 
 
 def _coerce_event_raw(event: Any) -> dict:
@@ -35,6 +53,9 @@ def _extract_payload(raw: dict) -> dict:
             "stage",
             "status",
             "elapsed_ms",
+            "seq",
+            "parent_span",
+            "kind",
         }
     }
 
@@ -65,9 +86,11 @@ def _normalize_event(event: Any) -> dict:
     now_ts = time.time()
     raw = _coerce_event_raw(event)
 
+    ctx_req, ctx_trace = get_trace_context()
+
     event_type = raw.get("event_type") or raw.get("type") or "unknown_event"
-    request_id = raw.get("request_id") or uuid.uuid4().hex
-    trace_id = raw.get("trace_id") or request_id
+    request_id = raw.get("request_id") or ctx_req or uuid.uuid4().hex
+    trace_id = raw.get("trace_id") or ctx_trace or request_id
     source = raw.get("source") or "api"
     ts = raw.get("ts", now_ts)
 
@@ -82,8 +105,11 @@ def _normalize_event(event: Any) -> dict:
         "source": str(source),
         "payload": payload,
         "span": str(raw.get("span") or payload.get("span") or ""),
+        "parent_span": str(raw.get("parent_span") or payload.get("parent_span") or ""),
         "stage": str(raw.get("stage") or payload.get("stage") or ""),
         "status": str(raw.get("status") or payload.get("status") or ""),
+        "kind": str(raw.get("kind") or payload.get("kind") or ""),
+        "seq": raw.get("seq"),
         "elapsed_ms": payload.get("elapsed_ms", raw.get("elapsed_ms")),
     }
 
@@ -187,11 +213,14 @@ def _notify_via_background_thread(event: Any) -> None:
 def notify(event: Any) -> None:
     normalized = _normalize_event(event)
     logger.info(
-        "trace_event event_type=%s span=%s stage=%s status=%s request_id=%s trace_id=%s",
+        "trace_event event_type=%s span=%s parent_span=%s stage=%s status=%s kind=%s seq=%s request_id=%s trace_id=%s",
         normalized.get("event_type"),
         normalized.get("span") or "-",
+        normalized.get("parent_span") or "-",
         normalized.get("stage") or "-",
         normalized.get("status") or "-",
+        normalized.get("kind") or "-",
+        normalized.get("seq") if normalized.get("seq") is not None else "-",
         normalized.get("request_id"),
         normalized.get("trace_id"),
         extra={
