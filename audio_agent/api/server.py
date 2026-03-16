@@ -7,7 +7,7 @@ from fastapi.staticfiles import StaticFiles
 from audio_agent.api import audio_tune
 from audio_agent.api.tune import llm_adapter
 from audio_agent.api.routes import include_all_routers, include_frontend_router
-from audio_agent.api.state import frontend_directory, controller
+from audio_agent.api.state import frontend_directory, controller, _rebuild_controller, _record_action
 from audio_agent.api.services import tuning_service
 
 
