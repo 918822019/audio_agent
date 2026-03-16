@@ -435,8 +435,30 @@ def audio_tune_endpoint(
                     trace_id=trc_id,
                     logger=logger,
                 )
+
             if not isinstance(out, dict):
-                out = {"ok": True}
+                out = {"ok": False, "error": {"code": "invalid_service_output", "message": "service did not return dict"}}
+
+            # 关键修复：service 已明确失败时，直接透传，不再伪装成功结构
+            if out.get("ok") is False:
+                _log_info(
+                    "trace_summary endpoint=audio_tune_endpoint service_failed error=%s",
+                    api_events.summarize_for_trace(out.get("error") or {}),
+                    request_id=req_id,
+                    trace_id=trc_id,
+                )
+                trace.emit(
+                    span="audio_tune_endpoint",
+                    parent_span="",
+                    stage="summary",
+                    status="error",
+                    kind="summary",
+                    io={"out": api_events.summarize_for_trace(out)},
+                )
+                out.setdefault("request_id", req_id)
+                out.setdefault("trace_id", trc_id)
+                return out
+
             out["mode"] = "agent"
             out["max_steps"] = int(max_steps)
             out.setdefault("request_id", req_id)

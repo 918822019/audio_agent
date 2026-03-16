@@ -126,6 +126,29 @@ def _emit_event_compat(event_type: str, request_id: str, trace_id: str, payload:
         pass
 
 
+def _read_upload_bytes(upload_file) -> bytes:
+    if isinstance(upload_file, (bytes, bytearray)):
+        return bytes(upload_file)
+
+    if hasattr(upload_file, "file") and upload_file.file is not None:
+        try:
+            upload_file.file.seek(0)
+        except Exception:
+            pass
+        data = upload_file.file.read()
+        if isinstance(data, (bytes, bytearray)):
+            return bytes(data)
+
+    if hasattr(upload_file, "read"):
+        data = upload_file.read()
+        if hasattr(data, "__await__"):
+            raise RuntimeError("upload_file.read() returned awaitable in sync context")
+        if isinstance(data, (bytes, bytearray)):
+            return bytes(data)
+
+    raise RuntimeError("unsupported upload_file type for sync read")
+
+
 def run_audio_tune(
     *,
     upload_file,
@@ -143,20 +166,10 @@ def run_audio_tune(
     requested_mode = str(mode or "agent")
     resolved_mode = "agent"
 
-    # 兼容 UploadFile 不同实现：优先 async/file 接口，其次 file.read()，最后 read()
     try:
-        if hasattr(upload_file, "file") and upload_file.file is not None:
-            try:
-                upload_file.file.seek(0)
-            except Exception:
-                pass
-            raw = upload_file.file.read()
-        else:
-            raw = upload_file.read()
-            if hasattr(raw, "__await__"):
-                # 防御：如果是协程对象，这里不支持异步，抛清晰错误
-                raise RuntimeError("upload_file.read() returned awaitable in sync context")
+        raw = _read_upload_bytes(upload_file)
     except Exception as e:
+        logger.exception("run_audio_tune.upload_read_failed")
         return {
             "ok": False,
             "request_id": request_id,
@@ -165,6 +178,7 @@ def run_audio_tune(
         }
 
     if not raw:
+        logger.error("run_audio_tune.empty_upload")
         return {
             "ok": False,
             "request_id": request_id,
@@ -191,6 +205,7 @@ def run_audio_tune(
             audio_i16 = audio_i16.reshape(-1, ch)
         audio = _to_mono_float64(audio_i16)
     except Exception as e:
+        logger.exception("run_audio_tune.wav_decode_failed")
         return {
             "ok": False,
             "request_id": request_id,
@@ -208,36 +223,45 @@ def run_audio_tune(
     llm_enabled = str(use_llm or "true").strip().lower() in {"1", "true", "yes", "on"}
     api_key_for_step = str(llm_api_key or "").strip() or os.environ.get("LLM_API_KEY", "")
 
-    result = orchestrator.run_agent_tuning(
-        audio_data=audio,
-        samplerate=sr,
-        style_id=style_id,
-        target_center=float(target_center),
-        max_steps=int(max_steps),
-        min_step_ms=int(min_step_ms),
-        use_llm=llm_enabled,
-        request_api_key=api_key_for_step,
-        request_id=request_id,
-        trace_id=trace_id,
-        filename=getattr(upload_file, "filename", "upload.wav"),
-        apply_profile_fn=profile_optimizer.apply_agent_profile,
-        extract_features_fn=_extract_features,
-        evaluate_step_fn=_evaluate_step,
-        numeric_step_fn=profile_optimizer.step_agent_profile,
-        llm_step_fn=lambda **kwargs: llm_adapter.llm_step_agent_profile(
-            profile=kwargs["profile"],
-            features=kwargs["features"],
-            target_center_db=kwargs["target_center_db"],
-            style_id=kwargs["style_id"],
-            history=kwargs["history"],
-            agent_tools=agent_tools_mod.AGENT_TOOLS,
-            execute_tool_fn=agent_tools_mod.execute_tool,
+    try:
+        result = orchestrator.run_agent_tuning(
+            audio_data=audio,
+            samplerate=sr,
+            style_id=style_id,
+            target_center=float(target_center),
+            max_steps=int(max_steps),
+            min_step_ms=int(min_step_ms),
+            use_llm=llm_enabled,
+            request_api_key=api_key_for_step,
+            request_id=request_id,
+            trace_id=trace_id,
+            filename=getattr(upload_file, "filename", "upload.wav"),
+            apply_profile_fn=profile_optimizer.apply_agent_profile,
+            extract_features_fn=_extract_features,
+            evaluate_step_fn=_evaluate_step,
             numeric_step_fn=profile_optimizer.step_agent_profile,
-            api_key_override=kwargs.get("api_key_override"),
-        ),
-        default_profile_fn=profile_optimizer.default_agent_profile,
-        emit_event_fn=_emit_event_compat,
-    )
+            llm_step_fn=lambda **kwargs: llm_adapter.llm_step_agent_profile(
+                profile=kwargs["profile"],
+                features=kwargs["features"],
+                target_center_db=kwargs["target_center_db"],
+                style_id=kwargs["style_id"],
+                history=kwargs["history"],
+                agent_tools=agent_tools_mod.AGENT_TOOLS,
+                execute_tool_fn=agent_tools_mod.execute_tool,
+                numeric_step_fn=profile_optimizer.step_agent_profile,
+                api_key_override=kwargs.get("api_key_override"),
+            ),
+            default_profile_fn=profile_optimizer.default_agent_profile,
+            emit_event_fn=_emit_event_compat,
+        )
+    except Exception as e:
+        logger.exception("run_audio_tune.orchestrator_failed")
+        return {
+            "ok": False,
+            "request_id": request_id,
+            "trace_id": trace_id,
+            "error": {"code": "orchestrator_failed", "message": str(e)},
+        }
 
     applied_audio = np.asarray(result.get("applied_audio"), dtype=np.float64)
     out_wav = _wav_bytes_from_float64(applied_audio, sr)
