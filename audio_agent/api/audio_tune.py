@@ -357,6 +357,7 @@ def _call_llm_ab_judge(prompt_text: str, llm_api_key: str) -> dict[str, Any]:
 
 
 @router.post("/audio/tune", summary="上传音频并调优，返回调优后音频")
+@router.post("/tune", summary="上传音频并调优（legacy 路径）")
 def audio_tune_endpoint(
     file: UploadFile = File(...),
     mode: str = Form("agent"),
@@ -465,5 +466,58 @@ def audio_tune_endpoint(
                 fields={"error": str(e)},
             )
             return build_error(code="audio_tune_failed", message=str(e), request_id=req_id, trace_id=trc_id)
+        finally:
+            api_events.clear_trace_context()
+
+
+@router.post("/audio/ab_judge", summary="上传两段音频做 AB 评测")
+@router.post("/ab_judge", summary="上传两段音频做 AB 评测（legacy 路径）")
+async def audio_ab_judge_endpoint(
+    before_file: UploadFile = File(...),
+    after_file: UploadFile = File(...),
+    prompt: str = Form(""),
+    mime_type: str = Form("audio/wav"),
+    llm_api_key: str = Form(""),
+    request_id: str = Form(""),
+    trace_id: str = Form(""),
+):
+    req_id = str(request_id or uuid.uuid4().hex)
+    trc_id = str(trace_id or req_id)
+    api_events.set_trace_context(req_id, trc_id)
+    trace = _TraceSession(req_id, trc_id, "audio_ab_judge_endpoint")
+
+    with _trace_span(
+        req_id,
+        trc_id,
+        "audio_ab_judge_endpoint",
+        trace=trace,
+        parent_span="",
+        kind="server",
+        before_filename=getattr(before_file, "filename", "<unknown>"),
+        after_filename=getattr(after_file, "filename", "<unknown>"),
+    ):
+        before_bytes = await before_file.read()
+        after_bytes = await after_file.read()
+        try:
+            with _trace_span(req_id, trc_id, "service.make_ab_judge_result", trace=trace, parent_span="audio_ab_judge_endpoint", kind="service_call"):
+                return tune_service.make_ab_judge_result(
+                    prompt=prompt,
+                    before_bytes=before_bytes,
+                    after_bytes=after_bytes,
+                    mime_type=mime_type,
+                    llm_api_key=llm_api_key,
+                    request_id=req_id,
+                    trace_id=trc_id,
+                    notify_fn=_noop_notify,
+                    err_builder=build_error,
+                )
+        except Exception as e:
+            _log_exception("audio_ab_judge_endpoint_failed", request_id=req_id, trace_id=trc_id)
+            return build_error(
+                code="audio_ab_judge_failed",
+                message=str(e),
+                request_id=req_id,
+                trace_id=trc_id,
+            )
         finally:
             api_events.clear_trace_context()
