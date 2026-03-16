@@ -90,6 +90,27 @@ def _trace_end_error(
     )
 
 
+def _build_tune_service_io(
+    *,
+    mode: str,
+    max_steps: int,
+    min_step_ms: int,
+    prompt: str,
+    use_llm: str,
+    llm_api_key: str,
+    upload_file: Any,
+) -> dict[str, Any]:
+    return {
+        "mode": mode,
+        "max_steps": max_steps,
+        "min_step_ms": min_step_ms,
+        "prompt_len": len(str(prompt or "")),
+        "use_llm": use_llm,
+        "llm_api_key_present": bool(str(llm_api_key or "").strip()),
+        "filename": getattr(upload_file, "filename", "<unknown>"),
+    }
+
+
 def safe_json_float(value: Any):
     val = float(value)
     return val if np.isfinite(val) else None
@@ -166,15 +187,15 @@ def run_audio_tune(
         trace_id=trace_id,
         span=span,
         mode=mode,
-        io_in={
-            "mode": mode,
-            "max_steps": max_steps,
-            "min_step_ms": min_step_ms,
-            "prompt_len": len(str(prompt or "")),
-            "use_llm": use_llm,
-            "llm_api_key_present": bool(str(llm_api_key or "").strip()),
-            "filename": getattr(upload_file, "filename", "<unknown>"),
-        },
+        io_in=_build_tune_service_io(
+            mode=mode,
+            max_steps=max_steps,
+            min_step_ms=min_step_ms,
+            prompt=prompt,
+            use_llm=use_llm,
+            llm_api_key=llm_api_key,
+            upload_file=upload_file,
+        ),
     )
     try:
         out = tuning_llm.run_audio_tune(

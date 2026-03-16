@@ -14,12 +14,7 @@ from audio_agent.api.services import tuning_service as tune_service
 from audio_agent.api.services.error_utils import build_error, normalize_error_code
 from audio_agent.api.tune import llm_adapter
 from audio_agent.api import events as api_events
-from audio_agent.api.state import (
-    _state,
-    _err,
-    _record_action,
-    _rebuild_controller,
-)
+from audio_agent.api.state import _err, _record_action, _rebuild_controller, get_store
 
 router = APIRouter()
 decision_router = APIRouter()
@@ -74,9 +69,7 @@ def _log_info(msg: str, *args: Any, request_id: str | None = None, trace_id: str
 
 
 def _log_exception(msg: str, *args: Any, request_id: str | None = None, trace_id: str | None = None):
-    logger.exception(
-        msg, *args, extra={"request_id": request_id or "-", "trace_id": trace_id or "-"}
-    )
+    logger.exception(msg, *args, extra={"request_id": request_id or "-", "trace_id": trace_id or "-"})
 
 
 @contextmanager
@@ -92,7 +85,14 @@ def _trace_span(
 ):
     started = time.perf_counter()
     safe_fields = {k: v for k, v in fields.items() if v is not None}
-    _log_info("trace_start span=%s fields=%s io_in=%s", span, safe_fields, api_events.summarize_for_trace(io_in or {}), request_id=request_id, trace_id=trace_id)
+    _log_info(
+        "trace_start span=%s fields=%s io_in=%s",
+        span,
+        safe_fields,
+        api_events.summarize_for_trace(io_in or {}),
+        request_id=request_id,
+        trace_id=trace_id,
+    )
     if trace is not None:
         trace.emit(
             span=span,
@@ -262,6 +262,7 @@ def _call_llm_ab_judge(prompt_text: str, llm_api_key: str) -> dict[str, Any]:
         try:
             import io
             import wave
+
             n_frames = max(1, int(duration_s * sr))
             buf = io.BytesIO()
             with wave.open(buf, "wb") as wf:
@@ -281,12 +282,7 @@ def _call_llm_ab_judge(prompt_text: str, llm_api_key: str) -> dict[str, Any]:
     return fn(**kwargs)
 
 
-def _emit_tune_chain_summary(
-    *,
-    req_id: str,
-    trc_id: str,
-    payload: dict[str, Any],
-) -> None:
+def _emit_tune_chain_summary(*, req_id: str, trc_id: str, payload: dict[str, Any]) -> None:
     _notify_event(
         {
             "event_type": "tune_chain_summary",
@@ -343,9 +339,7 @@ def _build_tune_error_summary_payload(
     }
     if isinstance(out, dict):
         err_obj = out.get("error") or {}
-        code = None
-        if isinstance(err_obj, dict):
-            code = err_obj.get("code")
+        code = err_obj.get("code") if isinstance(err_obj, dict) else None
         payload.update(
             {
                 "error": api_events.summarize_for_trace(err_obj),
@@ -359,6 +353,87 @@ def _build_tune_error_summary_payload(
         payload["error"] = error
         payload["error_code"] = normalize_error_code("audio_tune_failed")
     return payload
+
+
+def _build_tune_request_context(
+    *,
+    file: UploadFile,
+    mode: str,
+    max_steps: int,
+    min_step_ms: int,
+    prompt: str,
+    use_llm: str,
+    llm_api_key: str,
+) -> dict[str, Any]:
+    requested_mode = str(mode or "agent")
+    resolved_mode = _normalize_mode(mode)
+    llm_enabled = _parse_bool(use_llm, True)
+    prompt_text = str(prompt or "")
+    return {
+        "requested_mode": requested_mode,
+        "resolved_mode": resolved_mode,
+        "llm_enabled": llm_enabled,
+        "prompt_text": prompt_text,
+        "prompt_empty": len(prompt_text.strip()) == 0,
+        "io_in": {
+            "endpoint": "/audio/tune",
+            "filename": getattr(file, "filename", "<unknown>"),
+            "mode": mode,
+            "max_steps": max_steps,
+            "min_step_ms": min_step_ms,
+            "prompt_len": len(prompt_text),
+            "prompt_text_preview": prompt_text[:200],
+            "use_llm": use_llm,
+            "llm_api_key_present": bool(str(llm_api_key or "").strip()),
+        },
+    }
+
+
+def _emit_tune_final_summary_trace(*, trace: _TraceSession, out: dict[str, Any]) -> None:
+    trace.emit(
+        span="audio_tune_endpoint",
+        parent_span="",
+        stage="summary",
+        status="ok",
+        kind="summary",
+        fields={
+            "ok": bool(out.get("ok")),
+            "steps": len(out.get("history") or []),
+            "actions": len(out.get("actions") or []),
+            "mode": out.get("mode"),
+        },
+        io={
+            "out": {
+                "ok": bool(out.get("ok")),
+                "mode": out.get("mode"),
+                "history_len": len(out.get("history") or []),
+                "actions_len": len(out.get("actions") or []),
+                "history_head": api_events.summarize_for_trace((out.get("history") or [])[:3]),
+                "actions_head": api_events.summarize_for_trace((out.get("actions") or [])[:3]),
+                "features": api_events.summarize_for_trace(out.get("features") or {}),
+                "evaluation": api_events.summarize_for_trace(out.get("evaluation") or {}),
+                "tuning_profile": api_events.summarize_for_trace(out.get("tuning_profile") or {}),
+                "auto_judge": api_events.summarize_for_trace(out.get("auto_judge") or {}),
+                "has_audio_base64": isinstance(out.get("audio_base64"), str),
+                "audio_base64_len": len(out.get("audio_base64") or ""),
+            }
+        },
+    )
+
+
+def _run_tune_service(*, file: UploadFile, mode: str, max_steps: int, min_step_ms: int, prompt: str, use_llm: str, llm_api_key: str, req_id: str, trc_id: str) -> dict[str, Any]:
+    return tune_service.run_audio_tune(
+        upload_file=file,
+        mode=mode,
+        max_steps=max_steps,
+        min_step_ms=min_step_ms,
+        prompt=prompt,
+        use_llm=use_llm,
+        llm_api_key=llm_api_key,
+        request_id=req_id,
+        trace_id=trc_id,
+        logger=logger,
+    )
 
 
 @router.post("/audio/tune", summary="上传音频并调优，返回调优后音频")
@@ -381,6 +456,16 @@ def audio_tune_endpoint(
     trace = _TraceSession(req_id, trc_id, "audio_tune_endpoint")
     endpoint_started = time.perf_counter()
 
+    ctx = _build_tune_request_context(
+        file=file,
+        mode=mode,
+        max_steps=max_steps,
+        min_step_ms=min_step_ms,
+        prompt=prompt,
+        use_llm=use_llm,
+        llm_api_key=llm_api_key,
+    )
+
     with _trace_span(
         req_id,
         trc_id,
@@ -388,25 +473,10 @@ def audio_tune_endpoint(
         trace=trace,
         parent_span="",
         kind="server",
-        io_in={
-            "endpoint": "/audio/tune",
-            "filename": getattr(file, "filename", "<unknown>"),
-            "mode": mode,
-            "max_steps": max_steps,
-            "min_step_ms": min_step_ms,
-            "prompt_len": len(str(prompt or "")),
-            "prompt_text_preview": str(prompt or "")[:200],
-            "use_llm": use_llm,
-            "llm_api_key_present": bool(str(llm_api_key or "").strip()),
-        },
+        io_in=ctx["io_in"],
         filename=getattr(file, "filename", "<unknown>"),
         mode=mode,
     ):
-        requested_mode = str(mode or "agent")
-        resolved_mode = _normalize_mode(mode)
-        llm_enabled = _parse_bool(use_llm, True)
-        prompt_text = str(prompt or "")
-        prompt_empty = len(prompt_text.strip()) == 0
         try:
             with _trace_span(
                 req_id,
@@ -416,26 +486,25 @@ def audio_tune_endpoint(
                 parent_span="audio_tune_endpoint",
                 kind="service_call",
                 io_in={
-                    "requested_mode": requested_mode,
-                    "resolved_mode": resolved_mode,
-                    "llm_enabled": llm_enabled,
-                    "prompt_empty": prompt_empty,
-                    "prompt_preview": prompt_text[:200],
+                    "requested_mode": ctx["requested_mode"],
+                    "resolved_mode": ctx["resolved_mode"],
+                    "llm_enabled": ctx["llm_enabled"],
+                    "prompt_empty": ctx["prompt_empty"],
+                    "prompt_preview": ctx["prompt_text"][:200],
                 },
-                resolved_mode=resolved_mode,
-                llm_enabled=llm_enabled,
+                resolved_mode=ctx["resolved_mode"],
+                llm_enabled=ctx["llm_enabled"],
             ):
-                out = tune_service.run_audio_tune(
-                    upload_file=file,
-                    mode=resolved_mode,
+                out = _run_tune_service(
+                    file=file,
+                    mode=ctx["resolved_mode"],
                     max_steps=max_steps,
                     min_step_ms=min_step_ms,
                     prompt=prompt,
                     use_llm=use_llm,
                     llm_api_key=llm_api_key,
-                    request_id=req_id,
-                    trace_id=trc_id,
-                    logger=logger,
+                    req_id=req_id,
+                    trc_id=trc_id,
                 )
 
             if out.get("ok") is False:
@@ -458,8 +527,8 @@ def audio_tune_endpoint(
                     trc_id=trc_id,
                     payload=_build_tune_error_summary_payload(
                         endpoint_started=endpoint_started,
-                        requested_mode=requested_mode,
-                        resolved_mode=resolved_mode,
+                        requested_mode=ctx["requested_mode"],
+                        resolved_mode=ctx["resolved_mode"],
                         out=out,
                     ),
                 )
@@ -483,42 +552,14 @@ def audio_tune_endpoint(
                 request_id=req_id,
                 trace_id=trc_id,
             )
-            trace.emit(
-                span="audio_tune_endpoint",
-                parent_span="",
-                stage="summary",
-                status="ok",
-                kind="summary",
-                fields={
-                    "ok": bool(out.get("ok")),
-                    "steps": len(out.get("history") or []),
-                    "actions": len(out.get("actions") or []),
-                    "mode": out.get("mode"),
-                },
-                io={
-                    "out": {
-                        "ok": bool(out.get("ok")),
-                        "mode": out.get("mode"),
-                        "history_len": len(out.get("history") or []),
-                        "actions_len": len(out.get("actions") or []),
-                        "history_head": api_events.summarize_for_trace((out.get("history") or [])[:3]),
-                        "actions_head": api_events.summarize_for_trace((out.get("actions") or [])[:3]),
-                        "features": api_events.summarize_for_trace(out.get("features") or {}),
-                        "evaluation": api_events.summarize_for_trace(out.get("evaluation") or {}),
-                        "tuning_profile": api_events.summarize_for_trace(out.get("tuning_profile") or {}),
-                        "auto_judge": api_events.summarize_for_trace(out.get("auto_judge") or {}),
-                        "has_audio_base64": isinstance(out.get("audio_base64"), str),
-                        "audio_base64_len": len(out.get("audio_base64") or ""),
-                    }
-                },
-            )
+            _emit_tune_final_summary_trace(trace=trace, out=out)
             _emit_tune_chain_summary(
                 req_id=req_id,
                 trc_id=trc_id,
                 payload=_build_tune_success_summary_payload(
                     endpoint_started=endpoint_started,
-                    requested_mode=requested_mode,
-                    resolved_mode=resolved_mode,
+                    requested_mode=ctx["requested_mode"],
+                    resolved_mode=ctx["resolved_mode"],
                     out=out,
                 ),
             )
@@ -540,8 +581,8 @@ def audio_tune_endpoint(
                 trc_id=trc_id,
                 payload=_build_tune_error_summary_payload(
                     endpoint_started=endpoint_started,
-                    requested_mode=requested_mode,
-                    resolved_mode=resolved_mode,
+                    requested_mode=ctx["requested_mode"],
+                    resolved_mode=ctx["resolved_mode"],
                     error=str(e),
                 ),
             )
@@ -644,11 +685,6 @@ async def audio_ab_judge_endpoint(
                 fields={"error": str(e)},
                 io={"out": {"ok": False, "error": str(e)}},
             )
-            return build_error(
-                code="ab_judge_failed",
-                message=str(e),
-                request_id=req_id,
-                trace_id=trc_id,
-            )
+            return build_error(code="ab_judge_failed", message=str(e), request_id=req_id, trace_id=trc_id)
         finally:
             api_events.clear_trace_context()

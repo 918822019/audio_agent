@@ -1,3 +1,6 @@
+from __future__ import annotations
+
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
@@ -11,8 +14,7 @@ from audio_agent.api.tune.contracts import (
     STYLE_PROMPT_HINTS as _STYLE_PROMPT_HINTS,
 )
 
-# 仅保留轻量状态与依赖装配；业务编排下沉到 services
-controller = create_application(action_notifier=None)
+
 STYLE_PRESETS = _STYLE_PRESETS
 STYLE_PROMPT_HINTS = _STYLE_PROMPT_HINTS
 
@@ -29,20 +31,51 @@ def _default_mic_profile() -> dict:
     }
 
 
-_state: dict[str, Any] = {
-    "status": "stopped",
-    "backend_mode": "auto",
-    "mic_tuning_profile": _default_mic_profile(),
-    "backend_config": {
-        "virtual": {
-            "waveform": "sine",
-            "amplitude": 0.1,
-            "freq": 1000.0,
-            "sweep_end": 8000.0,
-        }
-    },
-    "live_control": {"running": False, "style_id": "natural_chat", "interval": 2.0},
-}
+def _default_runtime_state() -> dict[str, Any]:
+    return {
+        "status": "stopped",
+        "backend_mode": "auto",
+        "mic_tuning_profile": _default_mic_profile(),
+        "backend_config": {
+            "virtual": {
+                "waveform": "sine",
+                "amplitude": 0.1,
+                "freq": 1000.0,
+                "sweep_end": 8000.0,
+            }
+        },
+        "live_control": {"running": False, "style_id": "natural_chat", "interval": 2.0},
+    }
+
+
+@dataclass
+class AppStateStore:
+    controller: Any = field(default_factory=lambda: create_application(action_notifier=None))
+    state: dict[str, Any] = field(default_factory=_default_runtime_state)
+
+    def rebuild_controller(self, mode: str, virtual_config: dict | None = None) -> None:
+        self.controller = create_application(action_notifier=None)
+        self.state["backend_mode"] = mode
+        if virtual_config is not None:
+            self.state.setdefault("backend_config", {})
+            self.state["backend_config"]["virtual"] = dict(virtual_config)
+
+
+_store = AppStateStore()
+
+# 兼容旧调用方
+controller = _store.controller
+_state = _store.state
+
+
+def _sync_compat_refs() -> None:
+    global controller, _state
+    controller = _store.controller
+    _state = _store.state
+
+
+def get_store() -> AppStateStore:
+    return _store
 
 
 def _err(
@@ -76,7 +109,7 @@ def _target_center_db(style_id: str) -> float | None:
 
 def _record_action(name: str, params: dict):
     try:
-        decision = getattr(controller, "decision", None)
+        decision = getattr(_store.controller, "decision", None)
         executor = getattr(decision, "executor", None)
         if executor is not None:
             executor.execute({"name": name, "params": params})
@@ -85,12 +118,8 @@ def _record_action(name: str, params: dict):
 
 
 def _rebuild_controller(mode: str, virtual_config: dict | None = None):
-    global controller
-    controller = create_application(action_notifier=None)
-    _state["backend_mode"] = mode
-    if virtual_config is not None:
-        _state.setdefault("backend_config", {})
-        _state["backend_config"]["virtual"] = dict(virtual_config)
+    _store.rebuild_controller(mode, virtual_config)
+    _sync_compat_refs()
 
 
 def frontend_directory() -> Path | None:
