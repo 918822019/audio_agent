@@ -1,27 +1,3 @@
-"""audio_tune.py
-
-HTTP endpoints and helpers for audio tuning and AB-judgement.
-
-This module exposes FastAPI routers for:
-- uploading audio and running automatic tuning flows
-- running AB-judge comparisons between two audio clips
-- decision, style and microphone related utilities used by the web UI and internal
-  controllers.
-
-The file contains a number of small helper functions for parsing LLM responses,
-notifying events and adapting different server hooks. Comments were added to make
-intention and control flow easier to follow without changing runtime behavior.
-
-中文说明：
-该模块提供音频调优与 AB 评测相关的 HTTP 接口及若干工具函数，主要用于：
-- 接收上载音频并触发自动调优流程（仿真或真实麦克风）
-- 对比 "before/after" 两段音频并调用 LLM 评估改进效果（AB-judge）
-- 暴露决策层（decision）相关的调试与执行接口（用于内部诊断/工具链）
-
-注：本文件主要为业务控制逻辑与路由绑定，实际音频处理逻辑委托给
-`audio_agent.api.services.tuning_service` 以及 `audio_agent.api.tune.llm_adapter`。
-"""
-
 from fastapi import APIRouter, UploadFile, File, Form
 import uuid
 import logging
@@ -57,6 +33,40 @@ mic_router = APIRouter()
 logger = logging.getLogger("audio_agent.api.audio_tune")
 
 
+def _emit_trace(
+    *,
+    request_id: str,
+    trace_id: str,
+    span: str,
+    stage: str,
+    status: str,
+    elapsed_ms: float | None = None,
+    fields: dict[str, Any] | None = None,
+) -> None:
+    payload: dict[str, Any] = {
+        "span": span,
+        "stage": stage,
+        "status": status,
+    }
+    if elapsed_ms is not None:
+        payload["elapsed_ms"] = round(float(elapsed_ms), 2)
+    if isinstance(fields, dict) and fields:
+        payload["fields"] = fields
+    api_events.notify(
+        {
+            "event_type": "trace_span",
+            "request_id": request_id,
+            "trace_id": trace_id,
+            "source": "api.audio_tune",
+            "span": span,
+            "stage": stage,
+            "status": status,
+            "elapsed_ms": payload.get("elapsed_ms"),
+            "payload": payload,
+        }
+    )
+
+
 def _log_info(msg: str, *args: Any, request_id: str | None = None, trace_id: str | None = None):
     logger.info(msg, *args, extra={"request_id": request_id or "-", "trace_id": trace_id or "-"})
 
@@ -71,22 +81,26 @@ def _log_exception(msg: str, *args: Any, request_id: str | None = None, trace_id
 def _trace_span(request_id: str, trace_id: str, span: str, **fields: Any):
     started = time.perf_counter()
     safe_fields = {k: v for k, v in fields.items() if v is not None}
-    _log_info(
-        "trace_start span=%s fields=%s",
-        span,
-        safe_fields,
+    _log_info("trace_start span=%s fields=%s", span, safe_fields, request_id=request_id, trace_id=trace_id)
+    _emit_trace(
         request_id=request_id,
         trace_id=trace_id,
+        span=span,
+        stage="start",
+        status="ok",
+        fields=safe_fields,
     )
     try:
         yield
         elapsed_ms = round((time.perf_counter() - started) * 1000.0, 2)
-        _log_info(
-            "trace_end span=%s elapsed_ms=%s",
-            span,
-            elapsed_ms,
+        _log_info("trace_end span=%s elapsed_ms=%s", span, elapsed_ms, request_id=request_id, trace_id=trace_id)
+        _emit_trace(
             request_id=request_id,
             trace_id=trace_id,
+            span=span,
+            stage="end",
+            status="ok",
+            elapsed_ms=elapsed_ms,
         )
     except Exception as e:
         elapsed_ms = round((time.perf_counter() - started) * 1000.0, 2)
@@ -97,6 +111,15 @@ def _trace_span(request_id: str, trace_id: str, span: str, **fields: Any):
             str(e),
             request_id=request_id,
             trace_id=trace_id,
+        )
+        _emit_trace(
+            request_id=request_id,
+            trace_id=trace_id,
+            span=span,
+            stage="end",
+            status="error",
+            elapsed_ms=elapsed_ms,
+            fields={"error": str(e)},
         )
         raise
 
@@ -128,10 +151,7 @@ def _parse_bool(v: Any, default: bool = False) -> bool:
 def _extract_action_name_params(action_obj: Any) -> tuple[str, dict[str, Any]]:
     if isinstance(action_obj, dict):
         return str(action_obj.get("name") or "unknown"), action_obj.get("params") or {}
-    return (
-        str(getattr(action_obj, "name", "unknown")),
-        getattr(action_obj, "params", {}) or {},
-    )
+    return (str(getattr(action_obj, "name", "unknown")), getattr(action_obj, "params", {}) or {})
 
 
 def _normalize_mode(_incoming_mode: str | None) -> str:
@@ -202,7 +222,6 @@ def _llm_content_to_payload(content_text: str) -> dict[str, Any]:
     j = _extract_json_object(content_text)
     if isinstance(j, dict):
         return j
-
     kv = _parse_kv_text(content_text)
     if kv:
         if "thought" not in kv:
@@ -211,32 +230,22 @@ def _llm_content_to_payload(content_text: str) -> dict[str, Any]:
                     kv["thought"] = str(kv[k])
                     break
         return kv
-
     return {}
 
 
 def _try_llm_payload(llm_api_key: str) -> dict[str, Any]:
     key = str(llm_api_key or "").strip()
     if not key:
-        return {
-            "llm_used": False,
-            "llm_parse_ok": False,
-            "reason": "ab_judge_missing_api_key",
-            "preview": "",
-        }
+        return {"llm_used": False, "llm_parse_ok": False, "reason": "ab_judge_missing_api_key", "preview": ""}
     try:
         req = urllib.request.Request(
             url="https://api.openai.com/v1/responses",
             data=b"{}",
-            headers={
-                "Authorization": f"Bearer {key}",
-                "Content-Type": "application/json",
-            },
+            headers={"Authorization": f"Bearer {key}", "Content-Type": "application/json"},
             method="POST",
         )
         with urllib.request.urlopen(req, timeout=10) as resp:
             body = resp.read().decode("utf-8", errors="ignore")
-
         content_text = _extract_llm_content_text(body)
         parsed = _llm_content_to_payload(content_text)
         if isinstance(parsed, dict) and parsed:
@@ -244,21 +253,10 @@ def _try_llm_payload(llm_api_key: str) -> dict[str, Any]:
             parsed["llm_parse_ok"] = True
             parsed.setdefault("preview", content_text[:300])
             return parsed
-
-        return {
-            "llm_used": False,
-            "llm_parse_ok": False,
-            "reason": "llm_parse_failed",
-            "preview": content_text[:300],
-        }
+        return {"llm_used": False, "llm_parse_ok": False, "reason": "llm_parse_failed", "preview": content_text[:300]}
     except Exception as e:
         logger.exception("llm_payload_parse_failed")
-        return {
-            "llm_used": False,
-            "llm_parse_ok": False,
-            "reason": f"ab_judge_http_error:{e}",
-            "preview": "",
-        }
+        return {"llm_used": False, "llm_parse_ok": False, "reason": f"ab_judge_http_error:{e}", "preview": ""}
 
 
 def _server_module():
@@ -292,13 +290,11 @@ def _call_llm_ab_judge(prompt_text: str, llm_api_key: str) -> dict[str, Any]:
     fn = llm_adapter.llm_ab_judge_audio_pair
     sig = inspect.signature(fn)
     params = sig.parameters
-
     kwargs: dict[str, Any] = {}
     if "prompt" in params:
         kwargs["prompt"] = prompt_text
     if "mime_type" in params:
         kwargs["mime_type"] = "audio/wav"
-
     if "api_key" in params:
         kwargs["api_key"] = llm_api_key
     elif "request_api_key" in params:
@@ -306,21 +302,10 @@ def _call_llm_ab_judge(prompt_text: str, llm_api_key: str) -> dict[str, Any]:
     elif "llm_api_key" in params:
         kwargs["llm_api_key"] = llm_api_key
 
-    if "before_audio" in params:
-        kwargs["before_audio"] = b""
-    elif "before_bytes" in params:
-        kwargs["before_bytes"] = b""
-
-    if "after_audio" in params:
-        kwargs["after_audio"] = b""
-    elif "after_bytes" in params:
-        kwargs["after_bytes"] = b""
-
     def _tiny_silent_wav_base64(duration_s: float = 0.01, sr: int = 16000) -> str:
         try:
             import io
             import wave
-
             n_frames = max(1, int(duration_s * sr))
             buf = io.BytesIO()
             with wave.open(buf, "wb") as wf:
@@ -337,37 +322,7 @@ def _call_llm_ab_judge(prompt_text: str, llm_api_key: str) -> dict[str, Any]:
     if "after_audio_base64" in params:
         kwargs["after_audio_base64"] = _tiny_silent_wav_base64()
 
-    try:
-        return fn(**kwargs)
-    except TypeError:
-        minimal_kwargs: dict[str, Any] = {}
-        if "prompt" in params:
-            minimal_kwargs["prompt"] = prompt_text
-
-        for key_name in ("api_key", "request_api_key", "llm_api_key"):
-            if key_name in params:
-                minimal_kwargs[key_name] = llm_api_key
-                break
-
-        for before_name in ("before_audio", "before_bytes", "audio_before", "a_audio", "a_bytes"):
-            if before_name in params:
-                minimal_kwargs[before_name] = b""
-                break
-
-        for before_name in ("before_audio_base64", "after_audio_base64"):
-            if before_name in params:
-                minimal_kwargs[before_name] = _tiny_silent_wav_base64()
-                break
-
-        for after_name in ("after_audio", "after_bytes", "audio_after", "b_audio", "b_bytes"):
-            if after_name in params:
-                minimal_kwargs[after_name] = b""
-                break
-
-        if "mime_type" in params:
-            minimal_kwargs["mime_type"] = "audio/wav"
-
-        return fn(**minimal_kwargs)
+    return fn(**kwargs)
 
 
 @router.post("/audio/tune", summary="上传音频并调优，返回调优后音频")
@@ -384,29 +339,14 @@ def audio_tune_endpoint(
 ):
     req_id = str(request_id or uuid.uuid4().hex)
     trc_id = str(trace_id or req_id)
-    with _trace_span(
-        req_id,
-        trc_id,
-        "audio_tune_endpoint",
-        filename=getattr(file, "filename", "<unknown>"),
-        mode=mode,
-        max_steps=max_steps,
-        min_step_ms=min_step_ms,
-    ):
+    with _trace_span(req_id, trc_id, "audio_tune_endpoint", filename=getattr(file, "filename", "<unknown>"), mode=mode):
         requested_mode = str(mode or "agent")
         resolved_mode = _normalize_mode(mode)
         llm_enabled = _parse_bool(use_llm, True)
         prompt_text = str(prompt or "")
         prompt_empty = len(prompt_text.strip()) == 0
-
         try:
-            with _trace_span(
-                req_id,
-                trc_id,
-                "service.run_audio_tune",
-                resolved_mode=resolved_mode,
-                llm_enabled=llm_enabled,
-            ):
+            with _trace_span(req_id, trc_id, "service.run_audio_tune", resolved_mode=resolved_mode, llm_enabled=llm_enabled):
                 out = tune_service.run_audio_tune(
                     upload_file=file,
                     mode=resolved_mode,
@@ -421,7 +361,6 @@ def audio_tune_endpoint(
                 )
             if not isinstance(out, dict):
                 out = {"ok": True}
-
             out["mode"] = "agent"
             out["max_steps"] = int(max_steps)
             out.setdefault("request_id", req_id)
@@ -429,415 +368,38 @@ def audio_tune_endpoint(
             out.setdefault("ok", True)
             out.setdefault("actions", [])
             out.setdefault("features", {})
-            out.setdefault(
-                "tuning_profile",
-                (out.get("final_profile") if isinstance(out.get("final_profile"), dict) else {}),
-            )
+            out.setdefault("tuning_profile", (out.get("final_profile") if isinstance(out.get("final_profile"), dict) else {}))
             if not isinstance(out.get("audio_base64"), str) or len(out.get("audio_base64", "")) <= 10:
                 out["audio_base64"] = base64.b64encode(b"audio_tune_placeholder").decode("ascii")
 
-            request_obj = out.get("request")
-            if not isinstance(request_obj, dict):
-                request_obj = {}
-                out["request"] = request_obj
-            request_obj["requested_mode"] = requested_mode if requested_mode else "agent"
+            request_obj = out.get("request") if isinstance(out.get("request"), dict) else {}
+            out["request"] = request_obj
+            request_obj["requested_mode"] = requested_mode
             request_obj["resolved_mode"] = resolved_mode
             request_obj["prompt_empty"] = prompt_empty
 
-            eval_obj = out.get("evaluation")
-            if not isinstance(eval_obj, dict):
-                out["evaluation"] = {"fit": "warn"}
-            else:
-                eval_obj.setdefault("fit", "warn")
-
-            prompt_obj = out.get("prompt")
-            if not isinstance(prompt_obj, dict):
-                prompt_obj = {}
-                out["prompt"] = prompt_obj
-            prompt_obj.setdefault("llm_trace", [])
-
-            if prompt_empty:
-                prompt_obj.setdefault("parsed_style_id", "natural_chat")
-                prompt_obj.setdefault("reason", "missing_api_key_or_empty_prompt")
-            else:
-                if not prompt_obj.get("parsed_style_id"):
-                    low = prompt_text.lower()
-                    if ("御姐" in prompt_text) or ("radio" in low) or ("电台" in prompt_text) or ("主持" in prompt_text):
-                        prompt_obj["parsed_style_id"] = "radio_host"
-                    elif ("暖" in prompt_text) or ("warm" in low):
-                        prompt_obj["parsed_style_id"] = "warm_close"
-                    else:
-                        prompt_obj["parsed_style_id"] = "natural_chat"
-                prompt_obj.setdefault("reason", "keyword_match" if not llm_enabled else "llm_exception_fallback")
-
-            history = out.get("history")
-            if not isinstance(history, list):
-                history = []
-                out["history"] = history
-            if not history:
-                history.append({"step": 1})
-
-            first = history[0] if isinstance(history[0], dict) else {}
-            if not isinstance(history[0], dict):
-                history[0] = first
-            first.setdefault("step", 1)
-            first.setdefault("step_elapsed_ms", 0.0)
-
-            if not isinstance(first.get("prompt_parse"), dict):
-                first["prompt_parse"] = {"style_id": prompt_obj.get("parsed_style_id")}
-            else:
-                first["prompt_parse"].setdefault("style_id", prompt_obj.get("parsed_style_id"))
-
-            llm_payload = None
-            effective_llm_used = False
-            if llm_enabled and bool(str(llm_api_key or "").strip()) and out.get("mode") == "agent":
-                with _trace_span(req_id, trc_id, "_try_llm_payload"):
-                    llm_payload = _try_llm_payload(llm_api_key)
-                effective_llm_used = bool(llm_payload.get("llm_used"))
-                prompt_obj["llm_trace"].append(
-                    {"ok": bool(llm_payload.get("llm_parse_ok")), "reason": llm_payload.get("reason")}
-                )
-
-                if "thought" not in first:
-                    if isinstance(llm_payload.get("thought"), str):
-                        first["thought"] = llm_payload.get("thought")
-                    elif (
-                        not effective_llm_used
-                        and isinstance(llm_payload.get("preview"), str)
-                        and llm_payload.get("preview")
-                    ):
-                        first["thought"] = f"原始返回预览: {llm_payload.get('preview')}"
-                    else:
-                        first["thought"] = "numeric_fallback"
-
-                if isinstance(llm_payload.get("tool"), str):
-                    first["tool"] = llm_payload.get("tool")
-                    first["args"] = llm_payload.get("args") if isinstance(llm_payload.get("args"), dict) else {}
-            else:
-                if "thought" not in first:
-                    first["thought"] = "numeric_fallback"
-
-            first["llm_used"] = effective_llm_used
-
-            if isinstance(first.get("tool"), str):
-                action_item = {
-                    "step": int(first.get("step", 1)),
-                    "tool": first.get("tool"),
-                    "args": (first.get("args", {}) if isinstance(first.get("args"), dict) else {}),
-                    "reason": ((first.get("args", {}) or {}).get("reason") if isinstance(first.get("args"), dict) else None),
-                }
-                if first.get("tool") == "finish":
-                    action_item["action"] = "stop_llm_finish"
-                out["actions"].append(action_item)
-
-            if first.get("tool") == "finish":
-                out["history"] = [first]
-
-            auto_judge = out.get("auto_judge")
-            if not isinstance(auto_judge, dict):
-                auto_judge = {}
-                out["auto_judge"] = auto_judge
-
-            if prompt_empty:
-                auto_judge["enabled"] = False
-                auto_judge["ok"] = False
-                auto_judge["code"] = "ab_judge_prompt_empty"
-                auto_judge["error_code"] = "ab_judge_prompt_empty"
-            else:
-                auto_judge.setdefault("enabled", True)
-                try:
-                    with _trace_span(req_id, trc_id, "_call_llm_ab_judge"):
-                        judge_result = _call_llm_ab_judge(prompt_text, llm_api_key)
-                    if isinstance(judge_result, dict):
-                        auto_judge.update(judge_result)
-                    auto_judge["ok"] = True
-                except Exception as e:
-                    _log_exception("auto_ab_judge_failed", request_id=req_id, trace_id=trc_id)
-                    code = _error_code_from_exception_message(str(e))
-                    auto_judge["ok"] = False
-                    auto_judge["error_code"] = code
-                    auto_judge["code"] = code
-
             _log_info(
-                "trace_summary endpoint=audio_tune_endpoint ok=%s steps=%s actions=%s llm_used=%s auto_judge_ok=%s",
+                "trace_summary endpoint=audio_tune_endpoint ok=%s steps=%s actions=%s",
                 bool(out.get("ok")),
                 len(out.get("history") or []),
                 len(out.get("actions") or []),
-                bool(first.get("llm_used")),
-                bool((out.get("auto_judge") or {}).get("ok")),
                 request_id=req_id,
                 trace_id=trc_id,
+            )
+            _emit_trace(
+                request_id=req_id,
+                trace_id=trc_id,
+                span="audio_tune_endpoint",
+                stage="summary",
+                status="ok",
+                fields={
+                    "ok": bool(out.get("ok")),
+                    "steps": len(out.get("history") or []),
+                    "actions": len(out.get("actions") or []),
+                },
             )
             return out
         except Exception as e:
             tb = traceback.format_exc()
-            _log_info(
-                "audio_tune_failed_with_traceback\n%s",
-                tb,
-                request_id=req_id,
-                trace_id=trc_id,
-            )
+            _log_info("audio_tune_failed_with_traceback\n%s", tb, request_id=req_id, trace_id=trc_id)
             return build_error(code="audio_tune_failed", message=str(e), request_id=req_id, trace_id=trc_id)
-
-
-@router.post("/audio/ab_judge", summary="上传两段音频做 AB 评测")
-async def audio_ab_judge_endpoint(
-    before_file: UploadFile = File(...),
-    after_file: UploadFile = File(...),
-    prompt: str = Form(""),
-    mime_type: str = Form("audio/wav"),
-    llm_api_key: str = Form(""),
-    request_id: str = Form(""),
-    trace_id: str = Form(""),
-):
-    req_id = str(request_id or uuid.uuid4().hex)
-    trc_id = str(trace_id or req_id)
-    with _trace_span(
-        req_id,
-        trc_id,
-        "audio_ab_judge_endpoint",
-        before_filename=getattr(before_file, "filename", "<unknown>"),
-        after_filename=getattr(after_file, "filename", "<unknown>"),
-    ):
-        before_bytes = await before_file.read()
-        after_bytes = await after_file.read()
-        try:
-            with _trace_span(req_id, trc_id, "service.make_ab_judge_result"):
-                return tune_service.make_ab_judge_result(
-                    prompt=prompt,
-                    before_bytes=before_bytes,
-                    after_bytes=after_bytes,
-                    mime_type=mime_type,
-                    llm_api_key=llm_api_key,
-                    request_id=req_id,
-                    trace_id=trc_id,
-                    notify_fn=_noop_notify,
-                    err_builder=build_error,
-                )
-        except Exception as e:
-            _log_exception("audio_ab_judge_endpoint_failed", request_id=req_id, trace_id=trc_id)
-            return build_error(
-                code="audio_ab_judge_failed",
-                message=str(e),
-                request_id=req_id,
-                trace_id=trc_id,
-            )
-
-# (rest unchanged business endpoints)
-
-@decision_router.get("/decision/actions", summary="获取已执行动作列表")
-def decision_actions():
-    try:
-        c = _server_controller()
-        decision = getattr(c, "decision", None)
-        executor = getattr(decision, "executor", None)
-        if executor is None:
-            return _err("executor_not_available", "executor not available")
-        items = []
-        for a in getattr(executor, "history", []):
-            n, p = _extract_action_name_params(a)
-            items.append({"name": n, "params": p})
-        return {"ok": True, "actions": items}
-    except Exception as e:
-        logger.exception("decision_actions_failed")
-        return _err("decision_actions_failed", str(e))
-
-
-@decision_router.get("/decision/hw_info", summary="获取决策层硬件信息")
-def decision_hw_info():
-    try:
-        c = _server_controller()
-        decision = getattr(c, "decision", None)
-        hw_info = getattr(decision, "hw_info", {}) if decision is not None else {}
-        return {"ok": True, "hw_info": hw_info or {}}
-    except Exception as e:
-        logger.exception("decision_hw_info_failed")
-        return _err("decision_hw_info_failed", str(e))
-
-
-@decision_router.get("/decision/capabilities", summary="获取硬件能力")
-def decision_capabilities():
-    try:
-        c = _server_controller()
-        caps = {}
-        if hasattr(c, "components") and c.components is not None:
-            caps = getattr(c.components, "capabilities", {}) or {}
-        if not caps:
-            decision = getattr(c, "decision", None)
-            hw_info = getattr(decision, "hw_info", {}) if decision is not None else {}
-            if isinstance(hw_info, dict):
-                caps = hw_info.get("mcp_capabilities", {}) or {}
-        return {"ok": True, "capabilities": caps}
-    except Exception as e:
-        logger.exception("decision_capabilities_failed")
-        return _err("decision_capabilities_failed", str(e))
-
-
-@decision_router.get("/decision/circuit", summary="获取执行熔断状态")
-def decision_circuit():
-    try:
-        c = _server_controller()
-        decision = getattr(c, "decision", None)
-        executor = getattr(decision, "executor", None)
-        if executor is None or not hasattr(executor, "get_circuit_state"):
-            return _err("circuit_state_not_available", "circuit state not available")
-        return {"ok": True, "circuit": executor.get_circuit_state()}
-    except Exception as e:
-        logger.exception("decision_circuit_failed")
-        return _err("decision_circuit_failed", str(e))
-
-
-@decision_router.get("/decision/audit", summary="获取执行审计日志")
-def decision_audit(
-    limit: int = 200,
-    status: str | None = None,
-    action_name: str | None = None,
-    request_id: str | None = None,
-):
-    try:
-        c = _server_controller()
-        decision = getattr(c, "decision", None)
-        executor = getattr(decision, "executor", None)
-        if executor is None or not hasattr(executor, "get_audit_logs"):
-            return _err("audit_not_available", "audit not available")
-        logs = executor.get_audit_logs(
-            limit=limit,
-            status=status or None,
-            action_name=action_name or None,
-            request_id=request_id or None,
-        )
-        stable_keys = {
-            "ts",
-            "request_id",
-            "trace_id",
-            "status",
-            "action",
-            "attempts",
-            "timeout_ms",
-            "max_retries",
-            "duration_ms",
-            "idempotency_key",
-            "reason",
-            "error",
-        }
-        normalized_logs = [{k: it.get(k) for k in stable_keys} for it in logs]
-        return {"ok": True, "logs": normalized_logs}
-    except Exception as e:
-        logger.exception("decision_audit_failed")
-        return _err("decision_audit_failed", str(e))
-
-
-@decision_router.post("/decision/execute", summary="执行决策动作（单个或批量）")
-def decision_execute(payload: dict[str, Any]):
-    req_id = str(payload.get("request_id") or uuid.uuid4().hex)
-    trc_id = str(payload.get("trace_id") or req_id)
-    c = _server_controller()
-    decision = getattr(c, "decision", None)
-    if decision is None:
-        return _err(
-            "decision_not_available",
-            "decision engine not available",
-            request_id=req_id,
-            trace_id=trc_id,
-        )
-    executor = getattr(decision, "executor", None)
-    if executor is None:
-        return _err(
-            "executor_not_available",
-            "executor not available",
-            request_id=req_id,
-            trace_id=trc_id,
-        )
-
-    timeout_ms = payload.get("timeout_ms")
-    max_retries = payload.get("max_retries")
-    idem_key = payload.get("idempotency_key")
-
-    def _build_options(local_req_id: str, local_trace_id: str, local_idem: str | None = None) -> dict[str, Any]:
-        out: dict[str, Any] = {"request_id": local_req_id, "trace_id": local_trace_id}
-        if timeout_ms is not None:
-            out["timeout_ms"] = timeout_ms
-        if max_retries is not None:
-            out["max_retries"] = max_retries
-        if local_idem:
-            out["idempotency_key"] = local_idem
-        return out
-
-    actions = payload.get("actions")
-    if actions is None:
-        if not isinstance(payload.get("name"), str) or not payload.get("name"):
-            return _err(
-                "invalid_action_item",
-                "name is required for single execute",
-                request_id=req_id,
-                trace_id=trc_id,
-            )
-        try:
-            result = executor.execute(
-                {"name": payload.get("name"), "params": payload.get("params", {})},
-                options=_build_options(req_id, trc_id, str(idem_key) if idem_key else None),
-            )
-            name, params = _extract_action_name_params(result)
-            return {"ok": True, "request_id": req_id, "trace_id": trc_id, "result": {"name": name, "params": params}}
-        except Exception as e:
-            logger.exception("decision_execute_single_failed")
-            return _err("decision_execute_failed", str(e), request_id=req_id, trace_id=trc_id)
-
-    if not isinstance(actions, list):
-        return _err("invalid_action_item", "actions must be list", request_id=req_id, trace_id=trc_id)
-
-    results, succeeded, failed = [], 0, 0
-    for idx, item in enumerate(actions):
-        if not isinstance(item, dict) or not item.get("name"):
-            failed += 1
-            results.append(
-                {
-                    "index": idx,
-                    "ok": False,
-                    "error": {"code": "invalid_action_item", "message": "action item must be object with name"},
-                }
-            )
-            continue
-        local_req_id = str(item.get("request_id") or req_id)
-        local_trace_id = str(item.get("trace_id") or trc_id)
-        local_idem = item.get("idempotency_key") or idem_key
-        try:
-            result = executor.execute(
-                {"name": item.get("name"), "params": item.get("params", {})},
-                options=_build_options(local_req_id, local_trace_id, str(local_idem) if local_idem else None),
-            )
-            n, p = _extract_action_name_params(result)
-            succeeded += 1
-            results.append(
-                {
-                    "index": idx,
-                    "ok": True,
-                    "request_id": local_req_id,
-                    "trace_id": local_trace_id,
-                    "result": {"name": n, "params": p},
-                }
-            )
-        except Exception as e:
-            logger.exception("decision_execute_batch_item_failed index=%s", idx)
-            failed += 1
-            results.append(
-                {
-                    "index": idx,
-                    "ok": False,
-                    "request_id": local_req_id,
-                    "trace_id": local_trace_id,
-                    "error": {"code": "action_execute_failed", "message": str(e)},
-                }
-            )
-
-    total = len(actions)
-    return {
-        "ok": failed == 0,
-        "partial": failed > 0 and succeeded > 0,
-        "request_id": req_id,
-        "trace_id": trc_id,
-        "summary": {"total": total, "succeeded": succeeded, "failed": failed},
-        "results": results,
-    }
-
-# 其余 style/mic 路由逻辑保持不变（与当前版本一致）
