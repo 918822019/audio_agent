@@ -9,6 +9,7 @@ import json
 import re
 import sys
 import base64
+import traceback
 from typing import Any
 
 from audio_agent.api.services import tuning_service as tune_service
@@ -170,6 +171,7 @@ def _try_llm_payload(llm_api_key: str) -> dict[str, Any]:
             "preview": content_text[:300],
         }
     except Exception as e:
+        logger.exception("llm_payload_parse_failed")
         return {"llm_used": False, "llm_parse_ok": False, "reason": f"ab_judge_http_error:{e}", "preview": ""}
 
 
@@ -376,6 +378,7 @@ def audio_tune_endpoint(
                     auto_judge.update(judge_result)
                 auto_judge["ok"] = True
             except Exception as e:
+                logger.exception("auto_ab_judge_failed")
                 code = _error_code_from_exception_message(str(e))
                 auto_judge["ok"] = False
                 auto_judge["error_code"] = code
@@ -383,7 +386,8 @@ def audio_tune_endpoint(
 
         return out
     except Exception as e:
-        logger.exception("audio_tune_failed request_id=%s file=%s mode=%s error=%s", req_id, getattr(file, "filename", "upload.wav"), resolved_mode, e)
+        tb = traceback.format_exc()
+        logger.error("audio_tune_failed_with_traceback request_id=%s trace_id=%s\n%s", req_id, trc_id, tb)
         return build_error(code="audio_tune_failed", message=str(e), request_id=req_id, trace_id=trc_id)
 
 
@@ -401,17 +405,21 @@ async def audio_ab_judge_endpoint(
     trc_id = str(trace_id or req_id)
     before_bytes = await before_file.read()
     after_bytes = await after_file.read()
-    return tune_service.make_ab_judge_result(
-        prompt=prompt,
-        before_bytes=before_bytes,
-        after_bytes=after_bytes,
-        mime_type=mime_type,
-        llm_api_key=llm_api_key,
-        request_id=req_id,
-        trace_id=trc_id,
-        notify_fn=_noop_notify,
-        err_builder=build_error,
-    )
+    try:
+        return tune_service.make_ab_judge_result(
+            prompt=prompt,
+            before_bytes=before_bytes,
+            after_bytes=after_bytes,
+            mime_type=mime_type,
+            llm_api_key=llm_api_key,
+            request_id=req_id,
+            trace_id=trc_id,
+            notify_fn=_noop_notify,
+            err_builder=build_error,
+        )
+    except Exception as e:
+        logger.exception("audio_ab_judge_endpoint_failed")
+        return build_error(code="audio_ab_judge_failed", message=str(e), request_id=req_id, trace_id=trc_id)
 
 
 @decision_router.get("/decision/actions", summary="获取已执行动作列表")
@@ -428,6 +436,7 @@ def decision_actions():
             items.append({"name": n, "params": p})
         return {"ok": True, "actions": items}
     except Exception as e:
+        logger.exception("decision_actions_failed")
         return _err("decision_actions_failed", str(e))
 
 
@@ -439,6 +448,7 @@ def decision_hw_info():
         hw_info = getattr(decision, "hw_info", {}) if decision is not None else {}
         return {"ok": True, "hw_info": hw_info or {}}
     except Exception as e:
+        logger.exception("decision_hw_info_failed")
         return _err("decision_hw_info_failed", str(e))
 
 
@@ -456,6 +466,7 @@ def decision_capabilities():
                 caps = hw_info.get("mcp_capabilities", {}) or {}
         return {"ok": True, "capabilities": caps}
     except Exception as e:
+        logger.exception("decision_capabilities_failed")
         return _err("decision_capabilities_failed", str(e))
 
 
@@ -469,6 +480,7 @@ def decision_circuit():
             return _err("circuit_state_not_available", "circuit state not available")
         return {"ok": True, "circuit": executor.get_circuit_state()}
     except Exception as e:
+        logger.exception("decision_circuit_failed")
         return _err("decision_circuit_failed", str(e))
 
 
@@ -485,6 +497,7 @@ def decision_audit(limit: int = 200, status: str | None = None, action_name: str
         normalized_logs = [{k: it.get(k) for k in stable_keys} for it in logs]
         return {"ok": True, "logs": normalized_logs}
     except Exception as e:
+        logger.exception("decision_audit_failed")
         return _err("decision_audit_failed", str(e))
 
 
@@ -523,6 +536,7 @@ def decision_execute(payload: dict[str, Any]):
             name, params = _extract_action_name_params(result)
             return {"ok": True, "request_id": req_id, "trace_id": trc_id, "result": {"name": name, "params": params}}
         except Exception as e:
+            logger.exception("decision_execute_single_failed")
             return _err("decision_execute_failed", str(e), request_id=req_id, trace_id=trc_id)
 
     if not isinstance(actions, list):
@@ -543,6 +557,7 @@ def decision_execute(payload: dict[str, Any]):
             succeeded += 1
             results.append({"index": idx, "ok": True, "request_id": local_req_id, "trace_id": local_trace_id, "result": {"name": n, "params": p}})
         except Exception as e:
+            logger.exception("decision_execute_batch_item_failed index=%s", idx)
             failed += 1
             results.append({"index": idx, "ok": False, "request_id": local_req_id, "trace_id": local_trace_id, "error": {"code": "action_execute_failed", "message": str(e)}})
 
@@ -706,7 +721,7 @@ def _live_worker():
                 ev = tune_service.evaluate_mic_projection(style_id, projected)
                 _notify_event({"event_type": "live_control_tick", "payload": {"metrics": projected, "evaluation": ev, "style_id": style_id}})
         except Exception:
-            pass
+            logger.exception("live_worker_tick_failed")
         time.sleep(max(0.2, interval))
 
 

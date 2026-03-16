@@ -11,6 +11,11 @@ from audio_agent.api.state import frontend_directory, controller, _rebuild_contr
 from audio_agent.api.services import tuning_service
 
 
+logging.basicConfig(
+    level=logging.INFO,
+    format="%(asctime)s | %(levelname)s | %(name)s | %(message)s",
+)
+
 app = FastAPI(
     title="Audio Agent API",
     description=(
