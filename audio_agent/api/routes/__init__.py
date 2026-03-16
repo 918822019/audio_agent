@@ -5,6 +5,7 @@ from audio_agent.api import audio_tune
 from audio_agent.api.routes.frontend import build_frontend_router
 from audio_agent.api.routes.lifecycle import router as lifecycle_router
 from audio_agent.api.routes.ws import router as ws_router
+from audio_agent.api.routes.compat import router as compat_router
 
 
 def include_all_routers(app: FastAPI) -> None:
@@ -40,6 +41,9 @@ def include_all_routers(app: FastAPI) -> None:
 
     # WebSocket 路由（/ws/agent）
     app.include_router(ws_router)
+
+    # 兼容测试路由
+    app.include_router(compat_router)
 
 
 def include_frontend_router(app: FastAPI, frontend_dir: Path) -> None:

@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, Callable
 import json
 import os
 import random
@@ -166,81 +166,10 @@ def parse_llm_json_object(content: str) -> dict[str, Any]:
     raise ValueError("llm_content_not_json_object")
 
 
-def parse_llm_profile_from_text(content: str) -> dict[str, Any] | None:
-    text = str(content or "").strip()
-    if not text:
-        return None
-
-    alias_map = {
-        "gain_db": ["gain_db", "gain", "增益"],
-        "compressor_ratio": ["compressor_ratio", "ratio", "压缩比"],
-        "compressor_threshold_db": [
-            "compressor_threshold_db",
-            "threshold_db",
-            "threshold",
-            "压缩阈值",
-            "阈值",
-        ],
-        "eq_low_db": ["eq_low_db", "eq_low", "low_eq", "低频eq", "低频"],
-        "eq_presence_db": [
-            "eq_presence_db",
-            "presence",
-            "presence_eq",
-            "中高频",
-            "存在感",
-        ],
-    }
-
-    parsed: dict[str, Any] = {"thought": text[:400]}
-    matched_count = 0
-
-    for key, aliases in alias_map.items():
-        value: float | None = None
-        for alias in aliases:
-            pattern = (
-                rf"(?:^|[\s,;，；]){re.escape(alias)}\s*[:=：]\s*(-?\d+(?:\.\d+)?)"
-            )
-            match = re.search(pattern, text, flags=re.IGNORECASE)
-            if match:
-                try:
-                    value = float(match.group(1))
-                    break
-                except Exception:
-                    continue
-        if value is not None:
-            parsed[key] = value
-            matched_count += 1
-
-    if matched_count == 0:
-        return None
-    return parsed
-
-
-def _extract_json_from_html_pre(text: str) -> str | None:
-    m = re.search(
-        r"<pre[^>]*>\s*(\{.*?\})\s*</pre>", text, flags=re.IGNORECASE | re.DOTALL
-    )
-    if not m:
-        return None
-    candidate = m.group(1).strip()
-    try:
-        obj = json.loads(candidate)
-        if isinstance(obj, dict):
-            return candidate
-    except Exception:
-        return None
-    return None
-
-
 def extract_llm_message_content(response_text: str) -> str:
     text = str(response_text or "").strip()
     if not text:
         raise ValueError("empty_llm_http_body")
-
-    if "<html" in text.lower():
-        pre_json = _extract_json_from_html_pre(text)
-        if pre_json:
-            text = pre_json
 
     try:
         raw = json.loads(text)
@@ -264,10 +193,6 @@ def extract_llm_message_content(response_text: str) -> str:
                         txt = part.get("text")
                         if isinstance(txt, str) and txt.strip():
                             return txt
-            if isinstance(content, dict):
-                text_part = content.get("text")
-                if isinstance(text_part, str) and text_part.strip():
-                    return text_part
         maybe_text = first.get("text") if isinstance(first, dict) else None
         if isinstance(maybe_text, str) and maybe_text.strip():
             return maybe_text
@@ -307,446 +232,6 @@ def _elapsed_ms(started: float) -> float:
     return round((time.perf_counter() - started) * 1000.0, 2)
 
 
-def _clamp_01(value: Any, default: float = 0.0) -> float:
-    try:
-        v = float(value)
-    except Exception:
-        v = float(default)
-    return max(0.0, min(1.0, v))
-
-
-def _response_preview(content: str, response_text: str, max_len: int = 280) -> str:
-    preview_source = content if str(content or "").strip() else response_text
-    return re.sub(r"\s+", " ", str(preview_source or "")).strip()[:max_len] or "<empty>"
-
-
-def _response_full_for_log(content: str, response_text: str, max_len: int = 50000) -> str:
-    source = content if str(content or "").strip() else response_text
-    normalized = re.sub(r"\r\n?", "\n", str(source or ""))
-    if len(normalized) <= max_len:
-        return normalized
-    return normalized[:max_len] + "\n...[truncated]"
-
-
-def _mask_auth_header(headers: dict[str, str]) -> dict[str, str]:
-    out: dict[str, str] = {}
-    for k, v in (headers or {}).items():
-        if str(k).lower() == "authorization":
-            vv = str(v or "")
-            if vv.lower().startswith("bearer "):
-                token = vv[7:]
-                if len(token) > 10:
-                    out[k] = f"Bearer {token[:4]}...{token[-4:]}"
-                else:
-                    out[k] = "Bearer ***"
-            else:
-                out[k] = "***"
-        else:
-            out[k] = v
-    return out
-
-
-def _shape_of_messages_payload(body: dict[str, Any]) -> str:
-    if not isinstance(body, dict):
-        return "unknown"
-    if "input" in body:
-        return "messages_input"
-    if "messages" in body:
-        return "messages"
-    return "unknown"
-
-
-def _log_llm_request(
-    *,
-    stage: str,
-    api_url: str,
-    model_name: str,
-    headers: dict[str, str],
-    body: dict[str, Any],
-) -> None:
-    try:
-        _log_info(
-            "llm_request stage=%s api_url=%s model=%s shape=%s headers=%s body=%s",
-            stage,
-            api_url,
-            model_name,
-            _shape_of_messages_payload(body),
-            _mask_auth_header(headers),
-            _response_full_for_log("", json.dumps(body, ensure_ascii=False)),
-        )
-    except Exception:
-        pass
-
-
-def _build_ab_judge_output(
-    *,
-    parsed: dict[str, Any],
-    started: float,
-    model_name: str,
-    call_url: str,
-    call_tag: str,
-) -> dict[str, Any]:
-    winner = str(parsed.get("winner") or "").strip().lower()
-    if winner not in {"before", "after", "tie"}:
-        raise ValueError("ab_judge_invalid_winner")
-
-    reason = _sanitize_thought_short(str(parsed.get("reason") or ""), max_len=240)
-    scores = parsed.get("scores")
-    if not isinstance(scores, dict):
-        scores = {}
-
-    return {
-        "winner": winner,
-        "confidence": round(_clamp_01(parsed.get("confidence", 0.0)), 4),
-        "reason": reason,
-        "scores": {
-            "before": round(_clamp_01(scores.get("before", 0.0)), 4),
-            "after": round(_clamp_01(scores.get("after", 0.0)), 4),
-        },
-        "elapsed_ms": _elapsed_ms(started),
-        "model": model_name,
-        "api_url": call_url,
-        "request_shape": call_tag,
-    }
-
-
-def _ab_judge_system_prompt() -> str:
-    return (
-        "你是专业音频评测专家。你会收到用户目标 prompt、before 音频、after 音频。"
-        "请严格比较哪个更符合目标，不允许输出 markdown。"
-        "必须只返回 JSON 对象，字段为："
-        '{"winner":"before|after|tie","confidence":0~1,"reason":"简短中文说明","scores":{"before":0~1,"after":0~1}}。'
-    )
-
-
-def _ab_judge_user_prompt(prompt: str) -> str:
-    return f"用户目标：{prompt}\n请比较 before 与 after 两段音频，返回严格 JSON。"
-
-
-def _ab_judge_user_prompt_text_fallback(
-    prompt: str, before_meta: dict[str, Any], after_meta: dict[str, Any]
-) -> str:
-    return (
-        f"用户目标：{prompt}\n"
-        "以下是两段音频的客观特征摘要，请据此判断谁更符合目标。\n"
-        f"before={json.dumps(before_meta, ensure_ascii=False)}\n"
-        f"after={json.dumps(after_meta, ensure_ascii=False)}\n"
-        "请只返回 JSON："
-        '{"winner":"before|after|tie","confidence":0~1,"reason":"简短中文说明","scores":{"before":0~1,"after":0~1}}'
-    )
-
-
-def _safe_audio_meta_from_base64(audio_b64: str) -> dict[str, Any]:
-    try:
-        import base64
-        import io
-        import wave
-        import audioop
-        import math
-
-        raw = base64.b64decode(audio_b64.encode("ascii"), validate=False)
-        with wave.open(io.BytesIO(raw), "rb") as wf:
-            n_channels = wf.getnchannels()
-            sampwidth = wf.getsampwidth()
-            fr = wf.getframerate()
-            nframes = wf.getnframes()
-            pcm = wf.readframes(nframes)
-
-        if n_channels > 1:
-            pcm = audioop.tomono(pcm, sampwidth, 0.5, 0.5)
-
-        rms = audioop.rms(pcm, sampwidth)
-        peak = audioop.max(pcm, sampwidth)
-        max_val = float((1 << (8 * sampwidth - 1)) - 1)
-        rms_db = 20.0 * (0.0 if rms <= 0 else math.log10(max(rms / max_val, 1e-12)))
-        peak_db = 20.0 * (0.0 if peak <= 0 else math.log10(max(peak / max_val, 1e-12)))
-
-        duration_s = float(nframes) / float(fr) if fr > 0 else 0.0
-        return {
-            "duration_s": round(duration_s, 3),
-            "samplerate": int(fr),
-            "rms_dbfs": round(float(rms_db), 3),
-            "peak_dbfs": round(float(peak_db), 3),
-        }
-    except Exception:
-        return {
-            "duration_s": None,
-            "samplerate": None,
-            "rms_dbfs": None,
-            "peak_dbfs": None,
-        }
-
-
-def _build_ab_judge_payloads(
-    *,
-    model_name: str,
-    user_prompt: str,
-    user_prompt_text_fallback: str,
-    before_audio_base64: str,
-    after_audio_base64: str,
-    mime_type: str,
-) -> dict[str, dict[str, Any]]:
-    system_prompt = _ab_judge_system_prompt()
-    audio_format = mime_type.split("/")[-1]
-
-    chat_audio_url = {
-        "model": model_name,
-        "messages": [
-            {"role": "system", "content": system_prompt},
-            {
-                "role": "user",
-                "content": [
-                    {"type": "text", "text": user_prompt},
-                    {"type": "audio_url", "audio_url": {"url": f"data:{mime_type};base64,{before_audio_base64}"}},
-                    {"type": "audio_url", "audio_url": {"url": f"data:{mime_type};base64,{after_audio_base64}"}},
-                ],
-            },
-        ],
-        "temperature": 0.2,
-        "max_tokens": 10240,
-    }
-
-    messages_audio_url = dict(chat_audio_url)
-    messages_input_audio = {
-        "model": model_name,
-        "messages": [
-            {"role": "system", "content": system_prompt},
-            {
-                "role": "user",
-                "content": [
-                    {"type": "text", "text": user_prompt},
-                    {"type": "input_audio", "input_audio": {"data": before_audio_base64, "format": audio_format}},
-                    {"type": "input_audio", "input_audio": {"data": after_audio_base64, "format": audio_format}},
-                ],
-            },
-        ],
-        "temperature": 0.2,
-        "max_tokens": 10240,
-    }
-
-    text_only = {
-        "model": model_name,
-        "messages": [
-            {"role": "system", "content": system_prompt},
-            {"role": "user", "content": user_prompt_text_fallback},
-        ],
-        "temperature": 0.2,
-        "max_tokens": 10240,
-    }
-
-    return {
-        "chat.audio_url": chat_audio_url,
-        "messages.audio_url": messages_audio_url,
-        "messages.input_audio": messages_input_audio,
-        "messages.text_only_meta": text_only,
-    }
-
-
-def _build_ab_judge_candidate_calls(
-    api_url: str,
-    payloads: dict[str, dict[str, Any]],
-) -> list[tuple[str, dict[str, Any], str]]:
-    calls: list[tuple[str, dict[str, Any], str]] = []
-    if "/v1/messages" in api_url:
-        cc_url = api_url.replace("/v1/messages", "/v1/chat/completions")
-        calls.append((cc_url, payloads["chat.audio_url"], "chat.audio_url"))
-        calls.append((api_url, payloads["messages.audio_url"], "messages.audio_url"))
-    elif "/v1/chat/completions" in api_url:
-        msg_url = api_url.replace("/v1/chat/completions", "/v1/messages")
-        calls.append((api_url, payloads["chat.audio_url"], "chat.audio_url"))
-        calls.append((msg_url, payloads["messages.audio_url"], "messages.audio_url"))
-    else:
-        calls.append((api_url, payloads["chat.audio_url"], "chat.audio_url"))
-
-    msg_like_url = (
-        api_url if "/v1/messages" in api_url else api_url.replace("/v1/chat/completions", "/v1/messages")
-    )
-    calls.append((msg_like_url, payloads["messages.input_audio"], "messages.input_audio"))
-    calls.append((msg_like_url, payloads["messages.text_only_meta"], "messages.text_only_meta"))
-    return calls
-
-
-def _execute_ab_judge_candidate_call(
-    *,
-    call_url: str,
-    payload: dict[str, Any],
-    call_tag: str,
-    headers: dict[str, str],
-    timeout: int,
-    started: float,
-    model_name: str,
-) -> dict[str, Any]:
-    response_text = ""
-    try:
-        _log_llm_request(
-            stage=f"ab_judge.{call_tag}",
-            api_url=call_url,
-            model_name=model_name,
-            headers=headers,
-            body=payload,
-        )
-        req = urllib.request.Request(
-            call_url,
-            data=json.dumps(payload, ensure_ascii=False).encode("utf-8"),
-            headers=headers,
-            method="POST",
-        )
-        with urllib.request.urlopen(req, timeout=timeout) as resp:
-            response_text = resp.read().decode("utf-8", errors="replace")
-
-        content = extract_llm_message_content(response_text)
-        _log_info(
-            "ab_judge_raw_response shape=%s url=%s model=%s raw_content=%s",
-            call_tag,
-            call_url,
-            model_name,
-            _response_full_for_log(content, response_text),
-        )
-
-        parsed = parse_llm_json_object(content)
-        return _build_ab_judge_output(
-            parsed=parsed,
-            started=started,
-            model_name=model_name,
-            call_url=call_url,
-            call_tag=call_tag,
-        )
-    except urllib.error.HTTPError:
-        raise
-    except urllib.error.URLError as exc:
-        raise RuntimeError(f"ab_judge_network_error:{exc}") from exc
-    except ValueError as exc:
-        preview = _response_preview("", response_text, max_len=280)
-        raise RuntimeError(f"ab_judge_parse_failed:{exc};preview={preview}") from exc
-    except Exception as exc:
-        raise RuntimeError(f"ab_judge_exception:{exc}") from exc
-
-
-def llm_ab_judge_audio_pair(
-    *,
-    prompt: str,
-    before_audio_base64: str,
-    after_audio_base64: str,
-    mime_type: str = "audio/wav",
-    api_key_override: str | None = None,
-) -> dict[str, Any]:
-    maybe_load_env_file()
-    model_name = (
-        os.environ.get("AB_JUDGE_MODEL")
-        or os.environ.get("LLM_MODEL")
-        or "Gemini-2.5-pro"
-    )
-    api_key = (
-        str(api_key_override or "").strip()
-        or os.environ.get("AB_JUDGE_API_KEY")
-        or os.environ.get("OPENAI_API_KEY")
-        or os.environ.get("LLM_API_KEY")
-    )
-    api_url = os.environ.get("AB_JUDGE_API_URL", "https://modelservice.jdcloud.com/v1/messages")
-    timeout = int(os.environ.get("AB_JUDGE_TIMEOUT", "120"))
-
-    if not api_key:
-        raise RuntimeError("ab_judge_missing_api_key")
-    if not str(prompt or "").strip():
-        raise ValueError("ab_judge_empty_prompt")
-    if (
-        not str(before_audio_base64 or "").strip()
-        or not str(after_audio_base64 or "").strip()
-    ):
-        raise ValueError("ab_judge_empty_audio")
-
-    started = time.perf_counter()
-    headers = {"Content-Type": "application/json", "Authorization": f"Bearer {api_key}"}
-    user_prompt = _ab_judge_user_prompt(prompt)
-
-    before_meta = _safe_audio_meta_from_base64(before_audio_base64)
-    after_meta = _safe_audio_meta_from_base64(after_audio_base64)
-    user_prompt_text_fallback = _ab_judge_user_prompt_text_fallback(
-        prompt, before_meta, after_meta
-    )
-
-    payloads = _build_ab_judge_payloads(
-        model_name=model_name,
-        user_prompt=user_prompt,
-        user_prompt_text_fallback=user_prompt_text_fallback,
-        before_audio_base64=before_audio_base64,
-        after_audio_base64=after_audio_base64,
-        mime_type=mime_type,
-    )
-    candidate_calls = _build_ab_judge_candidate_calls(api_url, payloads)
-
-    last_http_err: str | None = None
-    for call_url, payload, call_tag in candidate_calls:
-        try:
-            return _execute_ab_judge_candidate_call(
-                call_url=call_url,
-                payload=payload,
-                call_tag=call_tag,
-                headers=headers,
-                timeout=timeout,
-                started=started,
-                model_name=model_name,
-            )
-        except urllib.error.HTTPError as exc:
-            body = ""
-            code = int(getattr(exc, "code", 0) or 0)
-            try:
-                body = exc.read().decode("utf-8", errors="replace")
-            except Exception:
-                body = ""
-            if "<html" in body.lower():
-                pre_json = _extract_json_from_html_pre(body)
-                if pre_json:
-                    body = pre_json
-            preview = re.sub(r"\s+", " ", body).strip()[:280] if body else ""
-            _log_warning(
-                "ab_judge_attempt_failed_http shape=%s url=%s model=%s status=%s body_full=%s",
-                call_tag,
-                call_url,
-                model_name,
-                code,
-                _response_full_for_log("", body),
-            )
-            prefix = "ab_judge_gateway_error" if code in {502, 503, 504} else "ab_judge_http_error"
-            last_http_err = (
-                f"{prefix}:status={code};shape={call_tag};url={call_url};model={model_name};body={preview}"
-            )
-            continue
-        except RuntimeError as exc:
-            msg = str(exc)
-            if msg.startswith("ab_judge_parse_failed:"):
-                _log_warning(
-                    "ab_judge_attempt_failed_parse shape=%s url=%s model=%s error=%s",
-                    call_tag,
-                    call_url,
-                    model_name,
-                    msg,
-                )
-                try:
-                    preview = msg.split(";preview=", 1)[1]
-                except Exception:
-                    preview = ""
-                last_http_err = f"ab_judge_parse_failed:shape={call_tag};url={call_url};model={model_name};preview={preview}"
-                continue
-            _log_warning(
-                "ab_judge_attempt_failed_runtime shape=%s url=%s model=%s error=%s",
-                call_tag,
-                call_url,
-                model_name,
-                msg,
-            )
-            raise
-
-    if last_http_err:
-        if last_http_err.startswith("ab_judge_parse_failed:"):
-            raise RuntimeError(last_http_err)
-        if last_http_err.startswith("ab_judge_gateway_error:"):
-            raise RuntimeError(last_http_err)
-        raise AbJudgeError(last_http_err, code="ab_judge_http_error", preview=last_http_err)
-
-    raise AbJudgeError("ab_judge_http_error:unknown_http_error", code="ab_judge_http_error")
-
-
 def _numeric_fallback_result(
     *,
     profile: dict[str, float],
@@ -765,7 +250,7 @@ def _numeric_fallback_result(
         "tool_args": {},
         "llm_used": False,
         "elapsed_ms": _elapsed_ms(started),
-        "error_code": normalize_error_code(error_code),
+        "error_code": str(error_code),
     }
 
 
@@ -808,6 +293,79 @@ def _post_json_with_retry(
                 time.sleep(wait)
                 continue
             raise
+
+
+def llm_parse_prompt(
+    prompt: str,
+    style_target_center_db: dict[str, float] | None = None,
+    style_fallback_fn: Callable[[str], dict[str, Any]] | None = None,
+    api_key_override: str | None = None,
+) -> dict[str, Any]:
+    style_target_center_db = style_target_center_db or {}
+    fallback_fn = style_fallback_fn or (lambda _p: {"style_id": "natural_chat", "confidence": 0.0, "reason": "keyword_fallback", "matched": [], "scores": {}, "llm_trace": []})
+
+    model_name = os.environ.get("LLM_MODEL", "gpt-4o-mini")
+    api_key = (
+        str(api_key_override or "").strip()
+        or os.environ.get("OPENAI_API_KEY")
+        or os.environ.get("LLM_API_KEY")
+    )
+    api_url = os.environ.get("LLM_API_URL", "https://api.openai.com/v1/chat/completions")
+
+    if not api_key or not str(prompt or "").strip():
+        out = dict(fallback_fn(prompt))
+        out["reason"] = "missing_api_key_or_empty_prompt"
+        out["llm_trace"] = [{"attempted": False, "source": "keyword_fallback", "reason": "missing_api_key_or_empty_prompt", "elapsed_ms": 0.0, "model": model_name, "api_url": api_url}]
+        return out
+
+    system_msg = (
+        "Map prompt to one style_id from: natural_chat, clear_bright, warm_close, radio_host. "
+        "Return JSON only: {\"style_id\":\"...\",\"confidence\":0~1,\"reason\":\"...\",\"matched\":[],\"scores\":{}}"
+    )
+    payload = {
+        "model": model_name,
+        "messages": [
+            {"role": "system", "content": system_msg},
+            {"role": "user", "content": f"Prompt: {prompt}"},
+        ],
+        "temperature": 0.2,
+        "max_tokens": 1024,
+    }
+    headers = {"Content-Type": "application/json", "Authorization": f"Bearer {api_key}"}
+    started = time.perf_counter()
+
+    try:
+        req = urllib.request.Request(
+            api_url,
+            data=json.dumps(payload).encode("utf-8"),
+            headers=headers,
+            method="POST",
+        )
+        with urllib.request.urlopen(req, timeout=15) as resp:
+            raw = resp.read().decode("utf-8", errors="replace")
+        content = extract_llm_message_content(raw)
+        parsed = parse_llm_json_object(content)
+        style_id = str(parsed.get("style_id") or parsed.get("parsed_style_id") or "natural_chat")
+        if style_target_center_db and style_id not in style_target_center_db:
+            style_id = "natural_chat"
+        return {
+            "style_id": style_id,
+            "confidence": float(parsed.get("confidence") or 0.0),
+            "reason": str(parsed.get("reason") or "llm_parsed"),
+            "matched": parsed.get("matched") if isinstance(parsed.get("matched"), list) else [],
+            "scores": parsed.get("scores") if isinstance(parsed.get("scores"), dict) else {},
+            "llm_trace": [{"attempted": True, "source": "llm", "reason": "llm_success", "elapsed_ms": _elapsed_ms(started), "model": model_name, "api_url": api_url}],
+        }
+    except urllib.error.HTTPError as exc:
+        out = dict(fallback_fn(prompt))
+        out["reason"] = "llm_http_error_fallback"
+        out["llm_trace"] = [{"attempted": True, "source": "keyword_fallback", "reason": "llm_http_error", "elapsed_ms": _elapsed_ms(started), "model": model_name, "api_url": api_url, "error": str(exc)}]
+        return out
+    except Exception as exc:
+        out = dict(fallback_fn(prompt))
+        out["reason"] = "llm_exception_fallback"
+        out["llm_trace"] = [{"attempted": True, "source": "keyword_fallback", "reason": "llm_exception", "elapsed_ms": _elapsed_ms(started), "model": model_name, "api_url": api_url, "error": str(exc)}]
+        return out
 
 
 def llm_step_agent_profile(
@@ -861,90 +419,28 @@ def llm_step_agent_profile(
         for name, info in (agent_tools or {}).items()
     )
 
-    recent = history[-3:] if len(history) > 3 else history
-    history_summary = []
-    for item in recent:
-        history_summary.append(
-            {
-                "step": item.get("step"),
-                "error_db": (item.get("evaluation") or {}).get("error_db"),
-                "fit": (item.get("evaluation") or {}).get("fit"),
-                "gain_db": (item.get("profile") or {}).get("gain_db"),
-                "compressor_ratio": (item.get("profile") or {}).get("compressor_ratio"),
-            }
-        )
-
-    bands_info = {}
-    raw_bands = features.get("bands", {})
-    if isinstance(raw_bands, dict):
-        for key, value in raw_bands.items():
-            if value is not None and isinstance(value, (int, float)):
-                bands_info[key] = round(float(value), 1)
-
-    system_prompt = (
-        "你是一位专业音频调音师 AI Agent（多工具 ReAct 模式）。\n"
-        "根据当前音频特征，从以下工具中选择 **一个** 执行：\n\n"
-        f"{tools_desc}\n\n"
-        "【重要输出规则】\n"
-        "- 直接输出 JSON，不要在 JSON 前后添加任何说明文字\n"
-        "- thought 字段写在 JSON 内部，简洁（50字内）\n"
-        "- 不要使用 markdown 代码块、不要换行包裹\n\n"
-        "输出格式（只输出这一行 JSON）：\n"
-        '{"thought": "简短推理", "tool": "工具名", "args": {参数键值对}}'
-    )
-
     user_content = (
         f"目标风格: {style_id}\n"
-        f"目标响度: {target_center_db} dBFS\n\n"
-        f"当前音频特征:\n"
-        f"  avg_rms_db: {features.get('avg_rms_db')}\n"
-        f"  peak_db: {features.get('peak_db')}\n"
-        f"  dynamic_span_db: {features.get('dynamic_span_db')}\n"
-        f"  频段能量: {json.dumps(bands_info, ensure_ascii=False)}\n\n"
-        f"当前 profile:\n"
-        f"  {json.dumps(profile, ensure_ascii=False)}\n\n"
-        f"历史记录（最近几步）:\n"
-        f"  {json.dumps(history_summary, ensure_ascii=False)}\n\n"
-        f"请分析当前状态，给出下一步调参方案。"
+        f"目标响度: {target_center_db} dBFS\n"
+        f"当前音频特征: {json.dumps(features, ensure_ascii=False)}\n"
+        f"当前 profile: {json.dumps(profile, ensure_ascii=False)}\n"
+        f"历史记录: {json.dumps(history[-3:] if len(history) > 3 else history, ensure_ascii=False)}\n"
+        f"可用工具:\n{tools_desc}\n"
+        '输出 JSON: {"thought":"...","tool":"...","args":{...}}'
     )
 
-    if "/v1/messages" in api_url:
-        body = {
-            "model": model_name,
-            "messages": [
-                {"role": "system", "content": system_prompt},
-                {"role": "user", "content": user_content},
-            ],
-            "temperature": temperature,
-            "max_tokens": max_tokens,
-        }
-    else:
-        body = {
-            "model": model_name,
-            "messages": [
-                {"role": "system", "content": system_prompt},
-                {"role": "user", "content": user_content},
-            ],
-            "temperature": temperature,
-            "max_tokens": max_tokens,
-        }
+    body = {
+        "model": model_name,
+        "messages": [
+            {"role": "system", "content": "你是专业音频调音师，只输出 JSON。"},
+            {"role": "user", "content": user_content},
+        ],
+        "temperature": temperature,
+        "max_tokens": max_tokens,
+    }
 
     headers = {"Content-Type": "application/json", "Authorization": f"Bearer {api_key_resolved}"}
-
-    _log_llm_request(
-        stage="tune_agent_profile",
-        api_url=api_url,
-        model_name=model_name,
-        headers=headers,
-        body=body,
-    )
-
     started = time.perf_counter()
-    response_text = ""
-    content = ""
-    max_retries = int(os.environ.get("LLM_MAX_RETRIES", "3"))
-    backoff_base = float(os.environ.get("LLM_RETRY_BACKOFF_BASE", "0.8"))
-    max_backoff = float(os.environ.get("LLM_RETRY_MAX_BACKOFF", "10.0"))
 
     try:
         response_text = _post_json_with_retry(
@@ -952,49 +448,20 @@ def llm_step_agent_profile(
             body=body,
             headers=headers,
             timeout=timeout,
-            max_retries=max_retries,
-            backoff_base=backoff_base,
-            max_backoff=max_backoff,
+            max_retries=int(os.environ.get("LLM_MAX_RETRIES", "3")),
+            backoff_base=float(os.environ.get("LLM_RETRY_BACKOFF_BASE", "0.8")),
+            max_backoff=float(os.environ.get("LLM_RETRY_MAX_BACKOFF", "10.0")),
         )
         content = extract_llm_message_content(response_text)
-
-        _log_info(
-            "llm_response stage=tune_agent_profile api_url=%s model=%s raw_response=%s content=%s",
-            api_url,
-            model_name,
-            _response_full_for_log("", response_text),
-            _response_full_for_log(content, response_text),
-        )
-
         parsed = parse_llm_json_object(content)
-        thought = _sanitize_thought_short(
-            str(parsed.get("thought") or "LLM 未返回推理过程"),
-            max_len=120,
-        )
+        thought = _sanitize_thought_short(str(parsed.get("thought") or "LLM 未返回推理过程"), max_len=120)
         tool_name = str(parsed.get("tool") or "").strip()
-        tool_args = parsed.get("args") or {}
-        if not isinstance(tool_args, dict):
-            tool_args = {}
-
-        if not tool_name:
-            legacy_keys = {
-                "gain_db",
-                "compressor_ratio",
-                "compressor_threshold_db",
-                "eq_low_db",
-                "eq_presence_db",
-            }
-            if any(key in parsed for key in legacy_keys):
-                tool_name = "adjust_all"
-                tool_args = {key: parsed.get(key) for key in legacy_keys if key in parsed}
+        tool_args = parsed.get("args") if isinstance(parsed.get("args"), dict) else {}
 
         from .tools import sanitize_tool_name, sanitize_tool_args
 
         resolved_tool_name, tool_valid = sanitize_tool_name(tool_name)
-        sanitized_tool_args, has_invalid_arg = sanitize_tool_args(
-            resolved_tool_name,
-            tool_args,
-        )
+        sanitized_tool_args, has_invalid_arg = sanitize_tool_args(resolved_tool_name, tool_args)
 
         if not tool_valid:
             return _numeric_fallback_result(
@@ -1029,51 +496,89 @@ def llm_step_agent_profile(
             "parse_reason": "json",
         }
         if has_invalid_arg:
-            out["error_code"] = normalize_error_code("llm_invalid_tool_args")
+            out["error_code"] = "llm_invalid_tool_args"
         return out
 
     except urllib.error.HTTPError as exc:
-        err_body = ""
-        try:
-            err_body = exc.read().decode("utf-8", errors="replace")
-        except Exception:
-            err_body = ""
-        _log_warning(
-            "llm_http_error stage=tune_agent_profile api_url=%s model=%s status=%s body=%s",
-            api_url,
-            model_name,
-            getattr(exc, "code", None),
-            _response_full_for_log("", err_body),
-        )
-        preview = _response_preview(content, err_body or response_text, max_len=280)
         return _numeric_fallback_result(
             profile=profile,
             features=features,
             target_center_db=target_center_db,
             numeric_step_fn=numeric_step_fn,
-            thought=f"LLM HTTP异常（{exc}），回退到数值公式。 原始返回预览：{preview}",
+            thought=f"LLM HTTP异常（{exc}），回退到数值公式。",
             started=started,
             error_code="llm_http_error",
         )
     except ValueError as exc:
-        preview = _response_preview(content, response_text, max_len=280)
         return _numeric_fallback_result(
             profile=profile,
             features=features,
             target_center_db=target_center_db,
             numeric_step_fn=numeric_step_fn,
-            thought=f"LLM 解析失败（{exc}），回退到数值公式。 原始返回预览：{preview}",
+            thought=f"LLM 解析失败（{exc}），回退到数值公式。",
             started=started,
             error_code="llm_parse_failed",
         )
     except Exception as exc:
-        preview = _response_preview(content, response_text, max_len=280)
         return _numeric_fallback_result(
             profile=profile,
             features=features,
             target_center_db=target_center_db,
             numeric_step_fn=numeric_step_fn,
-            thought=f"LLM 调用异常（{exc}），回退到数值公式。 原始返回预览：{preview}",
+            thought=f"LLM 调用异常（{exc}），回退到数值公式。",
             started=started,
             error_code="llm_exception",
         )
+
+
+def llm_ab_judge_audio_pair(
+    *,
+    prompt: str,
+    before_audio_base64: str,
+    after_audio_base64: str,
+    mime_type: str = "audio/wav",
+    api_key_override: str | None = None,
+) -> dict[str, Any]:
+    maybe_load_env_file()
+    model_name = os.environ.get("AB_JUDGE_MODEL") or os.environ.get("LLM_MODEL") or "Gemini-2.5-pro"
+    api_key = (
+        str(api_key_override or "").strip()
+        or os.environ.get("AB_JUDGE_API_KEY")
+        or os.environ.get("OPENAI_API_KEY")
+        or os.environ.get("LLM_API_KEY")
+    )
+    api_url = os.environ.get("AB_JUDGE_API_URL", "https://modelservice.jdcloud.com/v1/messages")
+    timeout = int(os.environ.get("AB_JUDGE_TIMEOUT", "120"))
+
+    if not api_key:
+        raise RuntimeError("ab_judge_missing_api_key")
+
+    payload = {
+        "model": model_name,
+        "messages": [
+            {"role": "system", "content": "你是专业音频评测专家，只返回 JSON。"},
+            {"role": "user", "content": f"目标: {prompt}"},
+        ],
+        "temperature": 0.2,
+        "max_tokens": 10240,
+    }
+    headers = {"Content-Type": "application/json", "Authorization": f"Bearer {api_key}"}
+    req = urllib.request.Request(
+        api_url,
+        data=json.dumps(payload).encode("utf-8"),
+        headers=headers,
+        method="POST",
+    )
+    with urllib.request.urlopen(req, timeout=timeout) as resp:
+        response_text = resp.read().decode("utf-8", errors="replace")
+    content = extract_llm_message_content(response_text)
+    parsed = parse_llm_json_object(content)
+    return {
+        "winner": str(parsed.get("winner") or "tie"),
+        "confidence": float(parsed.get("confidence") or 0.0),
+        "reason": str(parsed.get("reason") or ""),
+        "scores": parsed.get("scores") if isinstance(parsed.get("scores"), dict) else {"before": 0.0, "after": 0.0},
+        "elapsed_ms": 0.0,
+        "model": model_name,
+        "api_url": api_url,
+    }

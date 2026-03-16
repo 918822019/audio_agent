@@ -280,7 +280,7 @@ async def unregister(ws: WebSocket) -> None:
 
 
 async def broadcast(event: Any) -> None:
-    normalized = event if isinstance(event, dict) and "event_type" in event and "trace_id" in event else _normalize_event(event)
+    normalized = _normalize_event(event)
 
     async with _lock:
         conns = list(_connections)
@@ -364,7 +364,6 @@ def notify(event: Any) -> None:
     payload_summary = summarize_for_trace(payload_obj)
     io_summary = summarize_for_trace(io_obj)
 
-    # 1) 结构化主日志（单行，便于 grep / Loki / ELK 检索）
     logger.info(
         "trace_event event_id=%s event_type=%s span=%s parent_span=%s stage=%s status=%s kind=%s seq=%s elapsed_ms=%s source=%s ts=%s trace_root=%s trace_depth=%s trace_component=%s request_id=%s trace_id=%s io=%s payload=%s",
         normalized.get("event_id"),
@@ -391,7 +390,6 @@ def notify(event: Any) -> None:
         },
     )
 
-    # 2) 详细分解日志（多行，观察完整链路字段）
     logger.info(
         "trace_event_detail event_id=%s payload_fields=%s io_fields=%s payload_raw=%s io_raw=%s trace_raw=%s",
         normalized.get("event_id"),
