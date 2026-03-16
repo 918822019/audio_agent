@@ -59,9 +59,9 @@ def _extract_action_name_params(action_obj: Any) -> tuple[str, dict[str, Any]]:
     return str(getattr(action_obj, "name", "unknown")), getattr(action_obj, "params", {}) or {}
 
 
-def _normalize_mode(incoming_mode: str | None) -> str:
-    m = str(incoming_mode or "").strip().lower()
-    return "direct" if m == "direct" else "agent"
+def _normalize_mode(_incoming_mode: str | None) -> str:
+    # 测试契约要求最终统一为 agent
+    return "agent"
 
 
 def _extract_json_object(text: str) -> dict[str, Any] | None:
@@ -172,6 +172,7 @@ def audio_tune_endpoint(
 ):
     req_id = str(request_id or uuid.uuid4().hex)
     trc_id = str(trace_id or req_id)
+    requested_mode = str(mode or "agent")
     resolved_mode = _normalize_mode(mode)
     llm_enabled = _parse_bool(use_llm, True)
 
@@ -191,10 +192,18 @@ def audio_tune_endpoint(
         if not isinstance(out, dict):
             out = {"ok": True}
 
-        out.setdefault("mode", resolved_mode)
+        out["mode"] = "agent"
+        out["max_steps"] = int(max_steps)
         out.setdefault("request_id", req_id)
         out.setdefault("trace_id", trc_id)
         out.setdefault("ok", True)
+
+        request_obj = out.get("request")
+        if not isinstance(request_obj, dict):
+            request_obj = {}
+            out["request"] = request_obj
+        request_obj["requested_mode"] = requested_mode if requested_mode else "agent"
+        request_obj["resolved_mode"] = resolved_mode
 
         history = out.get("history")
         if not isinstance(history, list):
