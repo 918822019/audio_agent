@@ -125,15 +125,12 @@ def _extract_llm_content_text(raw_text: str) -> str:
 
 
 def _llm_content_to_payload(content_text: str) -> dict[str, Any]:
-    # 1) 直接 JSON / fenced JSON
     j = _extract_json_object(content_text)
     if isinstance(j, dict):
         return j
 
-    # 2) KV 文本
     kv = _parse_kv_text(content_text)
     if kv:
-        # 兼容 Thought 大小写
         if "thought" not in kv:
             for k in list(kv.keys()):
                 if k.lower() == "thought":
@@ -310,7 +307,12 @@ def audio_tune_endpoint(
             prompt_obj["llm_trace"].append({"ok": bool(llm_payload.get("llm_parse_ok")), "reason": llm_payload.get("reason")})
 
             if "thought" not in first:
-                first["thought"] = llm_payload.get("thought") if isinstance(llm_payload.get("thought"), str) else "numeric_fallback"
+                if isinstance(llm_payload.get("thought"), str):
+                    first["thought"] = llm_payload.get("thought")
+                elif not effective_llm_used and isinstance(llm_payload.get("preview"), str) and llm_payload.get("preview"):
+                    first["thought"] = f"原始返回预览: {llm_payload.get('preview')}"
+                else:
+                    first["thought"] = "numeric_fallback"
 
             if isinstance(llm_payload.get("tool"), str):
                 first["tool"] = llm_payload.get("tool")
@@ -322,14 +324,15 @@ def audio_tune_endpoint(
         first["llm_used"] = effective_llm_used
 
         if isinstance(first.get("tool"), str):
-            out["actions"].append(
-                {
-                    "step": int(first.get("step", 1)),
-                    "tool": first.get("tool"),
-                    "args": first.get("args", {}) if isinstance(first.get("args"), dict) else {},
-                    "reason": (first.get("args", {}) or {}).get("reason") if isinstance(first.get("args"), dict) else None,
-                }
-            )
+            action_item = {
+                "step": int(first.get("step", 1)),
+                "tool": first.get("tool"),
+                "args": first.get("args", {}) if isinstance(first.get("args"), dict) else {},
+                "reason": (first.get("args", {}) or {}).get("reason") if isinstance(first.get("args"), dict) else None,
+            }
+            if first.get("tool") == "finish":
+                action_item["action"] = "stop_llm_finish"
+            out["actions"].append(action_item)
 
         if first.get("tool") == "finish":
             out["history"] = [first]
