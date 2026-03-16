@@ -145,6 +145,56 @@ def parse_llm_json_object(content: str) -> dict[str, Any]:
     raise ValueError("llm_content_not_json_object")
 
 
+def parse_llm_profile_from_text(content: str) -> dict[str, Any] | None:
+    text = str(content or "").strip()
+    if not text:
+        return None
+
+    alias_map = {
+        "gain_db": ["gain_db", "gain", "增益"],
+        "compressor_ratio": ["compressor_ratio", "ratio", "压缩比"],
+        "compressor_threshold_db": [
+            "compressor_threshold_db",
+            "threshold_db",
+            "threshold",
+            "压缩阈值",
+            "阈值",
+        ],
+        "eq_low_db": ["eq_low_db", "eq_low", "low_eq", "低频eq", "低频"],
+        "eq_presence_db": [
+            "eq_presence_db",
+            "presence",
+            "presence_eq",
+            "中高频",
+            "存在感",
+        ],
+    }
+
+    parsed: dict[str, Any] = {"thought": text[:400]}
+    matched_count = 0
+
+    for key, aliases in alias_map.items():
+        value: float | None = None
+        for alias in aliases:
+            pattern = (
+                rf"(?:^|[\s,;，；]){re.escape(alias)}\s*[:=：]\s*(-?\d+(?:\.\d+)?)"
+            )
+            match = re.search(pattern, text, flags=re.IGNORECASE)
+            if match:
+                try:
+                    value = float(match.group(1))
+                    break
+                except Exception:
+                    continue
+        if value is not None:
+            parsed[key] = value
+            matched_count += 1
+
+    if matched_count == 0:
+        return None
+    return parsed
+
+
 def _extract_json_from_html_pre(text: str) -> str | None:
     m = re.search(
         r"<pre[^>]*>\s*(\{.*?\})\s*</pre>", text, flags=re.IGNORECASE | re.DOTALL
@@ -596,3 +646,289 @@ def llm_ab_judge_audio_pair(
         raise AbJudgeError(last_http_err, code="ab_judge_http_error", preview=last_http_err)
 
     raise AbJudgeError("ab_judge_http_error:unknown_http_error", code="ab_judge_http_error")
+
+
+def _numeric_fallback_result(
+    *,
+    profile: dict[str, float],
+    features: dict[str, Any],
+    target_center_db: float,
+    numeric_step_fn,
+    thought: str,
+    started: float,
+    error_code: str,
+) -> dict[str, Any]:
+    fallback = numeric_step_fn(profile, features, target_center_db)
+    return {
+        "next_profile": fallback,
+        "thought": thought,
+        "tool_name": "numeric",
+        "tool_args": {},
+        "llm_used": False,
+        "elapsed_ms": _elapsed_ms(started),
+        "error_code": error_code,
+    }
+
+
+def _post_json_with_retry(
+    *,
+    api_url: str,
+    body: dict[str, Any],
+    headers: dict[str, str],
+    timeout: int,
+    max_retries: int,
+    backoff_base: float,
+    max_backoff: float,
+) -> str:
+    encoded = json.dumps(body).encode("utf-8")
+    attempt = 0
+    while True:
+        attempt += 1
+        req = urllib.request.Request(
+            api_url,
+            data=encoded,
+            headers=headers,
+            method="POST",
+        )
+        try:
+            with urllib.request.urlopen(req, timeout=timeout) as resp:
+                return resp.read().decode("utf-8", errors="replace")
+        except urllib.error.HTTPError as exc:
+            if getattr(exc, "code", None) == 429 and attempt < max_retries:
+                wait = min(
+                    backoff_base * (2 ** (attempt - 1)), max_backoff
+                ) + random.uniform(0, 0.5)
+                time.sleep(wait)
+                continue
+            raise
+        except (urllib.error.URLError, socket.timeout):
+            if attempt < max_retries:
+                wait = min(
+                    backoff_base * (2 ** (attempt - 1)), max_backoff
+                ) + random.uniform(0, 0.5)
+                time.sleep(wait)
+                continue
+            raise
+
+
+def llm_step_agent_profile(
+    *,
+    profile: dict[str, float],
+    features: dict[str, Any],
+    target_center_db: float,
+    style_id: str,
+    history: list[dict[str, Any]],
+    agent_tools: dict[str, dict[str, Any]],
+    execute_tool_fn,
+    numeric_step_fn,
+    api_key_override: str | None = None,
+) -> dict[str, Any]:
+    maybe_load_env_file()
+    model_name = os.environ.get("LLM_MODEL", "gpt-4o-mini")
+    api_key = (
+        str(api_key_override or "").strip()
+        or os.environ.get("OPENAI_API_KEY")
+        or os.environ.get("LLM_API_KEY")
+    )
+    api_url = os.environ.get(
+        "LLM_API_URL", "https://api.openai.com/v1/chat/completions"
+    )
+    timeout = int(os.environ.get("LLM_TIMEOUT", "120"))
+    temperature = float(os.environ.get("LLM_TEMPERATURE", "0.2"))
+    max_tokens = int(os.environ.get("LLM_MAX_TOKENS", "10240"))
+
+    if not api_key:
+        return _numeric_fallback_result(
+            profile=profile,
+            features=features,
+            target_center_db=target_center_db,
+            numeric_step_fn=numeric_step_fn,
+            thought="无 API Key，使用数值公式调参。",
+            started=time.perf_counter(),
+            error_code="llm_missing_api_key",
+        )
+
+    tools_desc = "\n".join(
+        (
+            f'- {name}: {info.get("description", "")}  参数: '
+            f'{json.dumps(info.get("params", {}), ensure_ascii=False)}'
+        )
+        for name, info in (agent_tools or {}).items()
+    )
+
+    recent = history[-3:] if len(history) > 3 else history
+    history_summary = []
+    for item in recent:
+        history_summary.append(
+            {
+                "step": item.get("step"),
+                "error_db": (item.get("evaluation") or {}).get("error_db"),
+                "fit": (item.get("evaluation") or {}).get("fit"),
+                "gain_db": (item.get("profile") or {}).get("gain_db"),
+                "compressor_ratio": (item.get("profile") or {}).get("compressor_ratio"),
+            }
+        )
+
+    bands_info = {}
+    raw_bands = features.get("bands", {})
+    if isinstance(raw_bands, dict):
+        for key, value in raw_bands.items():
+            if value is not None and isinstance(value, (int, float)):
+                bands_info[key] = round(float(value), 1)
+
+    system_prompt = (
+        "你是一位专业音频调音师 AI Agent（多工具 ReAct 模式）。\n"
+        "根据当前音频特征，从以下工具中选择 **一个** 执行：\n\n"
+        f"{tools_desc}\n\n"
+        "【重要输出规则】\n"
+        "- 直接输出 JSON，不要在 JSON 前后添加任何说明文字\n"
+        "- thought 字段写在 JSON 内部，简洁（50字内）\n"
+        "- 不要使用 markdown 代码块、不要换行包裹\n\n"
+        "输出格式（只输出这一行 JSON）：\n"
+        '{"thought": "简短推理", "tool": "工具名", "args": {参数键值对}}'
+    )
+
+    user_content = (
+        f"目标风格: {style_id}\n"
+        f"目标响度: {target_center_db} dBFS\n\n"
+        f"当前音频特征:\n"
+        f"  avg_rms_db: {features.get('avg_rms_db')}\n"
+        f"  peak_db: {features.get('peak_db')}\n"
+        f"  dynamic_span_db: {features.get('dynamic_span_db')}\n"
+        f"  频段能量: {json.dumps(bands_info, ensure_ascii=False)}\n\n"
+        f"当前 profile:\n"
+        f"  {json.dumps(profile, ensure_ascii=False)}\n\n"
+        f"历史记录（最近几步）:\n"
+        f"  {json.dumps(history_summary, ensure_ascii=False)}\n\n"
+        f"请分析当前状态，给出下一步调参方案。"
+    )
+
+    body = {
+        "model": model_name,
+        "messages": [
+            {"role": "system", "content": system_prompt},
+            {"role": "user", "content": user_content},
+        ],
+        "temperature": temperature,
+        "max_tokens": max_tokens,
+    }
+    headers = {"Content-Type": "application/json", "Authorization": f"Bearer {api_key}"}
+
+    started = time.perf_counter()
+    response_text = ""
+    content = ""
+    max_retries = int(os.environ.get("LLM_MAX_RETRIES", "3"))
+    backoff_base = float(os.environ.get("LLM_RETRY_BACKOFF_BASE", "0.8"))
+    max_backoff = float(os.environ.get("LLM_RETRY_MAX_BACKOFF", "10.0"))
+
+    try:
+        response_text = _post_json_with_retry(
+            api_url=api_url,
+            body=body,
+            headers=headers,
+            timeout=timeout,
+            max_retries=max_retries,
+            backoff_base=backoff_base,
+            max_backoff=max_backoff,
+        )
+        content = extract_llm_message_content(response_text)
+
+        parsed = parse_llm_json_object(content)
+        thought = _sanitize_thought_short(
+            str(parsed.get("thought") or "LLM 未返回推理过程"),
+            max_len=120,
+        )
+        tool_name = str(parsed.get("tool") or "").strip()
+        tool_args = parsed.get("args") or {}
+        if not isinstance(tool_args, dict):
+            tool_args = {}
+
+        if not tool_name:
+            legacy_keys = {
+                "gain_db",
+                "compressor_ratio",
+                "compressor_threshold_db",
+                "eq_low_db",
+                "eq_presence_db",
+            }
+            if any(key in parsed for key in legacy_keys):
+                tool_name = "adjust_all"
+                tool_args = {key: parsed.get(key) for key in legacy_keys if key in parsed}
+
+        from .tools import sanitize_tool_name, sanitize_tool_args
+
+        resolved_tool_name, tool_valid = sanitize_tool_name(tool_name)
+        sanitized_tool_args, has_invalid_arg = sanitize_tool_args(
+            resolved_tool_name,
+            tool_args,
+        )
+
+        if not tool_valid:
+            return _numeric_fallback_result(
+                profile=profile,
+                features=features,
+                target_center_db=target_center_db,
+                numeric_step_fn=numeric_step_fn,
+                thought=f"{thought}（工具名无效，已回退数值调参）",
+                started=started,
+                error_code="llm_invalid_tool_name",
+            )
+
+        if resolved_tool_name == "finish":
+            return {
+                "next_profile": profile,
+                "thought": thought,
+                "tool_name": "finish",
+                "tool_args": sanitized_tool_args,
+                "llm_used": True,
+                "elapsed_ms": _elapsed_ms(started),
+                "parse_reason": "json",
+            }
+
+        next_profile = execute_tool_fn(resolved_tool_name, sanitized_tool_args, profile)
+        out = {
+            "next_profile": next_profile,
+            "thought": thought,
+            "tool_name": resolved_tool_name,
+            "tool_args": sanitized_tool_args,
+            "llm_used": True,
+            "elapsed_ms": _elapsed_ms(started),
+            "parse_reason": "json",
+        }
+        if has_invalid_arg:
+            out["error_code"] = "llm_invalid_tool_args"
+        return out
+
+    except urllib.error.HTTPError as exc:
+        preview = _response_preview(content, response_text, max_len=280)
+        return _numeric_fallback_result(
+            profile=profile,
+            features=features,
+            target_center_db=target_center_db,
+            numeric_step_fn=numeric_step_fn,
+            thought=f"LLM HTTP异常（{exc}），回退到数值公式。 原始返回预览：{preview}",
+            started=started,
+            error_code="llm_http_error",
+        )
+    except ValueError as exc:
+        preview = _response_preview(content, response_text, max_len=280)
+        return _numeric_fallback_result(
+            profile=profile,
+            features=features,
+            target_center_db=target_center_db,
+            numeric_step_fn=numeric_step_fn,
+            thought=f"LLM 解析失败（{exc}），回退到数值公式。 原始返回预览：{preview}",
+            started=started,
+            error_code="llm_parse_failed",
+        )
+    except Exception as exc:
+        preview = _response_preview(content, response_text, max_len=280)
+        return _numeric_fallback_result(
+            profile=profile,
+            features=features,
+            target_center_db=target_center_db,
+            numeric_step_fn=numeric_step_fn,
+            thought=f"LLM 调用异常（{exc}），回退到数值公式。 原始返回预览：{preview}",
+            started=started,
+            error_code="llm_exception",
+        )
