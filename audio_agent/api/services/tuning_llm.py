@@ -1,20 +1,129 @@
 from __future__ import annotations
 
+import io
 import json
 import os
 import time
+import wave
 import urllib.error
 import urllib.request
 from typing import Any, Callable, cast
+
+import numpy as np
 
 from audio_agent.api.tune import llm_adapter
 from audio_agent.api.tune.prompt_parser import (
     style_from_prompt as parse_style_from_prompt,
 )
+from audio_agent.api.tune import profile_optimizer
+from audio_agent.api.tune import tools as agent_tools_mod
+from audio_agent.api.tune import orchestrator
+from audio_agent.api.tune import response_builder
+from audio_agent.api.style_presets import target_center_db as style_target_center_db
+
 
 JsonDict = dict[str, Any]
 NotifyFn = Callable[[JsonDict], None]
 ErrBuilderFn = Callable[..., JsonDict]
+
+
+def _to_mono_float64(audio: np.ndarray) -> np.ndarray:
+    arr = np.asarray(audio)
+    if arr.ndim == 1:
+        mono = arr
+    else:
+        mono = np.mean(arr, axis=1)
+
+    if np.issubdtype(mono.dtype, np.integer):
+        info = np.iinfo(mono.dtype)
+        max_abs = float(max(abs(info.min), info.max))
+        out = mono.astype(np.float64) / max_abs
+    else:
+        out = mono.astype(np.float64)
+
+    peak = float(np.max(np.abs(out))) if out.size else 0.0
+    if peak > 1.0:
+        out = out / peak
+    return out
+
+
+def _wav_bytes_from_float64(audio: np.ndarray, samplerate: int) -> bytes:
+    arr = np.asarray(audio, dtype=np.float64).reshape(-1)
+    arr = np.clip(arr, -1.0, 1.0)
+    pcm = (arr * 32767.0).astype(np.int16)
+
+    buf = io.BytesIO()
+    with wave.open(buf, "wb") as wf:
+        wf.setnchannels(1)
+        wf.setsampwidth(2)
+        wf.setframerate(int(samplerate))
+        wf.writeframes(pcm.tobytes())
+    return buf.getvalue()
+
+
+def _extract_features(audio: np.ndarray, samplerate: int) -> dict[str, Any]:
+    arr = np.asarray(audio, dtype=np.float64).reshape(-1)
+    if arr.size == 0:
+        return {
+            "avg_rms_db": None,
+            "peak_db": None,
+            "dynamic_span_db": None,
+            "bands": {},
+        }
+
+    rms = float(np.sqrt(np.mean(arr * arr)))
+    peak = float(np.max(np.abs(arr)))
+
+    def _db(v: float) -> float:
+        return 20.0 * np.log10(max(v, 1e-12))
+
+    rms_db = _db(rms)
+    peak_db = _db(peak)
+    dynamic_span_db = max(0.0, peak_db - rms_db)
+
+    return {
+        "avg_rms_db": round(float(rms_db), 3),
+        "peak_db": round(float(peak_db), 3),
+        "dynamic_span_db": round(float(dynamic_span_db), 3),
+        "bands": {},
+    }
+
+
+def _evaluate_step(features: dict[str, Any], target_center: float) -> dict[str, Any]:
+    rms_db = features.get("avg_rms_db")
+    if not isinstance(rms_db, (int, float)):
+        return {"fit": "warn", "error_db": None, "message": "missing_rms"}
+
+    error_db = float(target_center) - float(rms_db)
+    abs_err = abs(error_db)
+    if abs_err <= 1.5:
+        fit = "good"
+    elif abs_err <= 4.0:
+        fit = "ok"
+    else:
+        fit = "warn"
+    return {
+        "fit": fit,
+        "error_db": round(float(error_db), 3),
+        "target_center_db": float(target_center),
+    }
+
+
+def _emit_event_compat(event_type: str, request_id: str, trace_id: str, payload: dict[str, Any]) -> None:
+    try:
+        from audio_agent.api import events as api_events
+
+        api_events.notify(
+            {
+                "event_type": event_type,
+                "request_id": request_id,
+                "trace_id": trace_id,
+                "source": "api.tuning_llm",
+                "payload": payload,
+            }
+        )
+    except Exception:
+        pass
 
 
 def run_audio_tune(
@@ -30,35 +139,127 @@ def run_audio_tune(
     trace_id: str,
     logger,
 ) -> JsonDict:
-    # 注意：这里仍是占位实现（stub），并未接入真实 orchestrator/LLM 调优链路。
-    # 为避免调用方误判“已走大模型”，显式输出 debug 字段。
-    return {
-        "ok": True,
-        "request_id": request_id,
-        "trace_id": trace_id,
-        "mode_requested": str(mode or "agent"),
-        "mode_resolved": "agent",
-        "max_steps": int(max_steps),
-        "min_step_ms": int(min_step_ms),
-        "prompt": str(prompt or ""),
-        "use_llm": str(use_llm or "true"),
-        "llm_api_key_present": bool(str(llm_api_key or "").strip()),
-        "filename": getattr(upload_file, "filename", "upload.wav"),
-        "history": [],
-        "actions": [],
-        "final_profile": {
-            "gain_db": 0.0,
-            "compressor_ratio": 2.0,
-            "compressor_threshold_db": -18.0,
-            "eq_low_db": 0.0,
-            "eq_presence_db": 0.0,
-        },
-        "agent_debug": {
-            "pipeline": "stub",
-            "llm_invoked": False,
-            "reason": "tuning_llm.run_audio_tune is stub and not wired to orchestrator",
-        },
-    }
+    """
+    真实 /audio/tune 入口：
+    - 读取上传 WAV
+    - 解析 prompt -> style
+    - 走 orchestrator.run_agent_tuning
+    - 返回统一响应结构
+    """
+    started = time.perf_counter()
+    requested_mode = str(mode or "agent")
+    resolved_mode = "agent"
+
+    raw = upload_file.file.read()
+    if not raw:
+        return {
+            "ok": False,
+            "request_id": request_id,
+            "trace_id": trace_id,
+            "error": {"code": "empty_upload", "message": "uploaded file is empty"},
+        }
+
+    try:
+        with wave.open(io.BytesIO(raw), "rb") as wf:
+            sr = int(wf.getframerate())
+            ch = int(wf.getnchannels())
+            sw = int(wf.getsampwidth())
+            n = int(wf.getnframes())
+            frames = wf.readframes(n)
+        if sw != 2:
+            return {
+                "ok": False,
+                "request_id": request_id,
+                "trace_id": trace_id,
+                "error": {"code": "unsupported_wav", "message": "only 16-bit PCM wav is supported"},
+            }
+        audio_i16 = np.frombuffer(frames, dtype=np.int16)
+        if ch > 1:
+            audio_i16 = audio_i16.reshape(-1, ch)
+        audio = _to_mono_float64(audio_i16)
+    except Exception as e:
+        return {
+            "ok": False,
+            "request_id": request_id,
+            "trace_id": trace_id,
+            "error": {"code": "wav_decode_failed", "message": str(e)},
+        }
+
+    prompt_text = str(prompt or "").strip()
+    parsed_prompt = llm_parse_prompt(prompt_text, api_key_override=(llm_api_key or None))
+    style_id = str(parsed_prompt.get("style_id") or "natural_chat")
+    target_center = style_target_center_db(style_id)
+    if not isinstance(target_center, (int, float)):
+        target_center = -47.0
+
+    llm_enabled = str(use_llm or "true").strip().lower() in {"1", "true", "yes", "on"}
+    api_key_for_step = str(llm_api_key or "").strip() or os.environ.get("LLM_API_KEY", "")
+
+    result = orchestrator.run_agent_tuning(
+        audio_data=audio,
+        samplerate=sr,
+        style_id=style_id,
+        target_center=float(target_center),
+        max_steps=int(max_steps),
+        min_step_ms=int(min_step_ms),
+        use_llm=llm_enabled,
+        request_api_key=api_key_for_step,
+        request_id=request_id,
+        trace_id=trace_id,
+        filename=getattr(upload_file, "filename", "upload.wav"),
+        apply_profile_fn=profile_optimizer.apply_agent_profile,
+        extract_features_fn=_extract_features,
+        evaluate_step_fn=_evaluate_step,
+        numeric_step_fn=profile_optimizer.step_agent_profile,
+        llm_step_fn=lambda **kwargs: llm_adapter.llm_step_agent_profile(
+            profile=kwargs["profile"],
+            features=kwargs["features"],
+            target_center_db=kwargs["target_center_db"],
+            style_id=kwargs["style_id"],
+            history=kwargs["history"],
+            agent_tools=agent_tools_mod.AGENT_TOOLS,
+            execute_tool_fn=agent_tools_mod.execute_tool,
+            numeric_step_fn=profile_optimizer.step_agent_profile,
+            api_key_override=kwargs.get("api_key_override"),
+        ),
+        default_profile_fn=profile_optimizer.default_agent_profile,
+        emit_event_fn=_emit_event_compat,
+    )
+
+    applied_audio = np.asarray(result.get("applied_audio"), dtype=np.float64)
+    out_wav = _wav_bytes_from_float64(applied_audio, sr)
+
+    total_elapsed = (time.perf_counter() - started) * 1000.0
+
+    out = response_builder.build_agent_response(
+        request_id=request_id,
+        trace_id=trace_id,
+        requested_mode=requested_mode,
+        resolved_mode=resolved_mode,
+        use_llm=llm_enabled,
+        request_api_key=api_key_for_step,
+        prompt_text=prompt_text,
+        parsed_prompt=parsed_prompt,
+        style_id=style_id,
+        target_center_db=float(target_center),
+        steps=int(max_steps),
+        step_min_ms=int(min_step_ms),
+        total_elapsed_ms=float(total_elapsed),
+        best_score=result.get("best_score"),
+        best_step=result.get("best_step"),
+        stop_reason=result.get("stop_reason"),
+        agent_debug=result.get("agent_debug"),
+        history=result.get("history") or [],
+        actions=result.get("actions") or [],
+        tuning_profile=result.get("profile") or {},
+        features=result.get("final_features") or {},
+        evaluation=result.get("final_evaluation") or {},
+        auto_judge={},
+        output_wav_bytes=out_wav,
+    )
+    out["mode_requested"] = requested_mode
+    out["mode_resolved"] = resolved_mode
+    return out
 
 
 def _as_json_dict(value: Any) -> JsonDict | None:
