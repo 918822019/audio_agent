@@ -21,10 +21,10 @@ app = FastAPI(
 )
 logger = logging.getLogger("audio_agent.api.server")
 
-# 统一路由注册（P0-1: 入口瘦身）
+# 统一路由注册
 include_all_routers(app)
 
-# 向后兼容：显式挂载 audio_tune 相关路由（避免历史测试路径失效）
+# 向后兼容：显式挂载 audio_tune 路由
 app.include_router(audio_tune.router)
 app.include_router(audio_tune.decision_router)
 app.include_router(audio_tune.style_router)
