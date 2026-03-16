@@ -3,6 +3,7 @@ import uuid
 import logging
 import threading
 import time
+import urllib
 from typing import Any
 
 from audio_agent.api.services import tuning_service as tune_service
@@ -55,6 +56,13 @@ def _extract_action_name_params(action_obj: Any) -> tuple[str, dict[str, Any]]:
     return str(getattr(action_obj, "name", "unknown")), getattr(action_obj, "params", {}) or {}
 
 
+def _normalize_mode(mode: str) -> str:
+    m = str(mode or "").strip().lower()
+    if m == "direct":
+        return "direct"
+    return "agent"
+
+
 @router.post("/audio/tune", summary="上传音频并调优，返回调优后音频")
 def audio_tune_endpoint(
     file: UploadFile = File(...),
@@ -69,11 +77,12 @@ def audio_tune_endpoint(
 ):
     req_id = str(request_id or uuid.uuid4().hex)
     trc_id = str(trace_id or req_id)
+    resolved_mode = _normalize_mode(mode)
 
     try:
-        return tune_service.run_audio_tune(
+        out = tune_service.run_audio_tune(
             upload_file=file,
-            mode=mode,
+            mode=resolved_mode,
             max_steps=max_steps,
             min_step_ms=min_step_ms,
             prompt=prompt,
@@ -83,12 +92,33 @@ def audio_tune_endpoint(
             trace_id=trc_id,
             logger=logger,
         )
+
+        if not isinstance(out, dict):
+            return build_error(
+                code="audio_tune_invalid_response",
+                message="audio tune service returned non-object response",
+                request_id=req_id,
+                trace_id=trc_id,
+            )
+
+        out.setdefault("mode", resolved_mode)
+        out.setdefault("request_id", req_id)
+        out.setdefault("trace_id", trc_id)
+
+        auto_judge = out.get("auto_judge")
+        if not isinstance(auto_judge, dict):
+            out["auto_judge"] = {"enabled": False, "ok": False}
+        else:
+            auto_judge.setdefault("enabled", False)
+            auto_judge.setdefault("ok", False)
+
+        return out
     except Exception as e:
         logger.exception(
             "audio_tune_failed request_id=%s file=%s mode=%s error=%s",
             req_id,
             getattr(file, "filename", "upload.wav"),
-            mode,
+            resolved_mode,
             e,
         )
         return build_error(

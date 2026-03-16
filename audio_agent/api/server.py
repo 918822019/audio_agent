@@ -7,7 +7,8 @@ from fastapi.staticfiles import StaticFiles
 from audio_agent.api import audio_tune
 from audio_agent.api.tune import llm_adapter
 from audio_agent.api.routes import include_all_routers, include_frontend_router
-from audio_agent.api.state import frontend_directory
+from audio_agent.api.state import frontend_directory, controller
+from audio_agent.api.services import tuning_service
 
 
 app = FastAPI(
@@ -22,6 +23,17 @@ logger = logging.getLogger("audio_agent.api.server")
 
 # 统一路由注册（P0-1: 入口瘦身）
 include_all_routers(app)
+
+# 向后兼容：显式挂载 audio_tune 相关路由（避免历史测试路径失效）
+app.include_router(audio_tune.router)
+app.include_router(audio_tune.decision_router)
+app.include_router(audio_tune.style_router)
+app.include_router(audio_tune.mic_router)
+
+# 向后兼容：为集成测试保留可 monkeypatch 的模块级别名
+_run_virtual_test = tuning_service.run_virtual_test
+_run_mic_test = tuning_service.run_mic_test
+_run_wav_mic_test = tuning_service.run_wav_mic_test
 
 app.add_middleware(
     CORSMiddleware,
