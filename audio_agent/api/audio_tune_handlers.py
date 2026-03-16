@@ -1,0 +1,580 @@
+from __future__ import annotations
+
+import logging
+import time
+import traceback
+import uuid
+from contextlib import contextmanager
+from dataclasses import dataclass
+from typing import Any
+
+from fastapi import UploadFile
+
+from audio_agent.api import events as api_events
+from audio_agent.api.services import tuning_service as tune_service
+from audio_agent.api.services.error_utils import build_error, normalize_error_code
+
+logger = logging.getLogger("audio_agent.api.audio_tune")
+
+
+@dataclass
+class TuneQueryContext:
+    req_id: str
+    trc_id: str
+    requested_mode: str
+    resolved_mode: str
+    llm_enabled: bool
+    prompt_text: str
+    prompt_empty: bool
+    endpoint_started: float
+    io_in: dict[str, Any]
+
+
+class _TraceSession:
+    def __init__(self, request_id: str, trace_id: str, root_span: str):
+        self.request_id = request_id
+        self.trace_id = trace_id
+        self.root_span = root_span
+
+    def emit(
+        self,
+        *,
+        span: str,
+        stage: str,
+        status: str,
+        kind: str = "internal",
+        parent_span: str | None = None,
+        elapsed_ms: float | None = None,
+        fields: dict[str, Any] | None = None,
+        io: dict[str, Any] | None = None,
+    ) -> None:
+        api_events.notify(
+            api_events.build_trace_event(
+                request_id=self.request_id,
+                trace_id=self.trace_id,
+                source="api.audio_tune",
+                span=span,
+                parent_span=parent_span or "",
+                stage=stage,
+                status=status,
+                kind=kind,
+                elapsed_ms=elapsed_ms,
+                fields=fields,
+                io=io,
+                trace={
+                    "root_span": self.root_span,
+                    "depth": 0 if not parent_span else 1,
+                    "component": "api.audio_tune",
+                },
+            )
+        )
+
+
+def _log_info(msg: str, *args: Any, request_id: str | None = None, trace_id: str | None = None):
+    logger.info(msg, *args, extra={"request_id": request_id or "-", "trace_id": trace_id or "-"})
+
+
+def _log_exception(msg: str, *args: Any, request_id: str | None = None, trace_id: str | None = None):
+    logger.exception(msg, *args, extra={"request_id": request_id or "-", "trace_id": trace_id or "-"})
+
+
+@contextmanager
+def _trace_span(
+    request_id: str,
+    trace_id: str,
+    span: str,
+    trace: _TraceSession | None = None,
+    parent_span: str | None = None,
+    kind: str = "internal",
+    io_in: dict[str, Any] | None = None,
+    **fields: Any,
+):
+    started = time.perf_counter()
+    safe_fields = {k: v for k, v in fields.items() if v is not None}
+    _log_info(
+        "trace_start span=%s fields=%s io_in=%s",
+        span,
+        safe_fields,
+        api_events.summarize_for_trace(io_in or {}),
+        request_id=request_id,
+        trace_id=trace_id,
+    )
+    if trace is not None:
+        trace.emit(
+            span=span,
+            stage="start",
+            status="ok",
+            kind=kind,
+            parent_span=parent_span,
+            fields=safe_fields,
+            io={"in": api_events.summarize_for_trace(io_in or {})},
+        )
+    try:
+        yield
+        elapsed_ms = round((time.perf_counter() - started) * 1000.0, 2)
+        _log_info("trace_end span=%s elapsed_ms=%s", span, elapsed_ms, request_id=request_id, trace_id=trace_id)
+        if trace is not None:
+            trace.emit(
+                span=span,
+                stage="end",
+                status="ok",
+                kind=kind,
+                parent_span=parent_span,
+                elapsed_ms=elapsed_ms,
+            )
+    except Exception as e:
+        elapsed_ms = round((time.perf_counter() - started) * 1000.0, 2)
+        _log_exception(
+            "trace_error span=%s elapsed_ms=%s error=%s",
+            span,
+            elapsed_ms,
+            str(e),
+            request_id=request_id,
+            trace_id=trace_id,
+        )
+        if trace is not None:
+            trace.emit(
+                span=span,
+                stage="end",
+                status="error",
+                kind=kind,
+                parent_span=parent_span,
+                elapsed_ms=elapsed_ms,
+                fields={"error": str(e)},
+            )
+        raise
+
+
+def _notify_event(event: dict[str, Any]) -> None:
+    try:
+        api_events.notify(event)
+    except Exception:
+        pass
+
+
+def _noop_notify(_event: dict):
+    return None
+
+
+def _parse_bool(v: Any, default: bool = False) -> bool:
+    if isinstance(v, bool):
+        return v
+    if v is None:
+        return default
+    s = str(v).strip().lower()
+    if s in {"1", "true", "yes", "y", "on"}:
+        return True
+    if s in {"0", "false", "no", "n", "off"}:
+        return False
+    return default
+
+
+def _normalize_mode(_incoming_mode: str | None) -> str:
+    return "agent"
+
+
+def _build_query_context(
+    *,
+    file: UploadFile,
+    mode: str,
+    max_steps: int,
+    min_step_ms: int,
+    prompt: str,
+    use_llm: str,
+    llm_api_key: str,
+    request_id: str,
+    trace_id: str,
+) -> TuneQueryContext:
+    req_id = str(request_id or uuid.uuid4().hex)
+    trc_id = str(trace_id or req_id)
+    requested_mode = str(mode or "agent")
+    resolved_mode = _normalize_mode(mode)
+    llm_enabled = _parse_bool(use_llm, True)
+    prompt_text = str(prompt or "")
+    return TuneQueryContext(
+        req_id=req_id,
+        trc_id=trc_id,
+        requested_mode=requested_mode,
+        resolved_mode=resolved_mode,
+        llm_enabled=llm_enabled,
+        prompt_text=prompt_text,
+        prompt_empty=len(prompt_text.strip()) == 0,
+        endpoint_started=time.perf_counter(),
+        io_in={
+            "endpoint": "/audio/tune",
+            "filename": getattr(file, "filename", "<unknown>"),
+            "mode": mode,
+            "max_steps": max_steps,
+            "min_step_ms": min_step_ms,
+            "prompt_len": len(prompt_text),
+            "prompt_text_preview": prompt_text[:200],
+            "use_llm": use_llm,
+            "llm_api_key_present": bool(str(llm_api_key or "").strip()),
+        },
+    )
+
+
+def _emit_tune_chain_summary(*, req_id: str, trc_id: str, payload: dict[str, Any]) -> None:
+    _notify_event(
+        {
+            "event_type": "tune_chain_summary",
+            "request_id": req_id,
+            "trace_id": trc_id,
+            "source": "api.audio_tune",
+            "payload": payload,
+        }
+    )
+
+
+def _build_tune_success_summary_payload(*, q: TuneQueryContext, out: dict[str, Any]) -> dict[str, Any]:
+    agent_debug = out.get("agent_debug") if isinstance(out.get("agent_debug"), dict) else {}
+    evaluation = out.get("evaluation") if isinstance(out.get("evaluation"), dict) else {}
+    return {
+        "ok": True,
+        "endpoint": "/audio/tune",
+        "requested_mode": q.requested_mode,
+        "resolved_mode": q.resolved_mode,
+        "service_ok": True,
+        "steps": len(out.get("history") or []),
+        "actions": len(out.get("actions") or []),
+        "fit": evaluation.get("fit"),
+        "stop_reason": out.get("stop_reason"),
+        "best_step": out.get("best_step"),
+        "best_score": out.get("best_score"),
+        "llm_invalid_count": agent_debug.get("llm_invalid_count"),
+        "forced_numeric_count": agent_debug.get("forced_numeric_count"),
+        "total_elapsed_ms": round((time.perf_counter() - q.endpoint_started) * 1000.0, 2),
+    }
+
+
+def _build_tune_error_summary_payload(
+    *,
+    q: TuneQueryContext,
+    out: dict[str, Any] | None = None,
+    error: str | None = None,
+) -> dict[str, Any]:
+    payload = {
+        "ok": False,
+        "endpoint": "/audio/tune",
+        "requested_mode": q.requested_mode,
+        "resolved_mode": q.resolved_mode,
+        "service_ok": False,
+        "total_elapsed_ms": round((time.perf_counter() - q.endpoint_started) * 1000.0, 2),
+    }
+    if isinstance(out, dict):
+        err_obj = out.get("error") or {}
+        code = err_obj.get("code") if isinstance(err_obj, dict) else None
+        payload.update(
+            {
+                "error": api_events.summarize_for_trace(err_obj),
+                "error_code": normalize_error_code(code),
+                "steps": len(out.get("history") or []),
+                "actions": len(out.get("actions") or []),
+                "stop_reason": out.get("stop_reason"),
+            }
+        )
+    if error is not None:
+        payload["error"] = error
+        payload["error_code"] = normalize_error_code("audio_tune_failed")
+    return payload
+
+
+def _emit_tune_final_summary_trace(*, trace: _TraceSession, out: dict[str, Any]) -> None:
+    trace.emit(
+        span="audio_tune_endpoint",
+        parent_span="",
+        stage="summary",
+        status="ok",
+        kind="summary",
+        fields={
+            "ok": bool(out.get("ok")),
+            "steps": len(out.get("history") or []),
+            "actions": len(out.get("actions") or []),
+            "mode": out.get("mode"),
+        },
+        io={
+            "out": {
+                "ok": bool(out.get("ok")),
+                "mode": out.get("mode"),
+                "history_len": len(out.get("history") or []),
+                "actions_len": len(out.get("actions") or []),
+                "history_head": api_events.summarize_for_trace((out.get("history") or [])[:3]),
+                "actions_head": api_events.summarize_for_trace((out.get("actions") or [])[:3]),
+                "features": api_events.summarize_for_trace(out.get("features") or {}),
+                "evaluation": api_events.summarize_for_trace(out.get("evaluation") or {}),
+                "tuning_profile": api_events.summarize_for_trace(out.get("tuning_profile") or {}),
+                "auto_judge": api_events.summarize_for_trace(out.get("auto_judge") or {}),
+                "has_audio_base64": isinstance(out.get("audio_base64"), str),
+                "audio_base64_len": len(out.get("audio_base64") or ""),
+            }
+        },
+    )
+
+
+def _run_tune_service(
+    *,
+    q: TuneQueryContext,
+    file: UploadFile,
+    max_steps: int,
+    min_step_ms: int,
+    prompt: str,
+    use_llm: str,
+    llm_api_key: str,
+) -> dict[str, Any]:
+    return tune_service.run_audio_tune(
+        upload_file=file,
+        mode=q.resolved_mode,
+        max_steps=max_steps,
+        min_step_ms=min_step_ms,
+        prompt=prompt,
+        use_llm=use_llm,
+        llm_api_key=llm_api_key,
+        request_id=q.req_id,
+        trace_id=q.trc_id,
+        logger=logger,
+    )
+
+
+def _handle_tune_success(*, q: TuneQueryContext, trace: _TraceSession, out: dict[str, Any]) -> dict[str, Any]:
+    _log_info(
+        "trace_summary endpoint=audio_tune_endpoint ok=%s steps=%s actions=%s output=%s",
+        bool(out.get("ok")),
+        len(out.get("history") or []),
+        len(out.get("actions") or []),
+        api_events.summarize_for_trace(
+            {
+                "mode": out.get("mode"),
+                "request": out.get("request"),
+                "evaluation": out.get("evaluation"),
+                "auto_judge": out.get("auto_judge"),
+                "history_head": (out.get("history") or [])[:2],
+                "actions_head": (out.get("actions") or [])[:2],
+            }
+        ),
+        request_id=q.req_id,
+        trace_id=q.trc_id,
+    )
+    _emit_tune_final_summary_trace(trace=trace, out=out)
+    _emit_tune_chain_summary(
+        req_id=q.req_id,
+        trc_id=q.trc_id,
+        payload=_build_tune_success_summary_payload(q=q, out=out),
+    )
+    return out
+
+
+def _handle_tune_service_error(*, q: TuneQueryContext, trace: _TraceSession, out: dict[str, Any]) -> dict[str, Any]:
+    _log_info(
+        "trace_summary endpoint=audio_tune_endpoint service_failed error=%s",
+        api_events.summarize_for_trace(out.get("error") or {}),
+        request_id=q.req_id,
+        trace_id=q.trc_id,
+    )
+    trace.emit(
+        span="audio_tune_endpoint",
+        parent_span="",
+        stage="summary",
+        status="error",
+        kind="summary",
+        io={"out": api_events.summarize_for_trace(out)},
+    )
+    _emit_tune_chain_summary(
+        req_id=q.req_id,
+        trc_id=q.trc_id,
+        payload=_build_tune_error_summary_payload(q=q, out=out),
+    )
+    return out
+
+
+def _handle_tune_exception(*, q: TuneQueryContext, trace: _TraceSession, err: Exception) -> dict[str, Any]:
+    tb = traceback.format_exc()
+    _log_info("audio_tune_failed_with_traceback\n%s", tb, request_id=q.req_id, trace_id=q.trc_id)
+    trace.emit(
+        span="audio_tune_endpoint",
+        parent_span="",
+        stage="summary",
+        status="error",
+        kind="summary",
+        fields={"error": str(err)},
+        io={"out": {"ok": False, "error": str(err)}},
+    )
+    _emit_tune_chain_summary(
+        req_id=q.req_id,
+        trc_id=q.trc_id,
+        payload=_build_tune_error_summary_payload(q=q, error=str(err)),
+    )
+    return build_error(code="audio_tune_failed", message=str(err), request_id=q.req_id, trace_id=q.trc_id)
+
+
+def handle_audio_tune_endpoint(
+    *,
+    file: UploadFile,
+    mode: str,
+    max_steps: int,
+    min_step_ms: int,
+    prompt: str,
+    use_llm: str,
+    llm_api_key: str,
+    request_id: str,
+    trace_id: str,
+):
+    q = _build_query_context(
+        file=file,
+        mode=mode,
+        max_steps=max_steps,
+        min_step_ms=min_step_ms,
+        prompt=prompt,
+        use_llm=use_llm,
+        llm_api_key=llm_api_key,
+        request_id=request_id,
+        trace_id=trace_id,
+    )
+
+    api_events.set_trace_context(q.req_id, q.trc_id)
+    trace = _TraceSession(q.req_id, q.trc_id, "audio_tune_endpoint")
+
+    with _trace_span(
+        q.req_id,
+        q.trc_id,
+        "audio_tune_endpoint",
+        trace=trace,
+        parent_span="",
+        kind="server",
+        io_in=q.io_in,
+        filename=getattr(file, "filename", "<unknown>"),
+        mode=mode,
+    ):
+        try:
+            with _trace_span(
+                q.req_id,
+                q.trc_id,
+                "service.run_audio_tune",
+                trace=trace,
+                parent_span="audio_tune_endpoint",
+                kind="service_call",
+                io_in={
+                    "requested_mode": q.requested_mode,
+                    "resolved_mode": q.resolved_mode,
+                    "llm_enabled": q.llm_enabled,
+                    "prompt_empty": q.prompt_empty,
+                    "prompt_preview": q.prompt_text[:200],
+                },
+                resolved_mode=q.resolved_mode,
+                llm_enabled=q.llm_enabled,
+            ):
+                out = _run_tune_service(
+                    q=q,
+                    file=file,
+                    max_steps=max_steps,
+                    min_step_ms=min_step_ms,
+                    prompt=prompt,
+                    use_llm=use_llm,
+                    llm_api_key=llm_api_key,
+                )
+
+            if out.get("ok") is False:
+                return _handle_tune_service_error(q=q, trace=trace, out=out)
+
+            return _handle_tune_success(q=q, trace=trace, out=out)
+        except Exception as e:
+            return _handle_tune_exception(q=q, trace=trace, err=e)
+        finally:
+            api_events.clear_trace_context()
+
+
+async def handle_audio_ab_judge_endpoint(
+    *,
+    before_file: UploadFile,
+    after_file: UploadFile,
+    prompt: str,
+    mime_type: str,
+    llm_api_key: str,
+    request_id: str,
+    trace_id: str,
+):
+    req_id = str(request_id or uuid.uuid4().hex)
+    trc_id = str(trace_id or req_id)
+    api_events.set_trace_context(req_id, trc_id)
+    trace = _TraceSession(req_id, trc_id, "audio_ab_judge_endpoint")
+
+    with _trace_span(
+        req_id,
+        trc_id,
+        "audio_ab_judge_endpoint",
+        trace=trace,
+        parent_span="",
+        kind="server",
+        io_in={
+            "endpoint": "/audio/ab_judge",
+            "before_filename": getattr(before_file, "filename", "<unknown>"),
+            "after_filename": getattr(after_file, "filename", "<unknown>"),
+            "prompt_len": len(str(prompt or "")),
+            "prompt_preview": str(prompt or "")[:200],
+            "mime_type": mime_type,
+            "llm_api_key_present": bool(str(llm_api_key or "").strip()),
+        },
+        before_filename=getattr(before_file, "filename", "<unknown>"),
+        after_filename=getattr(after_file, "filename", "<unknown>"),
+    ):
+        before_bytes = await before_file.read()
+        after_bytes = await after_file.read()
+        try:
+            with _trace_span(
+                req_id,
+                trc_id,
+                "service.make_ab_judge_result",
+                trace=trace,
+                parent_span="audio_ab_judge_endpoint",
+                kind="service_call",
+                io_in={
+                    "before_bytes_len": len(before_bytes),
+                    "after_bytes_len": len(after_bytes),
+                    "mime_type": mime_type,
+                    "prompt_len": len(str(prompt or "")),
+                    "prompt_preview": str(prompt or "")[:200],
+                    "llm_api_key_present": bool(str(llm_api_key or "").strip()),
+                },
+            ):
+                out = tune_service.make_ab_judge_result(
+                    prompt=prompt,
+                    before_bytes=before_bytes,
+                    after_bytes=after_bytes,
+                    mime_type=mime_type,
+                    llm_api_key=llm_api_key,
+                    request_id=req_id,
+                    trace_id=trc_id,
+                    notify_fn=_noop_notify,
+                    err_builder=build_error,
+                )
+            trace.emit(
+                span="audio_ab_judge_endpoint",
+                parent_span="",
+                stage="summary",
+                status="ok",
+                kind="summary",
+                io={
+                    "out": {
+                        "ok": bool((out or {}).get("ok")),
+                        "winner": (out or {}).get("winner"),
+                        "confidence": (out or {}).get("confidence"),
+                        "elapsed_ms": (out or {}).get("elapsed_ms"),
+                        "scores": api_events.summarize_for_trace((out or {}).get("scores") or {}),
+                        "reason_preview": str((out or {}).get("reason") or "")[:240],
+                    }
+                },
+            )
+            return out
+        except Exception as e:
+            _log_exception("audio_ab_judge_endpoint_failed", request_id=req_id, trace_id=trc_id)
+            trace.emit(
+                span="audio_ab_judge_endpoint",
+                parent_span="",
+                stage="summary",
+                status="error",
+                kind="summary",
+                fields={"error": str(e)},
+                io={"out": {"ok": False, "error": str(e)}},
+            )
+            return build_error(code="ab_judge_failed", message=str(e), request_id=req_id, trace_id=trc_id)
+        finally:
+            api_events.clear_trace_context()
