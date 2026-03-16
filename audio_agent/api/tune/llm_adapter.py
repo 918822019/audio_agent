@@ -437,7 +437,7 @@ def _build_ab_judge_payloads(
             },
         ],
         "temperature": 0.2,
-        "max_tokens": 800,
+        "max_tokens": 10240,
     }
 
     messages_input_audio = {
@@ -466,7 +466,7 @@ def _build_ab_judge_payloads(
             },
         ],
         "temperature": 0.2,
-        "max_tokens": 800,
+        "max_tokens": 10240,
     }
 
     text_only = {
@@ -476,7 +476,7 @@ def _build_ab_judge_payloads(
             {"role": "user", "content": user_prompt_text_fallback},
         ],
         "temperature": 0.2,
-        "max_tokens": 800,
+        "max_tokens": 10240,
     }
 
     return {
@@ -599,8 +599,8 @@ def _build_llm_parse_prompt_body(model_name: str, prompt: str) -> dict[str, Any]
             },
             {"role": "user", "content": f"Prompt: {prompt}"},
         ],
-        "temperature": 0.2,
-        "max_tokens": 120,
+            "temperature": 0.2,
+                "max_tokens": 10240,
     }
 
 
@@ -998,6 +998,11 @@ def llm_ab_judge_audio_pair(
             raise
 
     msg = f"ab_judge_http_error:{last_http_err or 'unknown_http_error'}"
+    # 如果最后的错误是解析失败（parse_failed），历史上某些调用期望抛出 RuntimeError
+    # 包含 'ab_judge_parse_failed'，为了兼容测试与调用方，我们在此情形下改为抛出 RuntimeError
+    if last_http_err and str(last_http_err).startswith("parse_failed"):
+        raise RuntimeError(f"ab_judge_parse_failed:{last_http_err}")
+
     # 提供结构化异常以便上层更可靠地处理和诊断
     raise AbJudgeError(msg, code="ab_judge_http_error", preview=(last_http_err or None))
 
@@ -1099,7 +1104,7 @@ def llm_step_agent_profile(
     api_url = os.environ.get(
         "LLM_API_URL", "https://api.openai.com/v1/chat/completions"
     )
-    timeout = int(os.environ.get("LLM_TIMEOUT", "15"))
+    timeout = int(os.environ.get("LLM_TIMEOUT", "120"))
     temperature = float(os.environ.get("LLM_TEMPERATURE", "0.2"))
 
     if not api_key:
@@ -1120,7 +1125,7 @@ def llm_step_agent_profile(
         agent_tools=agent_tools,
     )
 
-    max_tokens = int(os.environ.get("LLM_MAX_TOKENS", "1500"))
+    max_tokens = int(os.environ.get("LLM_MAX_TOKENS", "10240"))
     body = {
         "model": model_name,
         "messages": [
