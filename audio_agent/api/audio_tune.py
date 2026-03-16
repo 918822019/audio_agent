@@ -87,6 +87,11 @@ class _TraceSession:
                 "elapsed_ms": payload.get("elapsed_ms"),
                 "io": payload.get("io", {}),
                 "payload": payload,
+                "trace": {
+                    "root_span": self.root_span,
+                    "depth": 0 if not parent_span else 1,
+                    "component": "api.audio_tune",
+                },
             }
         )
 
@@ -114,7 +119,7 @@ def _trace_span(
 ):
     started = time.perf_counter()
     safe_fields = {k: v for k, v in fields.items() if v is not None}
-    _log_info("trace_start span=%s fields=%s", span, safe_fields, request_id=request_id, trace_id=trace_id)
+    _log_info("trace_start span=%s fields=%s io_in=%s", span, safe_fields, api_events.summarize_for_trace(io_in or {}), request_id=request_id, trace_id=trace_id)
     if trace is not None:
         trace.emit(
             span=span,
@@ -395,6 +400,7 @@ def audio_tune_endpoint(
             "max_steps": max_steps,
             "min_step_ms": min_step_ms,
             "prompt_len": len(str(prompt or "")),
+            "prompt_text_preview": str(prompt or "")[:200],
             "use_llm": use_llm,
             "llm_api_key_present": bool(str(llm_api_key or "").strip()),
         },
@@ -419,6 +425,7 @@ def audio_tune_endpoint(
                     "resolved_mode": resolved_mode,
                     "llm_enabled": llm_enabled,
                     "prompt_empty": prompt_empty,
+                    "prompt_preview": prompt_text[:200],
                 },
                 resolved_mode=resolved_mode,
                 llm_enabled=llm_enabled,
@@ -455,10 +462,20 @@ def audio_tune_endpoint(
             request_obj["prompt_empty"] = prompt_empty
 
             _log_info(
-                "trace_summary endpoint=audio_tune_endpoint ok=%s steps=%s actions=%s",
+                "trace_summary endpoint=audio_tune_endpoint ok=%s steps=%s actions=%s output=%s",
                 bool(out.get("ok")),
                 len(out.get("history") or []),
                 len(out.get("actions") or []),
+                api_events.summarize_for_trace(
+                    {
+                        "mode": out.get("mode"),
+                        "request": out.get("request"),
+                        "evaluation": out.get("evaluation"),
+                        "auto_judge": out.get("auto_judge"),
+                        "history_head": (out.get("history") or [])[:2],
+                        "actions_head": (out.get("actions") or [])[:2],
+                    }
+                ),
                 request_id=req_id,
                 trace_id=trc_id,
             )
@@ -480,8 +497,12 @@ def audio_tune_endpoint(
                         "mode": out.get("mode"),
                         "history_len": len(out.get("history") or []),
                         "actions_len": len(out.get("actions") or []),
+                        "history_head": api_events.summarize_for_trace((out.get("history") or [])[:3]),
+                        "actions_head": api_events.summarize_for_trace((out.get("actions") or [])[:3]),
                         "features": api_events.summarize_for_trace(out.get("features") or {}),
                         "evaluation": api_events.summarize_for_trace(out.get("evaluation") or {}),
+                        "tuning_profile": api_events.summarize_for_trace(out.get("tuning_profile") or {}),
+                        "auto_judge": api_events.summarize_for_trace(out.get("auto_judge") or {}),
                         "has_audio_base64": isinstance(out.get("audio_base64"), str),
                         "audio_base64_len": len(out.get("audio_base64") or ""),
                     }
@@ -498,6 +519,7 @@ def audio_tune_endpoint(
                 status="error",
                 kind="summary",
                 fields={"error": str(e)},
+                io={"out": {"ok": False, "error": str(e)}},
             )
             return build_error(code="audio_tune_failed", message=str(e), request_id=req_id, trace_id=trc_id)
         finally:
@@ -532,6 +554,7 @@ async def audio_ab_judge_endpoint(
             "before_filename": getattr(before_file, "filename", "<unknown>"),
             "after_filename": getattr(after_file, "filename", "<unknown>"),
             "prompt_len": len(str(prompt or "")),
+            "prompt_preview": str(prompt or "")[:200],
             "mime_type": mime_type,
             "llm_api_key_present": bool(str(llm_api_key or "").strip()),
         },
@@ -553,6 +576,7 @@ async def audio_ab_judge_endpoint(
                     "after_bytes_len": len(after_bytes),
                     "mime_type": mime_type,
                     "prompt_len": len(str(prompt or "")),
+                    "prompt_preview": str(prompt or "")[:200],
                 },
             ):
                 out = tune_service.make_ab_judge_result(
@@ -578,6 +602,8 @@ async def audio_ab_judge_endpoint(
                         "winner": (out or {}).get("winner"),
                         "confidence": (out or {}).get("confidence"),
                         "elapsed_ms": (out or {}).get("elapsed_ms"),
+                        "scores": api_events.summarize_for_trace((out or {}).get("scores") or {}),
+                        "reason_preview": str((out or {}).get("reason") or "")[:240],
                     }
                 },
             )
@@ -591,6 +617,7 @@ async def audio_ab_judge_endpoint(
                 status="error",
                 kind="summary",
                 fields={"error": str(e)},
+                io={"out": {"ok": False, "error": str(e)}},
             )
             return build_error(
                 code="audio_ab_judge_failed",

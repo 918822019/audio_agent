@@ -15,6 +15,10 @@ _trace_request_id_var: ContextVar[str] = ContextVar("trace_request_id", default=
 _trace_trace_id_var: ContextVar[str] = ContextVar("trace_trace_id", default="")
 _trace_seq_var: ContextVar[int] = ContextVar("trace_seq", default=0)
 
+_TRACE_DEFAULT_MAX_DEPTH = 4
+_TRACE_DEFAULT_MAX_ITEMS = 24
+_TRACE_DEFAULT_MAX_STR = 400
+
 
 def set_trace_context(request_id: str | None, trace_id: str | None) -> None:
     _trace_request_id_var.set(str(request_id or "").strip())
@@ -39,18 +43,32 @@ def clear_trace_context() -> None:
     _trace_seq_var.set(0)
 
 
-def summarize_for_trace(value: Any, *, max_depth: int = 2, max_items: int = 8) -> Any:
+def summarize_for_trace(
+    value: Any,
+    *,
+    max_depth: int = _TRACE_DEFAULT_MAX_DEPTH,
+    max_items: int = _TRACE_DEFAULT_MAX_ITEMS,
+    max_str_len: int = _TRACE_DEFAULT_MAX_STR,
+) -> Any:
     if max_depth <= 0:
         return str(type(value).__name__)
     if value is None or isinstance(value, (bool, int, float)):
         return value
     if isinstance(value, str):
         s = value.strip()
-        return s if len(s) <= 200 else (s[:200] + "…")
+        return s if len(s) <= max_str_len else (s[:max_str_len] + "…")
     if isinstance(value, bytes):
         return {"type": "bytes", "len": len(value)}
     if isinstance(value, (list, tuple)):
-        items = [summarize_for_trace(v, max_depth=max_depth - 1, max_items=max_items) for v in list(value)[:max_items]]
+        items = [
+            summarize_for_trace(
+                v,
+                max_depth=max_depth - 1,
+                max_items=max_items,
+                max_str_len=max_str_len,
+            )
+            for v in list(value)[:max_items]
+        ]
         out: dict[str, Any] = {"type": type(value).__name__, "len": len(value), "items": items}
         if len(value) > max_items:
             out["truncated"] = True
@@ -62,7 +80,12 @@ def summarize_for_trace(value: Any, *, max_depth: int = 2, max_items: int = 8) -
             if idx >= max_items:
                 out["__truncated__"] = True
                 break
-            out[str(k)] = summarize_for_trace(v, max_depth=max_depth - 1, max_items=max_items)
+            out[str(k)] = summarize_for_trace(
+                v,
+                max_depth=max_depth - 1,
+                max_items=max_items,
+                max_str_len=max_str_len,
+            )
             idx += 1
         return out
     return str(value)
@@ -274,7 +297,7 @@ def _notify_via_background_thread(event: Any) -> None:
 def notify(event: Any) -> None:
     normalized = _normalize_event(event)
     logger.info(
-        "trace_event event_type=%s span=%s parent_span=%s stage=%s status=%s kind=%s seq=%s io=%s request_id=%s trace_id=%s",
+        "trace_event event_type=%s span=%s parent_span=%s stage=%s status=%s kind=%s seq=%s elapsed_ms=%s io=%s payload=%s request_id=%s trace_id=%s",
         normalized.get("event_type"),
         normalized.get("span") or "-",
         normalized.get("parent_span") or "-",
@@ -282,7 +305,9 @@ def notify(event: Any) -> None:
         normalized.get("status") or "-",
         normalized.get("kind") or "-",
         normalized.get("seq") if normalized.get("seq") is not None else "-",
+        normalized.get("elapsed_ms"),
         summarize_for_trace(normalized.get("io") or {}),
+        summarize_for_trace(normalized.get("payload") or {}),
         normalized.get("request_id"),
         normalized.get("trace_id"),
         extra={
