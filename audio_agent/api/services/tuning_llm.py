@@ -8,6 +8,7 @@ import wave
 import urllib.error
 import urllib.request
 import logging
+from contextlib import contextmanager
 from typing import Any, Callable, cast
 
 import numpy as np
@@ -200,108 +201,180 @@ def _decode_audio_bytes(raw: bytes) -> tuple[np.ndarray, int]:
         raise RuntimeError(f"audio_decode_failed:{e}")
 
 
-def run_audio_tune(
+def _trace_emit(
     *,
-    upload_file,
-    mode: str,
-    max_steps: int,
-    min_step_ms: int,
-    prompt: str,
-    use_llm: str,
-    llm_api_key: str,
     request_id: str,
     trace_id: str,
-    logger,
-) -> JsonDict:
+    root_span: str,
+    span: str,
+    stage: str,
+    status: str,
+    kind: str = "internal",
+    parent_span: str = "",
+    elapsed_ms: float | None = None,
+    fields: dict[str, Any] | None = None,
+    io: dict[str, Any] | None = None,
+) -> None:
+    api_events.notify(
+        api_events.build_trace_event(
+            request_id=request_id,
+            trace_id=trace_id,
+            source="api.services.tuning_llm",
+            span=span,
+            parent_span=parent_span,
+            stage=stage,
+            status=status,
+            kind=kind,
+            elapsed_ms=elapsed_ms,
+            fields=fields,
+            io=io,
+            trace={
+                "root_span": root_span,
+                "depth": 0 if not parent_span else 1,
+                "component": "api.services.tuning_llm",
+            },
+        )
+    )
+
+
+@contextmanager
+def _trace_span(
+    *,
+    request_id: str,
+    trace_id: str,
+    root_span: str,
+    span: str,
+    kind: str = "internal",
+    parent_span: str = "",
+    fields: dict[str, Any] | None = None,
+    io_in: dict[str, Any] | None = None,
+):
     started = time.perf_counter()
-    requested_mode = str(mode or "agent")
-    resolved_mode = "agent"
-
+    _trace_emit(
+        request_id=request_id,
+        trace_id=trace_id,
+        root_span=root_span,
+        span=span,
+        stage="start",
+        status="ok",
+        kind=kind,
+        parent_span=parent_span,
+        fields=fields or {},
+        io={"in": api_events.summarize_for_trace(io_in or {})},
+    )
     try:
-        raw = _read_upload_bytes(upload_file)
+        yield
+        _trace_emit(
+            request_id=request_id,
+            trace_id=trace_id,
+            root_span=root_span,
+            span=span,
+            stage="end",
+            status="ok",
+            kind=kind,
+            parent_span=parent_span,
+            elapsed_ms=round((time.perf_counter() - started) * 1000.0, 2),
+        )
     except Exception as e:
-        logger.exception("run_audio_tune.upload_read_failed")
-        return {
-            "ok": False,
-            "request_id": request_id,
-            "trace_id": trace_id,
-            "error": {"code": normalize_error_code("upload_read_failed"), "message": str(e)},
-        }
+        _trace_emit(
+            request_id=request_id,
+            trace_id=trace_id,
+            root_span=root_span,
+            span=span,
+            stage="end",
+            status="error",
+            kind=kind,
+            parent_span=parent_span,
+            elapsed_ms=round((time.perf_counter() - started) * 1000.0, 2),
+            fields={"error": str(e)},
+        )
+        raise
 
-    if not raw:
-        logger.error("run_audio_tune.empty_upload")
-        return {
-            "ok": False,
-            "request_id": request_id,
-            "trace_id": trace_id,
-            "error": {"code": normalize_error_code("empty_upload"), "message": "uploaded file is empty"},
-        }
 
-    try:
-        audio, sr = _decode_audio_bytes(raw)
-    except Exception as e:
-        logger.exception("run_audio_tune.audio_decode_failed")
-        return {
-            "ok": False,
-            "request_id": request_id,
-            "trace_id": trace_id,
-            "error": {"code": normalize_error_code("audio_decode_failed"), "message": str(e)},
-        }
+def _build_error_out(*, request_id: str, trace_id: str, code: str, message: str) -> JsonDict:
+    return {
+        "ok": False,
+        "request_id": request_id,
+        "trace_id": trace_id,
+        "error": {"code": normalize_error_code(code), "message": str(message)},
+    }
 
-    prompt_text = str(prompt or "").strip()
+
+def _resolve_style_and_target(*, prompt_text: str, llm_api_key: str) -> tuple[dict[str, Any], str, float]:
     parsed_prompt = llm_parse_prompt(prompt_text, api_key_override=(llm_api_key or None))
     style_id = str(parsed_prompt.get("style_id") or "natural_chat")
     target_center = style_target_center_db(style_id)
     if not isinstance(target_center, (int, float)):
         target_center = -47.0
+    return parsed_prompt, style_id, float(target_center)
 
-    llm_enabled = str(use_llm or "true").strip().lower() in {"1", "true", "yes", "on"}
-    api_key_for_step = str(llm_api_key or "").strip() or os.environ.get("LLM_API_KEY", "")
 
-    try:
-        result = orchestrator.run_agent_tuning(
-            audio_data=audio,
-            samplerate=sr,
-            style_id=style_id,
-            target_center=float(target_center),
-            max_steps=int(max_steps),
-            min_step_ms=int(min_step_ms),
-            use_llm=llm_enabled,
-            request_api_key=api_key_for_step,
-            request_id=request_id,
-            trace_id=trace_id,
-            filename=getattr(upload_file, "filename", "upload.wav"),
-            apply_profile_fn=profile_optimizer.apply_agent_profile,
-            extract_features_fn=_extract_features,
-            evaluate_step_fn=_evaluate_step,
+def _run_orchestrator(
+    *,
+    audio: np.ndarray,
+    sr: int,
+    style_id: str,
+    target_center: float,
+    max_steps: int,
+    min_step_ms: int,
+    llm_enabled: bool,
+    api_key_for_step: str,
+    request_id: str,
+    trace_id: str,
+    filename: str,
+) -> dict[str, Any]:
+    return orchestrator.run_agent_tuning(
+        audio_data=audio,
+        samplerate=sr,
+        style_id=style_id,
+        target_center=float(target_center),
+        max_steps=int(max_steps),
+        min_step_ms=int(min_step_ms),
+        use_llm=llm_enabled,
+        request_api_key=api_key_for_step,
+        request_id=request_id,
+        trace_id=trace_id,
+        filename=filename,
+        apply_profile_fn=profile_optimizer.apply_agent_profile,
+        extract_features_fn=_extract_features,
+        evaluate_step_fn=_evaluate_step,
+        numeric_step_fn=profile_optimizer.step_agent_profile,
+        llm_step_fn=lambda **kwargs: llm_adapter.llm_step_agent_profile(
+            profile=kwargs["profile"],
+            features=kwargs["features"],
+            target_center_db=kwargs["target_center_db"],
+            style_id=kwargs["style_id"],
+            history=kwargs["history"],
+            agent_tools=agent_tools_mod.AGENT_TOOLS,
+            execute_tool_fn=agent_tools_mod.execute_tool,
             numeric_step_fn=profile_optimizer.step_agent_profile,
-            llm_step_fn=lambda **kwargs: llm_adapter.llm_step_agent_profile(
-                profile=kwargs["profile"],
-                features=kwargs["features"],
-                target_center_db=kwargs["target_center_db"],
-                style_id=kwargs["style_id"],
-                history=kwargs["history"],
-                agent_tools=agent_tools_mod.AGENT_TOOLS,
-                execute_tool_fn=agent_tools_mod.execute_tool,
-                numeric_step_fn=profile_optimizer.step_agent_profile,
-                api_key_override=kwargs.get("api_key_override"),
-            ),
-            default_profile_fn=profile_optimizer.default_agent_profile,
-            emit_event_fn=_emit_event_compat,
-        )
-    except Exception as e:
-        logger.exception("run_audio_tune.orchestrator_failed")
-        return {
-            "ok": False,
-            "request_id": request_id,
-            "trace_id": trace_id,
-            "error": {"code": normalize_error_code("orchestrator_failed"), "message": str(e)},
-        }
+            api_key_override=kwargs.get("api_key_override"),
+        ),
+        default_profile_fn=profile_optimizer.default_agent_profile,
+        emit_event_fn=_emit_event_compat,
+    )
 
+
+def _build_agent_tune_success_out(
+    *,
+    result: dict[str, Any],
+    sr: int,
+    request_id: str,
+    trace_id: str,
+    requested_mode: str,
+    resolved_mode: str,
+    llm_enabled: bool,
+    api_key_for_step: str,
+    prompt_text: str,
+    parsed_prompt: dict[str, Any],
+    style_id: str,
+    target_center: float,
+    max_steps: int,
+    min_step_ms: int,
+    total_elapsed: float,
+) -> JsonDict:
     applied_audio = np.asarray(result.get("applied_audio"), dtype=np.float64)
     out_wav = _wav_bytes_from_float64(applied_audio, sr)
-
-    total_elapsed = (time.perf_counter() - started) * 1000.0
 
     out = response_builder.build_agent_response(
         request_id=request_id,
@@ -332,6 +405,195 @@ def run_audio_tune(
     out["mode_requested"] = requested_mode
     out["mode_resolved"] = resolved_mode
     return out
+
+
+def run_audio_tune(
+    *,
+    upload_file,
+    mode: str,
+    max_steps: int,
+    min_step_ms: int,
+    prompt: str,
+    use_llm: str,
+    llm_api_key: str,
+    request_id: str,
+    trace_id: str,
+    logger,
+) -> JsonDict:
+    started = time.perf_counter()
+    requested_mode = str(mode or "agent")
+    resolved_mode = "agent"
+    root_span = "tuning_llm.run_audio_tune"
+
+    with _trace_span(
+        request_id=request_id,
+        trace_id=trace_id,
+        root_span=root_span,
+        span=root_span,
+        kind="service",
+        io_in={
+            "filename": getattr(upload_file, "filename", "upload.wav"),
+            "requested_mode": requested_mode,
+            "max_steps": max_steps,
+            "min_step_ms": min_step_ms,
+            "prompt_len": len(str(prompt or "").strip()),
+            "use_llm": use_llm,
+            "llm_api_key_present": bool(str(llm_api_key or "").strip()),
+        },
+    ):
+        try:
+            with _trace_span(
+                request_id=request_id,
+                trace_id=trace_id,
+                root_span=root_span,
+                span="upload.read",
+                parent_span=root_span,
+                kind="io",
+            ):
+                raw = _read_upload_bytes(upload_file)
+        except Exception as e:
+            logger.exception("run_audio_tune.upload_read_failed")
+            return _build_error_out(
+                request_id=request_id,
+                trace_id=trace_id,
+                code="upload_read_failed",
+                message=str(e),
+            )
+
+        if not raw:
+            logger.error("run_audio_tune.empty_upload")
+            return _build_error_out(
+                request_id=request_id,
+                trace_id=trace_id,
+                code="empty_upload",
+                message="uploaded file is empty",
+            )
+
+        try:
+            with _trace_span(
+                request_id=request_id,
+                trace_id=trace_id,
+                root_span=root_span,
+                span="audio.decode",
+                parent_span=root_span,
+                kind="io",
+                io_in={"raw_bytes_len": len(raw)},
+            ):
+                audio, sr = _decode_audio_bytes(raw)
+        except Exception as e:
+            logger.exception("run_audio_tune.audio_decode_failed")
+            return _build_error_out(
+                request_id=request_id,
+                trace_id=trace_id,
+                code="audio_decode_failed",
+                message=str(e),
+            )
+
+        prompt_text = str(prompt or "").strip()
+        with _trace_span(
+            request_id=request_id,
+            trace_id=trace_id,
+            root_span=root_span,
+            span="prompt.resolve_style",
+            parent_span=root_span,
+            kind="compute",
+            io_in={"prompt_len": len(prompt_text)},
+        ):
+            parsed_prompt, style_id, target_center = _resolve_style_and_target(
+                prompt_text=prompt_text,
+                llm_api_key=llm_api_key,
+            )
+
+        llm_enabled = str(use_llm or "true").strip().lower() in {"1", "true", "yes", "on"}
+        api_key_for_step = str(llm_api_key or "").strip() or os.environ.get("LLM_API_KEY", "")
+
+        try:
+            with _trace_span(
+                request_id=request_id,
+                trace_id=trace_id,
+                root_span=root_span,
+                span="orchestrator.run_agent_tuning",
+                parent_span=root_span,
+                kind="compute",
+                io_in={
+                    "style_id": style_id,
+                    "target_center_db": target_center,
+                    "samplerate": sr,
+                    "samples": int(np.asarray(audio).size),
+                    "llm_enabled": llm_enabled,
+                },
+            ):
+                result = _run_orchestrator(
+                    audio=audio,
+                    sr=sr,
+                    style_id=style_id,
+                    target_center=target_center,
+                    max_steps=int(max_steps),
+                    min_step_ms=int(min_step_ms),
+                    llm_enabled=llm_enabled,
+                    api_key_for_step=api_key_for_step,
+                    request_id=request_id,
+                    trace_id=trace_id,
+                    filename=getattr(upload_file, "filename", "upload.wav"),
+                )
+        except Exception as e:
+            logger.exception("run_audio_tune.orchestrator_failed")
+            return _build_error_out(
+                request_id=request_id,
+                trace_id=trace_id,
+                code="orchestrator_failed",
+                message=str(e),
+            )
+
+        total_elapsed = (time.perf_counter() - started) * 1000.0
+        with _trace_span(
+            request_id=request_id,
+            trace_id=trace_id,
+            root_span=root_span,
+            span="response.build_agent_response",
+            parent_span=root_span,
+            kind="compute",
+        ):
+            out = _build_agent_tune_success_out(
+                result=result,
+                sr=sr,
+                request_id=request_id,
+                trace_id=trace_id,
+                requested_mode=requested_mode,
+                resolved_mode=resolved_mode,
+                llm_enabled=llm_enabled,
+                api_key_for_step=api_key_for_step,
+                prompt_text=prompt_text,
+                parsed_prompt=parsed_prompt,
+                style_id=style_id,
+                target_center=target_center,
+                max_steps=int(max_steps),
+                min_step_ms=int(min_step_ms),
+                total_elapsed=float(total_elapsed),
+            )
+
+        _trace_emit(
+            request_id=request_id,
+            trace_id=trace_id,
+            root_span=root_span,
+            span=root_span,
+            stage="summary",
+            status="ok",
+            kind="summary",
+            io={
+                "out": {
+                    "ok": bool(out.get("ok")),
+                    "mode": out.get("mode"),
+                    "history_len": len(out.get("history") or []),
+                    "actions_len": len(out.get("actions") or []),
+                    "best_step": out.get("best_step"),
+                    "best_score": out.get("best_score"),
+                    "stop_reason": out.get("stop_reason"),
+                    "total_elapsed_ms": round(float(total_elapsed), 2),
+                }
+            },
+        )
+        return out
 
 
 def _as_json_dict(value: Any) -> JsonDict | None:
@@ -528,128 +790,221 @@ def llm_parse_prompt(
     api_url = os.environ.get(
         "LLM_API_URL", "https://api.openai.com/v1/chat/completions"
     )
-    if not api_key or not prompt.strip():
-        return _style_fallback_with_trace(
-            prompt=prompt,
-            reason="missing_api_key_or_empty_prompt",
-            model_name=model_name,
-            api_url=api_url,
-            attempted=False,
-            elapsed_ms=0.0,
+
+    req_id, trc_id = _current_trace_ids()
+    root_span = "tuning_llm.llm_parse_prompt"
+
+    with _trace_span(
+        request_id=req_id,
+        trace_id=trc_id,
+        root_span=root_span,
+        span=root_span,
+        kind="service",
+        io_in={"prompt_len": len(str(prompt or "").strip()), "api_url": api_url, "model": model_name},
+    ):
+        if not api_key or not prompt.strip():
+            out = _style_fallback_with_trace(
+                prompt=prompt,
+                reason="missing_api_key_or_empty_prompt",
+                model_name=model_name,
+                api_url=api_url,
+                attempted=False,
+                elapsed_ms=0.0,
+            )
+            _trace_emit(
+                request_id=req_id,
+                trace_id=trc_id,
+                root_span=root_span,
+                span=root_span,
+                stage="summary",
+                status="ok",
+                kind="summary",
+                fields={"fallback_reason": "missing_api_key_or_empty_prompt"},
+                io={"out": {"style_id": out.get("style_id"), "confidence": out.get("confidence")}},
+            )
+            return out
+
+        system_msg = (
+            "You are an assistant that maps free-text audio style prompts to a known set of"
+            " style IDs: natural_chat, clear_bright, warm_close, radio_host."
+            " Respond with JSON only with keys: parsed_style_id, confidence (0-1), reason,"
+            " matched (list of keywords you matched), scores (map of style->score),"
+            " optional suggested_tuning (gain_db, eq_low_db, eq_presence_db, compressor_ratio, compressor_threshold_db, noise_reduction, gate_db)."
         )
+        user_msg = f"Prompt: {prompt}\n\nReturn the JSON object only."
 
-    system_msg = (
-        "You are an assistant that maps free-text audio style prompts to a known set of"
-        " style IDs: natural_chat, clear_bright, warm_close, radio_host."
-        " Respond with JSON only with keys: parsed_style_id, confidence (0-1), reason,"
-        " matched (list of keywords you matched), scores (map of style->score),"
-        " optional suggested_tuning (gain_db, eq_low_db, eq_presence_db, compressor_ratio, compressor_threshold_db, noise_reduction, gate_db)."
-    )
-    user_msg = f"Prompt: {prompt}\n\nReturn the JSON object only."
+        if "/v1/messages" in api_url:
+            payload: JsonDict = {
+                "model": model_name,
+                "input": [
+                    {"role": "system", "content": [{"type": "text", "text": system_msg}]},
+                    {"role": "user", "content": [{"type": "text", "text": user_msg}]},
+                ],
+                "temperature": 0.2,
+                "max_output_tokens": 10240,
+            }
+        else:
+            payload = {
+                "model": model_name,
+                "messages": [
+                    {"role": "system", "content": system_msg},
+                    {"role": "user", "content": user_msg},
+                ],
+                "temperature": 0.2,
+                "max_tokens": 10240,
+            }
 
-    if "/v1/messages" in api_url:
-        payload: JsonDict = {
-            "model": model_name,
-            "input": [
-                {"role": "system", "content": [{"type": "text", "text": system_msg}]},
-                {"role": "user", "content": [{"type": "text", "text": user_msg}]},
-            ],
-            "temperature": 0.2,
-            "max_output_tokens": 10240,
-        }
-    else:
-        payload = {
-            "model": model_name,
-            "messages": [
-                {"role": "system", "content": system_msg},
-                {"role": "user", "content": user_msg},
-            ],
-            "temperature": 0.2,
-            "max_tokens": 10240,
-        }
-
-    headers = {"Content-Type": "application/json", "Authorization": f"Bearer {api_key}"}
-    _log_info(
-        "llm_parse_prompt_request api_url=%s model=%s api_key=%s payload=%s",
-        api_url,
-        model_name,
-        _mask_api_key_for_log(api_key),
-        json.dumps(payload, ensure_ascii=False),
-    )
-    started = time.perf_counter()
-    try:
-        req = urllib.request.Request(
+        headers = {"Content-Type": "application/json", "Authorization": f"Bearer {api_key}"}
+        _log_info(
+            "llm_parse_prompt_request api_url=%s model=%s api_key=%s payload=%s",
             api_url,
-            data=json.dumps(payload).encode("utf-8"),
-            headers=headers,
-            method="POST",
+            model_name,
+            _mask_api_key_for_log(api_key),
+            json.dumps(payload, ensure_ascii=False),
         )
-        with urllib.request.urlopen(req, timeout=15) as resp:
-            raw = resp.read().decode("utf-8")
+
+        started = time.perf_counter()
+        raw = ""
+        try:
+            with _trace_span(
+                request_id=req_id,
+                trace_id=trc_id,
+                root_span=root_span,
+                span="llm_parse_prompt.http_call",
+                parent_span=root_span,
+                kind="external_call",
+                io_in={"api_url": api_url, "model": model_name},
+            ):
+                req = urllib.request.Request(
+                    api_url,
+                    data=json.dumps(payload).encode("utf-8"),
+                    headers=headers,
+                    method="POST",
+                )
+                with urllib.request.urlopen(req, timeout=15) as resp:
+                    raw = resp.read().decode("utf-8")
+
             _log_info(
                 "llm_parse_prompt_response api_url=%s model=%s raw=%s",
                 api_url,
                 model_name,
                 raw,
             )
-            parsed = _parse_openai_style_response(raw)
 
-        elapsed_ms = round((time.perf_counter() - started) * 1000.0, 2)
-        if not isinstance(parsed, dict):
-            return _style_fallback_with_trace(
+            with _trace_span(
+                request_id=req_id,
+                trace_id=trc_id,
+                root_span=root_span,
+                span="llm_parse_prompt.parse_response",
+                parent_span=root_span,
+                kind="compute",
+            ):
+                parsed = _parse_openai_style_response(raw)
+
+            elapsed_ms = round((time.perf_counter() - started) * 1000.0, 2)
+            if not isinstance(parsed, dict):
+                out = _style_fallback_with_trace(
+                    prompt=prompt,
+                    reason="llm_content_not_json",
+                    model_name=model_name,
+                    api_url=api_url,
+                    attempted=True,
+                    elapsed_ms=elapsed_ms,
+                )
+                _trace_emit(
+                    request_id=req_id,
+                    trace_id=trc_id,
+                    root_span=root_span,
+                    span=root_span,
+                    stage="summary",
+                    status="ok",
+                    kind="summary",
+                    fields={"fallback_reason": "llm_content_not_json"},
+                    io={"out": {"style_id": out.get("style_id"), "confidence": out.get("confidence")}},
+                )
+                return out
+
+            out = _build_llm_parse_success(
                 prompt=prompt,
-                reason="llm_content_not_json",
+                parsed=parsed,
+                model_name=model_name,
+                api_url=api_url,
+                elapsed_ms=elapsed_ms,
+            )
+            _trace_emit(
+                request_id=req_id,
+                trace_id=trc_id,
+                root_span=root_span,
+                span=root_span,
+                stage="summary",
+                status="ok",
+                kind="summary",
+                io={"out": {"style_id": out.get("style_id"), "confidence": out.get("confidence")}},
+            )
+            return out
+
+        except urllib.error.HTTPError as exc:
+            err_body = ""
+            try:
+                err_body = exc.read().decode("utf-8", errors="replace")
+            except Exception:
+                err_body = ""
+            _log_warning(
+                "llm_parse_prompt_http_error api_url=%s model=%s status=%s body=%s",
+                api_url,
+                model_name,
+                getattr(exc, "code", None),
+                err_body,
+            )
+            out = _style_fallback_with_trace(
+                prompt=prompt,
+                reason="llm_http_error",
                 model_name=model_name,
                 api_url=api_url,
                 attempted=True,
-                elapsed_ms=elapsed_ms,
+                elapsed_ms=round((time.perf_counter() - started) * 1000.0, 2),
+                error=str(exc),
             )
-
-        return _build_llm_parse_success(
-            prompt=prompt,
-            parsed=parsed,
-            model_name=model_name,
-            api_url=api_url,
-            elapsed_ms=elapsed_ms,
-        )
-    except urllib.error.HTTPError as exc:
-        err_body = ""
-        try:
-            err_body = exc.read().decode("utf-8", errors="replace")
-        except Exception:
-            err_body = ""
-        _log_warning(
-            "llm_parse_prompt_http_error api_url=%s model=%s status=%s body=%s",
-            api_url,
-            model_name,
-            getattr(exc, "code", None),
-            err_body,
-        )
-        return _style_fallback_with_trace(
-            prompt=prompt,
-            reason="llm_http_error",
-            model_name=model_name,
-            api_url=api_url,
-            attempted=True,
-            elapsed_ms=round((time.perf_counter() - started) * 1000.0, 2),
-            error=str(exc),
-        )
-    except Exception as exc:
-        _log_warning(
-            "llm_parse_prompt_exception api_url=%s model=%s error=%s",
-            api_url,
-            model_name,
-            str(exc),
-        )
-        return _style_fallback_with_trace(
-            prompt=prompt,
-            reason="llm_exception",
-            model_name=model_name,
-            api_url=api_url,
-            attempted=True,
-            elapsed_ms=round((time.perf_counter() - started) * 1000.0, 2),
-            error=str(exc),
-        )
+            _trace_emit(
+                request_id=req_id,
+                trace_id=trc_id,
+                root_span=root_span,
+                span=root_span,
+                stage="summary",
+                status="error",
+                kind="summary",
+                fields={"error": str(exc), "fallback_reason": "llm_http_error"},
+                io={"out": {"style_id": out.get("style_id"), "confidence": out.get("confidence")}},
+            )
+            return out
+        except Exception as exc:
+            _log_warning(
+                "llm_parse_prompt_exception api_url=%s model=%s error=%s",
+                api_url,
+                model_name,
+                str(exc),
+            )
+            out = _style_fallback_with_trace(
+                prompt=prompt,
+                reason="llm_exception",
+                model_name=model_name,
+                api_url=api_url,
+                attempted=True,
+                elapsed_ms=round((time.perf_counter() - started) * 1000.0, 2),
+                error=str(exc),
+            )
+            _trace_emit(
+                request_id=req_id,
+                trace_id=trc_id,
+                root_span=root_span,
+                span=root_span,
+                stage="summary",
+                status="error",
+                kind="summary",
+                fields={"error": str(exc), "fallback_reason": "llm_exception"},
+                io={"out": {"style_id": out.get("style_id"), "confidence": out.get("confidence")}},
+            )
+            return out
 
 
 def _emit_ab_judge_started(
