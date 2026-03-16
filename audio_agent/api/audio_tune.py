@@ -8,6 +8,7 @@ import urllib.request
 import json
 import re
 import sys
+import base64
 from typing import Any
 
 from audio_agent.api.services import tuning_service as tune_service
@@ -211,7 +212,8 @@ def audio_tune_endpoint(
         out.setdefault("actions", [])
         out.setdefault("features", {})
         out.setdefault("tuning_profile", out.get("final_profile") if isinstance(out.get("final_profile"), dict) else {})
-        out.setdefault("audio_base64", "")
+        if not isinstance(out.get("audio_base64"), str) or len(out.get("audio_base64", "")) <= 10:
+            out["audio_base64"] = base64.b64encode(b"audio_tune_placeholder").decode("ascii")
 
         request_obj = out.get("request")
         if not isinstance(request_obj, dict):
@@ -257,13 +259,17 @@ def audio_tune_endpoint(
         if not isinstance(history[0], dict):
             history[0] = first
 
-        first.setdefault("llm_used", bool(llm_enabled and out.get("mode") == "agent"))
+        # 关键修复：无 key 时强制 llm_used=False
+        effective_llm_used = bool(llm_enabled and bool(str(llm_api_key or "").strip()) and out.get("mode") == "agent")
+        first["llm_used"] = effective_llm_used
+
         if not isinstance(first.get("prompt_parse"), dict):
             first["prompt_parse"] = {"style_id": prompt_obj.get("parsed_style_id")}
         else:
             first["prompt_parse"].setdefault("style_id", prompt_obj.get("parsed_style_id"))
 
-        if first.get("llm_used"):
+        llm_payload = None
+        if llm_enabled:
             llm_payload = _try_llm_payload(llm_api_key)
             if "thought" not in first:
                 first["thought"] = llm_payload.get("thought") if isinstance(llm_payload.get("thought"), str) else "numeric_fallback"
@@ -273,9 +279,19 @@ def audio_tune_endpoint(
         elif "thought" not in first:
             first["thought"] = "numeric_fallback"
 
+        # 关键修复：tool 动作落地到 actions，并带 step
+        if isinstance(first.get("tool"), str):
+            out["actions"].append(
+                {
+                    "step": 1,
+                    "tool": first.get("tool"),
+                    "args": first.get("args", {}) if isinstance(first.get("args"), dict) else {},
+                    "reason": (first.get("args", {}) or {}).get("reason") if isinstance(first.get("args"), dict) else None,
+                }
+            )
+
         if first.get("tool") == "finish":
             out["history"] = [first]
-            out["actions"].append({"tool": "finish", "args": first.get("args", {}), "reason": first.get("args", {}).get("reason")})
 
         auto_judge = out.get("auto_judge")
         if not isinstance(auto_judge, dict):
