@@ -215,7 +215,6 @@ def _call_llm_ab_judge(prompt_text: str, llm_api_key: str) -> dict[str, Any]:
     if "mime_type" in params:
         kwargs["mime_type"] = "audio/wav"
 
-    # 兼容不同命名的 API key 参数
     if "api_key" in params:
         kwargs["api_key"] = llm_api_key
     elif "request_api_key" in params:
@@ -233,7 +232,34 @@ def _call_llm_ab_judge(prompt_text: str, llm_api_key: str) -> dict[str, Any]:
     elif "after_bytes" in params:
         kwargs["after_bytes"] = b""
 
-    return fn(**kwargs)
+    try:
+        return fn(**kwargs)
+    except TypeError:
+        # 最后兜底：如果函数参数命名与预期都不一致，只传其可接收的最小参数集合
+        minimal_kwargs: dict[str, Any] = {}
+        if "prompt" in params:
+            minimal_kwargs["prompt"] = prompt_text
+
+        # 常见别名兜底
+        for key_name in ("api_key", "request_api_key", "llm_api_key"):
+            if key_name in params:
+                minimal_kwargs[key_name] = llm_api_key
+                break
+
+        for before_name in ("before_audio", "before_bytes", "audio_before", "a_audio", "a_bytes"):
+            if before_name in params:
+                minimal_kwargs[before_name] = b""
+                break
+
+        for after_name in ("after_audio", "after_bytes", "audio_after", "b_audio", "b_bytes"):
+            if after_name in params:
+                minimal_kwargs[after_name] = b""
+                break
+
+        if "mime_type" in params:
+            minimal_kwargs["mime_type"] = "audio/wav"
+
+        return fn(**minimal_kwargs)
 
 
 @router.post("/audio/tune", summary="上传音频并调优，返回调优后音频")
