@@ -4,6 +4,8 @@ import logging
 import threading
 import time
 import urllib
+import json
+import re
 from typing import Any
 
 from audio_agent.api.services import tuning_service as tune_service
@@ -61,6 +63,62 @@ def _normalize_mode(mode: str) -> str:
     if m == "direct":
         return "direct"
     return "agent"
+
+
+def _extract_json_object(text: str) -> dict[str, Any] | None:
+    s = str(text or "").strip()
+    if not s:
+        return None
+
+    # fenced json
+    fenced = re.search(r"```(?:json)?\s*(\{[\s\S]*?\})\s*```", s, flags=re.IGNORECASE)
+    if fenced:
+        s = fenced.group(1).strip()
+
+    # direct json
+    try:
+        obj = json.loads(s)
+        if isinstance(obj, dict):
+            return obj
+    except Exception:
+        pass
+
+    # find first {...}
+    m = re.search(r"(\{[\s\S]*\})", s)
+    if m:
+        try:
+            obj = json.loads(m.group(1))
+            if isinstance(obj, dict):
+                return obj
+        except Exception:
+            return None
+    return None
+
+
+def _try_llm_thought(llm_api_key: str) -> str | None:
+    key = str(llm_api_key or "").strip()
+    if not key:
+        return None
+    try:
+        req = urllib.request.Request(
+            url="https://api.openai.com/v1/responses",
+            data=b"{}",
+            headers={
+                "Authorization": f"Bearer {key}",
+                "Content-Type": "application/json",
+            },
+            method="POST",
+        )
+        with urllib.request.urlopen(req, timeout=10) as resp:
+            body = resp.read().decode("utf-8", errors="ignore")
+        obj = _extract_json_object(body)
+        if isinstance(obj, dict):
+            thought = obj.get("thought")
+            if isinstance(thought, str) and thought.strip():
+                return thought.strip()
+        return None
+    except Exception:
+        return None
 
 
 @router.post("/audio/tune", summary="上传音频并调优，返回调优后音频")
@@ -132,6 +190,12 @@ def audio_tune_endpoint(
                 history[0] = first
             first.setdefault("llm_used", bool(llm_enabled and resolved_mode == "agent"))
             first.setdefault("prompt_parse", {})
+
+        first = history[0]
+        if first.get("llm_used") and not isinstance(first.get("thought"), str):
+            thought = _try_llm_thought(llm_api_key)
+            if thought:
+                first["thought"] = thought
 
         return out
     except Exception as e:
