@@ -7,23 +7,31 @@
   <link rel="stylesheet" href="/static/styles.css?v=2">
 </head>
 <body class="landing-body">
-  <div class="landing-center">
-    <h1>Audio Agent 控制台</h1>
-    <p>选择平台：开发者用于调试与完整控制，使用者用于简洁运行时监控。</p>
-    <div class="cards">
-      <div class="card">
-        <h3>开发者平台</h3>
-        <p>完整调试、动作历史、能力与详细测试</p>
-        <a class="button" href="/static/developer.html">打开开发者平台</a>
-      </div>
-      <div class="card">
-        <h3>使用者平台</h3>
-        <p>简洁界面，仅展示雷达、快速 Prompt 与实时控制</p>
-        <a class="button" href="/static/user.html">打开使用者平台</a>
-      </div>
-    </div>
+  <main class="landing-center" role="main" aria-labelledby="landing-title">
+    <header>
+      <h1 id="landing-title">Audio Agent 控制台</h1>
+      <p>选择平台：开发者用于调试与完整控制，使用者用于简洁运行时监控。</p>
+    </header>
 
-    <p class="landing-note">说明：您也可以直接访问 <code>/static/developer.html</code> 或 <code>/static/user.html</code></p>
-  </div>
+    <section class="cards" aria-label="平台选择">
+      <article class="card" aria-labelledby="dev-title">
+        <h2 id="dev-title">开发者平台</h2>
+        <p>完整调试、动作历史、能力与详细测试</p>
+        <a class="button" href="/static/developer.html" aria-label="打开开发者平台页面">打开开发者平台</a>
+      </article>
+
+      <article class="card" aria-labelledby="user-title">
+        <h2 id="user-title">使用者平台</h2>
+        <p>简洁界面，仅展示雷达、快速 Prompt 与实时控制</p>
+        <a class="button" href="/static/user.html" aria-label="打开使用者平台页面">打开使用者平台</a>
+      </article>
+    </section>
+
+    <footer>
+      <p class="landing-note">
+        说明：您也可以直接访问 <code>/static/developer.html</code> 或 <code>/static/user.html</code>
+      </p>
+    </footer>
+  </main>
 </body>
 </html>
