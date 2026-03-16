@@ -25,8 +25,16 @@
 
 - `zero_crossing_rate`：过零率统计（均值/方差/中位数）
 - `spectral_shape_features`：谱质心、谱带宽、谱滚降、谱平坦度
+- `spectral_flux`：帧间频谱变化速率（时变程度）
+- `harmonic_ratio`：谐波占比与近似 HNR（dB）
+- `autocorr_pitch_confidence`：基于自相关的音高置信度统计
+- `clipping_ratio`：削波样本占比
+- `dc_offset`：直流偏置
+- `envelope_attack_release`：包络攻击/释放速度统计
+- `dynamic_range_percentile_db`：分位动态范围（P95-P5）
+- `spectral_contrast`：简化谱对比度（子带峰谷差）
 - `crest_factor_db`：峰值因子（dB）
 - `short_time_energy_stats`：短时能量统计（均值/方差/分位数）
 - `silence_ratio`：静音占比（低于阈值 dBFS 的帧比例）
 - `rms_fluctuation_db`：RMS 时变波动（dB 标准差）
-- `extract_features`：统一聚合特征接口，返回扁平 `Dict[str, float]`
+- `extract_features`：统一聚合特征接口，返回扁平 `Dict[str, float]`（自动并入上述特征）

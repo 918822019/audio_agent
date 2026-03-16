@@ -6,6 +6,14 @@ from audio_agent.analysis import (
     estimate_noise_rms,
     zero_crossing_rate,
     spectral_shape_features,
+    spectral_flux,
+    harmonic_ratio,
+    autocorr_pitch_confidence,
+    clipping_ratio,
+    dc_offset,
+    envelope_attack_release,
+    dynamic_range_percentile_db,
+    spectral_contrast,
     crest_factor_db,
     short_time_energy_stats,
     silence_ratio,
@@ -32,14 +40,12 @@ def test_snr_with_explicit_noise():
 
 def test_snr_estimate_noise_from_quiet_frames():
     t = np.arange(0, 2.0, 1.0 / FS)
-    # first second: near-silence noise; second second: sine tone
     rng = np.random.RandomState(1)
     quiet = 0.01 * rng.randn(FS)
     tone = 0.5 * np.sin(2 * np.pi * 440.0 * np.arange(0, 1.0, 1.0 / FS))
     sig = np.concatenate([quiet, tone + 0.01 * rng.randn(FS)])
 
     est_noise = estimate_noise_rms(sig, frame_size=2048, hop=1024, percentile=10.0)
-    # 应接近 quiet 的 RMS (约 0.01)
     assert abs(est_noise - np.sqrt(np.mean(quiet**2))) < 5e-3
 
 
@@ -47,7 +53,6 @@ def test_thd_for_pure_sine_is_small():
     t = np.arange(0, 1.0, 1.0 / FS)
     sig = np.sin(2 * np.pi * 440.0 * t)
     thd = thd_percent(sig, FS, n_harmonics=6, fmin=50.0, fmax=2000.0)
-    # 纯正弦的 THD 应接近 0（容差放宽到 1%）
     assert thd < 1.0
 
 
@@ -74,7 +79,6 @@ def test_band_levels_identify_dominant_band():
     sig = s_low + s_mid + s_high
 
     levels = band_levels_db(sig, FS)
-    # 30-150Hz 段应当为最大
     assert levels["30-150Hz"] > levels["150-500Hz"]
     assert levels["150-500Hz"] > levels["500-5000Hz"]
 
@@ -123,6 +127,63 @@ def test_silence_ratio_detects_half_silence():
     assert 0.35 < ratio < 0.65
 
 
+def test_spectral_flux_higher_for_am_signal_than_stationary_tone():
+    t = np.arange(0, 1.0, 1.0 / FS)
+    stationary = np.sin(2 * np.pi * 440.0 * t)
+    am = (0.5 + 0.5 * np.sin(2 * np.pi * 6.0 * t)) * np.sin(2 * np.pi * 440.0 * t)
+    fx_s = spectral_flux(stationary, FS)["spectral_flux_mean"]
+    fx_a = spectral_flux(am, FS)["spectral_flux_mean"]
+    assert fx_a >= fx_s
+
+
+def test_harmonic_ratio_higher_for_tone_than_noise():
+    t = np.arange(0, 1.0, 1.0 / FS)
+    tone = np.sin(2 * np.pi * 220.0 * t)
+    rng = np.random.RandomState(2)
+    noise = rng.randn(t.size) * 0.3
+    hr_t = harmonic_ratio(tone, FS)["harmonic_ratio_mean"]
+    hr_n = harmonic_ratio(noise, FS)["harmonic_ratio_mean"]
+    assert hr_t > hr_n
+
+
+def test_autocorr_pitch_confidence_for_tone_is_reasonable():
+    t = np.arange(0, 1.0, 1.0 / FS)
+    tone = np.sin(2 * np.pi * 220.0 * t)
+    conf = autocorr_pitch_confidence(tone, FS)["pitch_confidence_mean"]
+    assert 0.2 <= conf <= 1.0
+
+
+def test_clipping_ratio_and_dc_offset():
+    x = np.array([0.0, 1.0, -1.0, 0.9995, -0.9995, 0.1], dtype=np.float64)
+    cr = clipping_ratio(x, clip_threshold=0.999)
+    dc = dc_offset(x + 0.2)
+    assert cr > 0.0
+    assert abs(dc - 0.2) < 1e-12
+
+
+def test_envelope_attack_release_and_dynamic_range_percentile():
+    t = np.arange(0, 2.0, 1.0 / FS)
+    env = np.concatenate(
+        [
+            np.linspace(0.1, 1.0, FS, endpoint=False),
+            np.linspace(1.0, 0.1, FS, endpoint=False),
+        ]
+    )
+    sig = env * np.sin(2 * np.pi * 220.0 * t)
+    ar = envelope_attack_release(sig, FS)
+    dr = dynamic_range_percentile_db(sig)
+    assert ar["attack_rate_mean"] >= 0.0
+    assert ar["release_rate_mean"] >= 0.0
+    assert dr > 0.0
+
+
+def test_spectral_contrast_nonnegative():
+    t = np.arange(0, 1.0, 1.0 / FS)
+    sig = np.sin(2 * np.pi * 440.0 * t)
+    sc = spectral_contrast(sig, FS)
+    assert sc["spectral_contrast_mean_db"] >= 0.0
+
+
 def test_extract_features_contains_expected_keys():
     t = np.arange(0, 1.0, 1.0 / FS)
     sig = 0.5 * np.sin(2 * np.pi * 440.0 * t)
@@ -130,16 +191,25 @@ def test_extract_features_contains_expected_keys():
     keys = {
         "rms_db",
         "crest_factor_db",
+        "clipping_ratio",
+        "dc_offset",
         "noise_rms_est",
         "snr_db_est",
         "zcr_mean",
         "ste_mean",
         "silence_ratio",
         "rms_fluctuation_db",
+        "dynamic_range_p95_p5_db",
         "spectral_centroid_hz",
         "spectral_bandwidth_hz",
         "spectral_rolloff_hz",
         "spectral_flatness",
+        "spectral_flux_mean",
+        "harmonic_ratio_mean",
+        "pitch_confidence_mean",
+        "attack_rate_mean",
+        "release_rate_mean",
+        "spectral_contrast_mean_db",
         "band_30-150Hz",
         "band_150-500Hz",
         "band_500-5000Hz",
