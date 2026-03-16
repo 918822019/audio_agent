@@ -12,6 +12,7 @@ from typing import Any, Callable, cast
 
 import numpy as np
 
+from audio_agent.api import events as api_events
 from audio_agent.api.tune import llm_adapter
 from audio_agent.api.tune.prompt_parser import (
     style_from_prompt as parse_style_from_prompt,
@@ -28,6 +29,24 @@ NotifyFn = Callable[[JsonDict], None]
 ErrBuilderFn = Callable[..., JsonDict]
 
 logger = logging.getLogger("audio_agent.api.services.tuning_llm")
+
+
+def _current_trace_ids() -> tuple[str, str]:
+    try:
+        req_id, trc_id = api_events.get_trace_context()
+        return str(req_id or "-"), str(trc_id or "-")
+    except Exception:
+        return "-", "-"
+
+
+def _log_info(msg: str, *args: Any) -> None:
+    req_id, trc_id = _current_trace_ids()
+    logger.info(msg, *args, extra={"request_id": req_id, "trace_id": trc_id})
+
+
+def _log_warning(msg: str, *args: Any) -> None:
+    req_id, trc_id = _current_trace_ids()
+    logger.warning(msg, *args, extra={"request_id": req_id, "trace_id": trc_id})
 
 
 def _to_mono_float64(audio: np.ndarray) -> np.ndarray:
@@ -114,9 +133,9 @@ def _evaluate_step(features: dict[str, Any], target_center: float) -> dict[str, 
 
 def _emit_event_compat(event_type: str, request_id: str, trace_id: str, payload: dict[str, Any]) -> None:
     try:
-        from audio_agent.api import events as api_events
+        from audio_agent.api import events as api_events_local
 
-        api_events.notify(
+        api_events_local.notify(
             {
                 "event_type": event_type,
                 "request_id": request_id,
@@ -549,7 +568,7 @@ def llm_parse_prompt(
         }
 
     headers = {"Content-Type": "application/json", "Authorization": f"Bearer {api_key}"}
-    logger.info(
+    _log_info(
         "llm_parse_prompt_request api_url=%s model=%s api_key=%s payload=%s",
         api_url,
         model_name,
@@ -566,7 +585,7 @@ def llm_parse_prompt(
         )
         with urllib.request.urlopen(req, timeout=15) as resp:
             raw = resp.read().decode("utf-8")
-            logger.info(
+            _log_info(
                 "llm_parse_prompt_response api_url=%s model=%s raw=%s",
                 api_url,
                 model_name,
@@ -598,7 +617,7 @@ def llm_parse_prompt(
             err_body = exc.read().decode("utf-8", errors="replace")
         except Exception:
             err_body = ""
-        logger.warning(
+        _log_warning(
             "llm_parse_prompt_http_error api_url=%s model=%s status=%s body=%s",
             api_url,
             model_name,
@@ -615,7 +634,7 @@ def llm_parse_prompt(
             error=str(exc),
         )
     except Exception as exc:
-        logger.warning(
+        _log_warning(
             "llm_parse_prompt_exception api_url=%s model=%s error=%s",
             api_url,
             model_name,

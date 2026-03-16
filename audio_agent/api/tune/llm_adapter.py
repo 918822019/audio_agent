@@ -11,6 +11,8 @@ import urllib.error
 import urllib.request
 import logging
 
+from audio_agent.api import events as api_events
+
 
 class AbJudgeError(RuntimeError):
     """自定义异常：A/B 判定调用最终失败时抛出。"""
@@ -24,6 +26,24 @@ class AbJudgeError(RuntimeError):
 
 
 logger = logging.getLogger("audio_agent.api.tune.llm_adapter")
+
+
+def _current_trace_ids() -> tuple[str, str]:
+    try:
+        req_id, trc_id = api_events.get_trace_context()
+        return str(req_id or "-"), str(trc_id or "-")
+    except Exception:
+        return "-", "-"
+
+
+def _log_info(msg: str, *args: Any) -> None:
+    req_id, trc_id = _current_trace_ids()
+    logger.info(msg, *args, extra={"request_id": req_id, "trace_id": trc_id})
+
+
+def _log_warning(msg: str, *args: Any) -> None:
+    req_id, trc_id = _current_trace_ids()
+    logger.warning(msg, *args, extra={"request_id": req_id, "trace_id": trc_id})
 
 
 def maybe_load_env_file() -> None:
@@ -344,7 +364,7 @@ def _log_llm_request(
     body: dict[str, Any],
 ) -> None:
     try:
-        logger.info(
+        _log_info(
             "llm_request stage=%s api_url=%s model=%s shape=%s headers=%s body=%s",
             stage,
             api_url,
@@ -574,7 +594,7 @@ def _execute_ab_judge_candidate_call(
             response_text = resp.read().decode("utf-8", errors="replace")
 
         content = extract_llm_message_content(response_text)
-        logger.info(
+        _log_info(
             "ab_judge_raw_response shape=%s url=%s model=%s raw_content=%s",
             call_tag,
             call_url,
@@ -678,7 +698,7 @@ def llm_ab_judge_audio_pair(
                 if pre_json:
                     body = pre_json
             preview = re.sub(r"\s+", " ", body).strip()[:280] if body else ""
-            logger.warning(
+            _log_warning(
                 "ab_judge_attempt_failed_http shape=%s url=%s model=%s status=%s body_full=%s",
                 call_tag,
                 call_url,
@@ -694,7 +714,7 @@ def llm_ab_judge_audio_pair(
         except RuntimeError as exc:
             msg = str(exc)
             if msg.startswith("ab_judge_parse_failed:"):
-                logger.warning(
+                _log_warning(
                     "ab_judge_attempt_failed_parse shape=%s url=%s model=%s error=%s",
                     call_tag,
                     call_url,
@@ -707,7 +727,7 @@ def llm_ab_judge_audio_pair(
                     preview = ""
                 last_http_err = f"ab_judge_parse_failed:shape={call_tag};url={call_url};model={model_name};preview={preview}"
                 continue
-            logger.warning(
+            _log_warning(
                 "ab_judge_attempt_failed_runtime shape=%s url=%s model=%s error=%s",
                 call_tag,
                 call_url,
@@ -937,7 +957,7 @@ def llm_step_agent_profile(
         )
         content = extract_llm_message_content(response_text)
 
-        logger.info(
+        _log_info(
             "llm_response stage=tune_agent_profile api_url=%s model=%s raw_response=%s content=%s",
             api_url,
             model_name,
@@ -1017,7 +1037,7 @@ def llm_step_agent_profile(
             err_body = exc.read().decode("utf-8", errors="replace")
         except Exception:
             err_body = ""
-        logger.warning(
+        _log_warning(
             "llm_http_error stage=tune_agent_profile api_url=%s model=%s status=%s body=%s",
             api_url,
             model_name,
