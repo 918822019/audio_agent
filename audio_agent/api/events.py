@@ -220,7 +220,7 @@ async def unregister(ws: WebSocket) -> None:
 
 
 async def broadcast(event: Any) -> None:
-    normalized = _normalize_event(event)
+    normalized = event if isinstance(event, dict) and "event_type" in event and "trace_id" in event else _normalize_event(event)
 
     async with _lock:
         conns = list(_connections)

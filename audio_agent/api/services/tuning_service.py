@@ -36,6 +36,67 @@ def _emit_trace(request_id: str, trace_id: str, span: str, stage: str, status: s
     )
 
 
+def _trace_start(
+    *,
+    request_id: str,
+    trace_id: str,
+    span: str,
+    io_in: dict[str, Any],
+    **fields: Any,
+) -> float:
+    started = time.perf_counter()
+    _emit_trace(
+        request_id,
+        trace_id,
+        span,
+        "start",
+        "ok",
+        io={"in": io_in},
+        **fields,
+    )
+    return started
+
+
+def _trace_end_ok(
+    *,
+    request_id: str,
+    trace_id: str,
+    span: str,
+    started: float,
+    io_out: dict[str, Any],
+    **fields: Any,
+) -> None:
+    _emit_trace(
+        request_id,
+        trace_id,
+        span,
+        "end",
+        "ok",
+        elapsed_ms=round((time.perf_counter() - started) * 1000.0, 2),
+        io={"out": io_out},
+        **fields,
+    )
+
+
+def _trace_end_error(
+    *,
+    request_id: str,
+    trace_id: str,
+    span: str,
+    started: float,
+    error: Exception,
+) -> None:
+    _emit_trace(
+        request_id,
+        trace_id,
+        span,
+        "end",
+        "error",
+        error=str(error),
+        elapsed_ms=round((time.perf_counter() - started) * 1000.0, 2),
+    )
+
+
 def safe_json_float(value: Any):
     val = float(value)
     return val if np.isfinite(val) else None
@@ -106,24 +167,20 @@ def run_audio_tune(
     trace_id: str,
     logger,
 ) -> dict:
-    started = time.perf_counter()
-    _emit_trace(
-        request_id,
-        trace_id,
-        "tuning_service.run_audio_tune",
-        "start",
-        "ok",
+    span = "tuning_service.run_audio_tune"
+    started = _trace_start(
+        request_id=request_id,
+        trace_id=trace_id,
+        span=span,
         mode=mode,
-        io={
-            "in": {
-                "mode": mode,
-                "max_steps": max_steps,
-                "min_step_ms": min_step_ms,
-                "prompt_len": len(str(prompt or "")),
-                "use_llm": use_llm,
-                "llm_api_key_present": bool(str(llm_api_key or "").strip()),
-                "filename": getattr(upload_file, "filename", "<unknown>"),
-            }
+        io_in={
+            "mode": mode,
+            "max_steps": max_steps,
+            "min_step_ms": min_step_ms,
+            "prompt_len": len(str(prompt or "")),
+            "use_llm": use_llm,
+            "llm_api_key_present": bool(str(llm_api_key or "").strip()),
+            "filename": getattr(upload_file, "filename", "<unknown>"),
         },
     )
     try:
@@ -139,33 +196,27 @@ def run_audio_tune(
             trace_id=trace_id,
             logger=logger,
         )
-        _emit_trace(
-            request_id,
-            trace_id,
-            "tuning_service.run_audio_tune",
-            "end",
-            "ok",
-            elapsed_ms=round((time.perf_counter() - started) * 1000.0, 2),
-            io={
-                "out": {
-                    "ok": bool((out or {}).get("ok")),
-                    "mode_requested": (out or {}).get("mode_requested"),
-                    "mode_resolved": (out or {}).get("mode_resolved"),
-                    "history_len": len((out or {}).get("history") or []),
-                    "actions_len": len((out or {}).get("actions") or []),
-                }
+        _trace_end_ok(
+            request_id=request_id,
+            trace_id=trace_id,
+            span=span,
+            started=started,
+            io_out={
+                "ok": bool((out or {}).get("ok")),
+                "mode_requested": (out or {}).get("mode_requested"),
+                "mode_resolved": (out or {}).get("mode_resolved"),
+                "history_len": len((out or {}).get("history") or []),
+                "actions_len": len((out or {}).get("actions") or []),
             },
         )
         return out
     except Exception as e:
-        _emit_trace(
-            request_id,
-            trace_id,
-            "tuning_service.run_audio_tune",
-            "end",
-            "error",
-            error=str(e),
-            elapsed_ms=round((time.perf_counter() - started) * 1000.0, 2),
+        _trace_end_error(
+            request_id=request_id,
+            trace_id=trace_id,
+            span=span,
+            started=started,
+            error=e,
         )
         raise
 
@@ -181,22 +232,18 @@ def make_ab_judge_result(
     notify_fn,
     err_builder,
 ) -> dict:
-    started = time.perf_counter()
-    _emit_trace(
-        request_id,
-        trace_id,
-        "tuning_service.make_ab_judge_result",
-        "start",
-        "ok",
+    span = "tuning_service.make_ab_judge_result"
+    started = _trace_start(
+        request_id=request_id,
+        trace_id=trace_id,
+        span=span,
         mime_type=mime_type,
-        io={
-            "in": {
-                "prompt_len": len(str(prompt or "")),
-                "before_bytes_len": len(before_bytes),
-                "after_bytes_len": len(after_bytes),
-                "mime_type": mime_type,
-                "llm_api_key_present": bool(str(llm_api_key or "").strip()),
-            }
+        io_in={
+            "prompt_len": len(str(prompt or "")),
+            "before_bytes_len": len(before_bytes),
+            "after_bytes_len": len(after_bytes),
+            "mime_type": mime_type,
+            "llm_api_key_present": bool(str(llm_api_key or "").strip()),
         },
     )
     try:
@@ -211,31 +258,25 @@ def make_ab_judge_result(
             notify_fn=notify_fn,
             err_builder=err_builder,
         )
-        _emit_trace(
-            request_id,
-            trace_id,
-            "tuning_service.make_ab_judge_result",
-            "end",
-            "ok",
-            elapsed_ms=round((time.perf_counter() - started) * 1000.0, 2),
-            io={
-                "out": {
-                    "ok": bool((out or {}).get("ok")),
-                    "winner": (out or {}).get("winner"),
-                    "confidence": (out or {}).get("confidence"),
-                    "elapsed_ms": (out or {}).get("elapsed_ms"),
-                }
+        _trace_end_ok(
+            request_id=request_id,
+            trace_id=trace_id,
+            span=span,
+            started=started,
+            io_out={
+                "ok": bool((out or {}).get("ok")),
+                "winner": (out or {}).get("winner"),
+                "confidence": (out or {}).get("confidence"),
+                "elapsed_ms": (out or {}).get("elapsed_ms"),
             },
         )
         return out
     except Exception as e:
-        _emit_trace(
-            request_id,
-            trace_id,
-            "tuning_service.make_ab_judge_result",
-            "end",
-            "error",
-            error=str(e),
-            elapsed_ms=round((time.perf_counter() - started) * 1000.0, 2),
+        _trace_end_error(
+            request_id=request_id,
+            trace_id=trace_id,
+            span=span,
+            started=started,
+            error=e,
         )
         raise

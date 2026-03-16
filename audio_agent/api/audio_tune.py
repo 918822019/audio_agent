@@ -183,12 +183,6 @@ def _parse_bool(v: Any, default: bool = False) -> bool:
     return default
 
 
-def _extract_action_name_params(action_obj: Any) -> tuple[str, dict[str, Any]]:
-    if isinstance(action_obj, dict):
-        return str(action_obj.get("name") or "unknown"), action_obj.get("params") or {}
-    return (str(getattr(action_obj, "name", "unknown")), getattr(action_obj, "params", {}) or {})
-
-
 def _normalize_mode(_incoming_mode: str | None) -> str:
     return "agent"
 
@@ -268,59 +262,6 @@ def _llm_content_to_payload(content_text: str) -> dict[str, Any]:
     return {}
 
 
-def _try_llm_payload(llm_api_key: str) -> dict[str, Any]:
-    key = str(llm_api_key or "").strip()
-    if not key:
-        return {"llm_used": False, "llm_parse_ok": False, "reason": "ab_judge_missing_api_key", "preview": ""}
-    try:
-        req = urllib.request.Request(
-            url="https://api.openai.com/v1/responses",
-            data=b"{}",
-            headers={"Authorization": f"Bearer {key}", "Content-Type": "application/json"},
-            method="POST",
-        )
-        with urllib.request.urlopen(req, timeout=10) as resp:
-            body = resp.read().decode("utf-8", errors="ignore")
-        content_text = _extract_llm_content_text(body)
-        parsed = _llm_content_to_payload(content_text)
-        if isinstance(parsed, dict) and parsed:
-            parsed["llm_used"] = True
-            parsed["llm_parse_ok"] = True
-            parsed.setdefault("preview", content_text[:300])
-            return parsed
-        return {"llm_used": False, "llm_parse_ok": False, "reason": "llm_parse_failed", "preview": content_text[:300]}
-    except Exception as e:
-        logger.exception("llm_payload_parse_failed")
-        return {"llm_used": False, "llm_parse_ok": False, "reason": f"ab_judge_http_error:{e}", "preview": ""}
-
-
-def _server_module():
-    return sys.modules.get("audio_agent.api.server")
-
-
-def _server_fn(name: str, default):
-    m = _server_module()
-    if m is not None and hasattr(m, name):
-        return getattr(m, name)
-    return default
-
-
-def _server_controller():
-    m = _server_module()
-    if m is not None and hasattr(m, "controller"):
-        return getattr(m, "controller")
-    return None
-
-
-def _error_code_from_exception_message(msg: str) -> str:
-    text = str(msg or "").strip()
-    if not text:
-        return "ab_judge_unknown_error"
-    if ":" in text:
-        return text.split(":", 1)[0].strip()
-    return text
-
-
 def _call_llm_ab_judge(prompt_text: str, llm_api_key: str) -> dict[str, Any]:
     fn = llm_adapter.llm_ab_judge_audio_pair
     sig = inspect.signature(fn)
@@ -358,6 +299,80 @@ def _call_llm_ab_judge(prompt_text: str, llm_api_key: str) -> dict[str, Any]:
         kwargs["after_audio_base64"] = _tiny_silent_wav_base64()
 
     return fn(**kwargs)
+
+
+def _emit_tune_chain_summary(
+    *,
+    req_id: str,
+    trc_id: str,
+    payload: dict[str, Any],
+) -> None:
+    _notify_event(
+        {
+            "event_type": "tune_chain_summary",
+            "request_id": req_id,
+            "trace_id": trc_id,
+            "source": "api.audio_tune",
+            "payload": payload,
+        }
+    )
+
+
+def _build_tune_success_summary_payload(
+    *,
+    endpoint_started: float,
+    requested_mode: str,
+    resolved_mode: str,
+    out: dict[str, Any],
+) -> dict[str, Any]:
+    agent_debug = out.get("agent_debug") if isinstance(out.get("agent_debug"), dict) else {}
+    evaluation = out.get("evaluation") if isinstance(out.get("evaluation"), dict) else {}
+    return {
+        "ok": True,
+        "endpoint": "/audio/tune",
+        "requested_mode": requested_mode,
+        "resolved_mode": resolved_mode,
+        "service_ok": True,
+        "steps": len(out.get("history") or []),
+        "actions": len(out.get("actions") or []),
+        "fit": evaluation.get("fit"),
+        "stop_reason": out.get("stop_reason"),
+        "best_step": out.get("best_step"),
+        "best_score": out.get("best_score"),
+        "llm_invalid_count": agent_debug.get("llm_invalid_count"),
+        "forced_numeric_count": agent_debug.get("forced_numeric_count"),
+        "total_elapsed_ms": round((time.perf_counter() - endpoint_started) * 1000.0, 2),
+    }
+
+
+def _build_tune_error_summary_payload(
+    *,
+    endpoint_started: float,
+    requested_mode: str,
+    resolved_mode: str,
+    out: dict[str, Any] | None = None,
+    error: str | None = None,
+) -> dict[str, Any]:
+    payload = {
+        "ok": False,
+        "endpoint": "/audio/tune",
+        "requested_mode": requested_mode,
+        "resolved_mode": resolved_mode,
+        "service_ok": False,
+        "total_elapsed_ms": round((time.perf_counter() - endpoint_started) * 1000.0, 2),
+    }
+    if isinstance(out, dict):
+        payload.update(
+            {
+                "error": api_events.summarize_for_trace(out.get("error") or {}),
+                "steps": len(out.get("history") or []),
+                "actions": len(out.get("actions") or []),
+                "stop_reason": out.get("stop_reason"),
+            }
+        )
+    if error is not None:
+        payload["error"] = error
+    return payload
 
 
 @router.post("/audio/tune", summary="上传音频并调优，返回调优后音频")
@@ -457,25 +472,15 @@ def audio_tune_endpoint(
                 )
                 out.setdefault("request_id", req_id)
                 out.setdefault("trace_id", trc_id)
-                _notify_event(
-                    {
-                        "event_type": "tune_chain_summary",
-                        "request_id": req_id,
-                        "trace_id": trc_id,
-                        "source": "api.audio_tune",
-                        "payload": {
-                            "ok": False,
-                            "endpoint": "/audio/tune",
-                            "requested_mode": requested_mode,
-                            "resolved_mode": resolved_mode,
-                            "service_ok": False,
-                            "error": api_events.summarize_for_trace(out.get("error") or {}),
-                            "steps": len(out.get("history") or []),
-                            "actions": len(out.get("actions") or []),
-                            "stop_reason": out.get("stop_reason"),
-                            "total_elapsed_ms": round((time.perf_counter() - endpoint_started) * 1000.0, 2),
-                        },
-                    }
+                _emit_tune_chain_summary(
+                    req_id=req_id,
+                    trc_id=trc_id,
+                    payload=_build_tune_error_summary_payload(
+                        endpoint_started=endpoint_started,
+                        requested_mode=requested_mode,
+                        resolved_mode=resolved_mode,
+                        out=out,
+                    ),
                 )
                 return out
 
@@ -543,29 +548,15 @@ def audio_tune_endpoint(
                     }
                 },
             )
-            _notify_event(
-                {
-                    "event_type": "tune_chain_summary",
-                    "request_id": req_id,
-                    "trace_id": trc_id,
-                    "source": "api.audio_tune",
-                    "payload": {
-                        "ok": True,
-                        "endpoint": "/audio/tune",
-                        "requested_mode": requested_mode,
-                        "resolved_mode": resolved_mode,
-                        "service_ok": True,
-                        "steps": len(out.get("history") or []),
-                        "actions": len(out.get("actions") or []),
-                        "fit": (out.get("evaluation") or {}).get("fit") if isinstance(out.get("evaluation"), dict) else None,
-                        "stop_reason": out.get("stop_reason"),
-                        "best_step": out.get("best_step"),
-                        "best_score": out.get("best_score"),
-                        "llm_invalid_count": ((out.get("agent_debug") or {}).get("llm_invalid_count") if isinstance(out.get("agent_debug"), dict) else None),
-                        "forced_numeric_count": ((out.get("agent_debug") or {}).get("forced_numeric_count") if isinstance(out.get("agent_debug"), dict) else None),
-                        "total_elapsed_ms": round((time.perf_counter() - endpoint_started) * 1000.0, 2),
-                    },
-                }
+            _emit_tune_chain_summary(
+                req_id=req_id,
+                trc_id=trc_id,
+                payload=_build_tune_success_summary_payload(
+                    endpoint_started=endpoint_started,
+                    requested_mode=requested_mode,
+                    resolved_mode=resolved_mode,
+                    out=out,
+                ),
             )
             return out
         except Exception as e:
@@ -580,22 +571,15 @@ def audio_tune_endpoint(
                 fields={"error": str(e)},
                 io={"out": {"ok": False, "error": str(e)}},
             )
-            _notify_event(
-                {
-                    "event_type": "tune_chain_summary",
-                    "request_id": req_id,
-                    "trace_id": trc_id,
-                    "source": "api.audio_tune",
-                    "payload": {
-                        "ok": False,
-                        "endpoint": "/audio/tune",
-                        "requested_mode": requested_mode,
-                        "resolved_mode": resolved_mode,
-                        "service_ok": False,
-                        "error": str(e),
-                        "total_elapsed_ms": round((time.perf_counter() - endpoint_started) * 1000.0, 2),
-                    },
-                }
+            _emit_tune_chain_summary(
+                req_id=req_id,
+                trc_id=trc_id,
+                payload=_build_tune_error_summary_payload(
+                    endpoint_started=endpoint_started,
+                    requested_mode=requested_mode,
+                    resolved_mode=resolved_mode,
+                    error=str(e),
+                ),
             )
             return build_error(code="audio_tune_failed", message=str(e), request_id=req_id, trace_id=trc_id)
         finally:
