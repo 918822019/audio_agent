@@ -200,6 +200,27 @@ def _error_code_from_exception_message(msg: str) -> str:
     return text
 
 
+def _call_llm_ab_judge(prompt_text: str, llm_api_key: str) -> dict[str, Any]:
+    try:
+        return llm_adapter.llm_ab_judge_audio_pair(
+            prompt=prompt_text,
+            before_audio=b"",
+            after_audio=b"",
+            mime_type="audio/wav",
+            api_key=llm_api_key,
+        )
+    except TypeError as e:
+        if "unexpected keyword argument 'before_audio'" in str(e):
+            return llm_adapter.llm_ab_judge_audio_pair(
+                prompt=prompt_text,
+                before_bytes=b"",
+                after_bytes=b"",
+                mime_type="audio/wav",
+                api_key=llm_api_key,
+            )
+        raise
+
+
 @router.post("/audio/tune", summary="上传音频并调优，返回调优后音频")
 def audio_tune_endpoint(
     file: UploadFile = File(...),
@@ -350,13 +371,7 @@ def audio_tune_endpoint(
         else:
             auto_judge.setdefault("enabled", True)
             try:
-                judge_result = llm_adapter.llm_ab_judge_audio_pair(
-                    prompt=prompt_text,
-                    before_audio=b"",
-                    after_audio=b"",
-                    mime_type="audio/wav",
-                    api_key=llm_api_key,
-                )
+                judge_result = _call_llm_ab_judge(prompt_text, llm_api_key)
                 if isinstance(judge_result, dict):
                     auto_judge.update(judge_result)
                 auto_judge["ok"] = True
