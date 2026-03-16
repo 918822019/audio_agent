@@ -187,6 +187,10 @@ def extract_llm_message_content(response_text: str) -> str:
             content = message.get("content")
             if isinstance(content, str) and content.strip():
                 return content
+            if isinstance(content, dict):
+                text_part = content.get("text")
+                if isinstance(text_part, str) and text_part.strip():
+                    return text_part
         maybe_text = first.get("text") if isinstance(first, dict) else None
         if isinstance(maybe_text, str) and maybe_text.strip():
             return maybe_text
@@ -343,7 +347,6 @@ def _build_ab_judge_payloads(
     system_prompt = _ab_judge_system_prompt()
     audio_format = mime_type.split("/")[-1]
 
-    # 贴近你的示例：chat/completions + messages + audio_url
     chat_audio_url = {
         "model": model_name,
         "messages": [
@@ -413,8 +416,11 @@ def _build_ab_judge_candidate_calls(
     else:
         calls.append((api_url, payloads["chat.audio_url"], "chat.audio_url"))
 
-    calls.append((api_url if "/v1/messages" in api_url else api_url.replace("/v1/chat/completions", "/v1/messages"), payloads["messages.input_audio"], "messages.input_audio"))
-    calls.append((api_url if "/v1/messages" in api_url else api_url.replace("/v1/chat/completions", "/v1/messages"), payloads["messages.text_only_meta"], "messages.text_only_meta"))
+    msg_like_url = (
+        api_url if "/v1/messages" in api_url else api_url.replace("/v1/chat/completions", "/v1/messages")
+    )
+    calls.append((msg_like_url, payloads["messages.input_audio"], "messages.input_audio"))
+    calls.append((msg_like_url, payloads["messages.text_only_meta"], "messages.text_only_meta"))
     return calls
 
 
