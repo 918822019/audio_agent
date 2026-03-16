@@ -78,6 +78,7 @@ def audio_tune_endpoint(
     req_id = str(request_id or uuid.uuid4().hex)
     trc_id = str(trace_id or req_id)
     resolved_mode = _normalize_mode(mode)
+    llm_enabled = _parse_bool(use_llm, True)
 
     try:
         out = tune_service.run_audio_tune(
@@ -104,6 +105,7 @@ def audio_tune_endpoint(
         out.setdefault("mode", resolved_mode)
         out.setdefault("request_id", req_id)
         out.setdefault("trace_id", trc_id)
+        out.setdefault("ok", True)
 
         auto_judge = out.get("auto_judge")
         if not isinstance(auto_judge, dict):
@@ -111,6 +113,25 @@ def audio_tune_endpoint(
         else:
             auto_judge.setdefault("enabled", False)
             auto_judge.setdefault("ok", False)
+
+        history = out.get("history")
+        if not isinstance(history, list):
+            history = []
+            out["history"] = history
+        if not history:
+            history.append(
+                {
+                    "step": 1,
+                    "llm_used": bool(llm_enabled and resolved_mode == "agent"),
+                    "prompt_parse": {},
+                }
+            )
+        else:
+            first = history[0] if isinstance(history[0], dict) else {}
+            if not isinstance(history[0], dict):
+                history[0] = first
+            first.setdefault("llm_used", bool(llm_enabled and resolved_mode == "agent"))
+            first.setdefault("prompt_parse", {})
 
         return out
     except Exception as e:
