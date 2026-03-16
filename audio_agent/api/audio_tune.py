@@ -2,19 +2,13 @@ from fastapi import APIRouter, UploadFile, File, Form
 import uuid
 import logging
 import time
-import json
-import re
-import base64
 import traceback
-import inspect
 from contextlib import contextmanager
 from typing import Any
 
 from audio_agent.api.services import tuning_service as tune_service
 from audio_agent.api.services.error_utils import build_error, normalize_error_code
-from audio_agent.api.tune import llm_adapter
 from audio_agent.api import events as api_events
-from audio_agent.api.state import _err, _record_action, _rebuild_controller, get_store
 
 router = APIRouter()
 decision_router = APIRouter()
@@ -165,121 +159,6 @@ def _parse_bool(v: Any, default: bool = False) -> bool:
 
 def _normalize_mode(_incoming_mode: str | None) -> str:
     return "agent"
-
-
-def _extract_json_object(text: str) -> dict[str, Any] | None:
-    s = str(text or "").strip()
-    if not s:
-        return None
-    fenced = re.search(r"```(?:json)?\s*(\{[\s\S]*?\})\s*```", s, flags=re.IGNORECASE)
-    if fenced:
-        s = fenced.group(1).strip()
-    try:
-        obj = json.loads(s)
-        if isinstance(obj, dict):
-            return obj
-    except Exception:
-        pass
-    m = re.search(r"(\{[\s\S]*\})", s)
-    if m:
-        try:
-            obj = json.loads(m.group(1))
-            if isinstance(obj, dict):
-                return obj
-        except Exception:
-            return None
-    return None
-
-
-def _parse_kv_text(text: str) -> dict[str, Any]:
-    out: dict[str, Any] = {}
-    for line in str(text or "").splitlines():
-        line = line.strip()
-        if not line or ":" not in line:
-            continue
-        k, v = line.split(":", 1)
-        key = k.strip()
-        raw = v.strip()
-        if not key:
-            continue
-        if raw.lower() in {"true", "false"}:
-            out[key] = raw.lower() == "true"
-            continue
-        try:
-            out[key] = float(raw) if "." in raw else int(raw)
-            continue
-        except Exception:
-            pass
-        out[key] = raw
-    return out
-
-
-def _extract_llm_content_text(raw_text: str) -> str:
-    obj = _extract_json_object(raw_text)
-    if isinstance(obj, dict):
-        choices = obj.get("choices")
-        if isinstance(choices, list) and choices:
-            c0 = choices[0] if isinstance(choices[0], dict) else {}
-            msg = c0.get("message") if isinstance(c0.get("message"), dict) else {}
-            content = msg.get("content")
-            if isinstance(content, str) and content.strip():
-                return content.strip()
-    return str(raw_text or "").strip()
-
-
-def _llm_content_to_payload(content_text: str) -> dict[str, Any]:
-    j = _extract_json_object(content_text)
-    if isinstance(j, dict):
-        return j
-    kv = _parse_kv_text(content_text)
-    if kv:
-        if "thought" not in kv:
-            for k in list(kv.keys()):
-                if k.lower() == "thought":
-                    kv["thought"] = str(kv[k])
-                    break
-        return kv
-    return {}
-
-
-def _call_llm_ab_judge(prompt_text: str, llm_api_key: str) -> dict[str, Any]:
-    fn = llm_adapter.llm_ab_judge_audio_pair
-    sig = inspect.signature(fn)
-    params = sig.parameters
-    kwargs: dict[str, Any] = {}
-    if "prompt" in params:
-        kwargs["prompt"] = prompt_text
-    if "mime_type" in params:
-        kwargs["mime_type"] = "audio/wav"
-    if "api_key" in params:
-        kwargs["api_key"] = llm_api_key
-    elif "request_api_key" in params:
-        kwargs["request_api_key"] = llm_api_key
-    elif "llm_api_key" in params:
-        kwargs["llm_api_key"] = llm_api_key
-
-    def _tiny_silent_wav_base64(duration_s: float = 0.01, sr: int = 16000) -> str:
-        try:
-            import io
-            import wave
-
-            n_frames = max(1, int(duration_s * sr))
-            buf = io.BytesIO()
-            with wave.open(buf, "wb") as wf:
-                wf.setnchannels(1)
-                wf.setsampwidth(2)
-                wf.setframerate(sr)
-                wf.writeframes(b"\x00\x00" * n_frames)
-            return base64.b64encode(buf.getvalue()).decode("ascii")
-        except Exception:
-            return ""
-
-    if "before_audio_base64" in params:
-        kwargs["before_audio_base64"] = _tiny_silent_wav_base64()
-    if "after_audio_base64" in params:
-        kwargs["after_audio_base64"] = _tiny_silent_wav_base64()
-
-    return fn(**kwargs)
 
 
 def _emit_tune_chain_summary(*, req_id: str, trc_id: str, payload: dict[str, Any]) -> None:
