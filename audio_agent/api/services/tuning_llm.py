@@ -373,6 +373,29 @@ def _style_fallback_with_trace(
     return fallback
 
 
+def _extract_text_from_messages_response(data: JsonDict) -> str | None:
+    output = _as_json_list(data.get("output"))
+    if not output:
+        return None
+    for item in output:
+        item_dict = _as_json_dict(item)
+        if item_dict is None:
+            continue
+        content = item_dict.get("content")
+        if isinstance(content, str) and content.strip():
+            return content.strip()
+        content_list = _as_json_list(content)
+        if content_list:
+            for part in content_list:
+                part_dict = _as_json_dict(part)
+                if part_dict is None:
+                    continue
+                txt = part_dict.get("text")
+                if isinstance(txt, str) and txt.strip():
+                    return txt.strip()
+    return None
+
+
 def _parse_openai_style_response(raw: str) -> JsonDict | None:
     try:
         data = _as_json_dict(json.loads(raw))
@@ -380,26 +403,35 @@ def _parse_openai_style_response(raw: str) -> JsonDict | None:
             return None
 
         choices = _as_json_list(data.get("choices"))
-        if not choices:
-            return None
+        if choices:
+            first = _as_json_dict(choices[0])
+            if first is not None:
+                message = _as_json_dict(first.get("message"))
+                if message is not None:
+                    content = message.get("content")
+                    if isinstance(content, str) and content.strip():
+                        inner = _as_json_dict(json.loads(content))
+                        if inner is not None:
+                            return inner
+                    if isinstance(content, dict):
+                        txt = content.get("text")
+                        if isinstance(txt, str) and txt.strip():
+                            inner = _as_json_dict(json.loads(txt))
+                            if inner is not None:
+                                return inner
 
-        first = _as_json_dict(choices[0])
-        if first is None:
-            return None
-
-        message = _as_json_dict(first.get("message"))
-        if message is None:
-            return None
-
-        content = message.get("content")
-        if isinstance(content, str) and content.strip():
-            inner = _as_json_dict(json.loads(content))
-            return inner
-        if isinstance(content, dict):
-            txt = content.get("text")
-            if isinstance(txt, str) and txt.strip():
-                inner = _as_json_dict(json.loads(txt))
+        msg_text = _extract_text_from_messages_response(data)
+        if isinstance(msg_text, str) and msg_text.strip():
+            inner = _as_json_dict(json.loads(msg_text))
+            if inner is not None:
                 return inner
+
+        output_text = data.get("output_text")
+        if isinstance(output_text, str) and output_text.strip():
+            inner = _as_json_dict(json.loads(output_text))
+            if inner is not None:
+                return inner
+
         return None
     except Exception:
         return None
@@ -485,15 +517,26 @@ def llm_parse_prompt(
     )
     user_msg = f"Prompt: {prompt}\n\nReturn the JSON object only."
 
-    payload: JsonDict = {
-        "model": model_name,
-        "messages": [
-            {"role": "system", "content": system_msg},
-            {"role": "user", "content": user_msg},
-        ],
-        "temperature": 0.2,
-        "max_tokens": 10240,
-    }
+    if "/v1/messages" in api_url:
+        payload: JsonDict = {
+            "model": model_name,
+            "input": [
+                {"role": "system", "content": [{"type": "text", "text": system_msg}]},
+                {"role": "user", "content": [{"type": "text", "text": user_msg}]},
+            ],
+            "temperature": 0.2,
+            "max_output_tokens": 10240,
+        }
+    else:
+        payload = {
+            "model": model_name,
+            "messages": [
+                {"role": "system", "content": system_msg},
+                {"role": "user", "content": user_msg},
+            ],
+            "temperature": 0.2,
+            "max_tokens": 10240,
+        }
 
     headers = {"Content-Type": "application/json", "Authorization": f"Bearer {api_key}"}
     started = time.perf_counter()
