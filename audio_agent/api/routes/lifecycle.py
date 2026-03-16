@@ -72,7 +72,7 @@ def _run_lifecycle_action(
     trace = _build_trace(req_id, trc_id, f"lifecycle.{action_name}")
     started = time.perf_counter()
 
-    controller, state = _store_controller_and_state()
+    _, state = _store_controller_and_state()
 
     _trace_emit(
         trace=trace,
@@ -125,6 +125,61 @@ def _run_lifecycle_action(
         return _err(
             "lifecycle_action_failed",
             f"{action_name}_failed: {e}",
+            request_id=req_id,
+            trace_id=trc_id,
+        )
+    finally:
+        api_events.clear_trace_context()
+
+
+def _run_system_action(
+    *,
+    action_name: str,
+    action_fn: Callable[[], Any],
+    success_builder: Callable[[Any, str, str], dict[str, Any]],
+) -> dict[str, Any]:
+    req_id, trc_id = _ensure_ids()
+    api_events.set_trace_context(req_id, trc_id)
+    trace = _build_trace(req_id, trc_id, f"lifecycle.{action_name}")
+    started = time.perf_counter()
+
+    _trace_emit(
+        trace=trace,
+        span=f"lifecycle.{action_name}",
+        stage="start",
+        status="ok",
+        kind="server",
+        io={"in": {"action": action_name}},
+    )
+
+    try:
+        result = action_fn()
+        out = success_builder(result, req_id, trc_id)
+
+        _trace_emit(
+            trace=trace,
+            span=f"lifecycle.{action_name}",
+            stage="end",
+            status="ok",
+            kind="server",
+            elapsed_ms=round((time.perf_counter() - started) * 1000.0, 2),
+            io={"out": {"ok": True, "action": action_name}},
+        )
+        return out
+    except Exception as e:
+        _trace_emit(
+            trace=trace,
+            span=f"lifecycle.{action_name}",
+            stage="end",
+            status="error",
+            kind="server",
+            elapsed_ms=round((time.perf_counter() - started) * 1000.0, 2),
+            fields={"error": str(e)},
+            io={"out": {"ok": False, "error": str(e)}},
+        )
+        return _err(
+            f"{action_name}_failed",
+            str(e),
             request_id=req_id,
             trace_id=trc_id,
         )
@@ -199,19 +254,39 @@ async def health():
 @router.get("/api/logs", summary="读取内存日志", description="读取 Application 环形缓冲中的最近日志（按时间倒序）。", tags=["system"])
 async def get_logs(limit: int = 200):
     controller, _ = _store_controller_and_state()
-    try:
-        logs = controller.get_logs(limit=limit) if hasattr(controller, "get_logs") else []
-        return {"ok": True, "logs": logs}
-    except Exception as e:
-        return _err("logs_get_failed", str(e))
+
+    def _action():
+        return controller.get_logs(limit=limit) if hasattr(controller, "get_logs") else []
+
+    def _ok(result: Any, req_id: str, trc_id: str) -> dict[str, Any]:
+        return {
+            "ok": True,
+            "logs": result if isinstance(result, list) else [],
+            "request_id": req_id,
+            "trace_id": trc_id,
+        }
+
+    return _run_system_action(
+        action_name="logs_get",
+        action_fn=_action,
+        success_builder=_ok,
+    )
 
 
 @router.post("/api/logs/clear", summary="清空内存日志", description="清空 Application 环形缓冲日志，不影响外部日志文件。", tags=["system"])
 async def clear_logs():
     controller, _ = _store_controller_and_state()
-    try:
+
+    def _action():
         if hasattr(controller, "clear_logs"):
             controller.clear_logs()
-        return {"ok": True}
-    except Exception as e:
-        return _err("logs_clear_failed", str(e))
+        return None
+
+    def _ok(_result: Any, req_id: str, trc_id: str) -> dict[str, Any]:
+        return {"ok": True, "request_id": req_id, "trace_id": trc_id}
+
+    return _run_system_action(
+        action_name="logs_clear",
+        action_fn=_action,
+        success_builder=_ok,
+    )

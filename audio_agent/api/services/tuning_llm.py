@@ -32,6 +32,17 @@ ErrBuilderFn = Callable[..., JsonDict]
 
 logger = logging.getLogger("audio_agent.api.services.tuning_llm")
 
+SPAN_RUN_AUDIO_TUNE_ROOT = "tuning_llm.run_audio_tune"
+SPAN_UPLOAD_READ = "upload.read"
+SPAN_AUDIO_DECODE = "audio.decode"
+SPAN_PROMPT_RESOLVE_STYLE = "prompt.resolve_style"
+SPAN_ORCHESTRATOR_RUN = "orchestrator.run_agent_tuning"
+SPAN_RESPONSE_BUILD = "response.build_agent_response"
+
+SPAN_LLM_PARSE_ROOT = "tuning_llm.llm_parse_prompt"
+SPAN_LLM_PARSE_HTTP = "llm_parse_prompt.http_call"
+SPAN_LLM_PARSE_PARSE_RESPONSE = "llm_parse_prompt.parse_response"
+
 
 def _current_trace_ids() -> tuple[str, str]:
     try:
@@ -423,7 +434,7 @@ def run_audio_tune(
     started = time.perf_counter()
     requested_mode = str(mode or "agent")
     resolved_mode = "agent"
-    root_span = "tuning_llm.run_audio_tune"
+    root_span = SPAN_RUN_AUDIO_TUNE_ROOT
 
     with _trace_span(
         request_id=request_id,
@@ -446,7 +457,7 @@ def run_audio_tune(
                 request_id=request_id,
                 trace_id=trace_id,
                 root_span=root_span,
-                span="upload.read",
+                span=SPAN_UPLOAD_READ,
                 parent_span=root_span,
                 kind="io",
             ):
@@ -474,7 +485,7 @@ def run_audio_tune(
                 request_id=request_id,
                 trace_id=trace_id,
                 root_span=root_span,
-                span="audio.decode",
+                span=SPAN_AUDIO_DECODE,
                 parent_span=root_span,
                 kind="io",
                 io_in={"raw_bytes_len": len(raw)},
@@ -494,7 +505,7 @@ def run_audio_tune(
             request_id=request_id,
             trace_id=trace_id,
             root_span=root_span,
-            span="prompt.resolve_style",
+            span=SPAN_PROMPT_RESOLVE_STYLE,
             parent_span=root_span,
             kind="compute",
             io_in={"prompt_len": len(prompt_text)},
@@ -512,7 +523,7 @@ def run_audio_tune(
                 request_id=request_id,
                 trace_id=trace_id,
                 root_span=root_span,
-                span="orchestrator.run_agent_tuning",
+                span=SPAN_ORCHESTRATOR_RUN,
                 parent_span=root_span,
                 kind="compute",
                 io_in={
@@ -550,7 +561,7 @@ def run_audio_tune(
             request_id=request_id,
             trace_id=trace_id,
             root_span=root_span,
-            span="response.build_agent_response",
+            span=SPAN_RESPONSE_BUILD,
             parent_span=root_span,
             kind="compute",
         ):
@@ -792,7 +803,7 @@ def llm_parse_prompt(
     )
 
     req_id, trc_id = _current_trace_ids()
-    root_span = "tuning_llm.llm_parse_prompt"
+    root_span = SPAN_LLM_PARSE_ROOT
 
     with _trace_span(
         request_id=req_id,
@@ -870,7 +881,7 @@ def llm_parse_prompt(
                 request_id=req_id,
                 trace_id=trc_id,
                 root_span=root_span,
-                span="llm_parse_prompt.http_call",
+                span=SPAN_LLM_PARSE_HTTP,
                 parent_span=root_span,
                 kind="external_call",
                 io_in={"api_url": api_url, "model": model_name},
@@ -895,7 +906,7 @@ def llm_parse_prompt(
                 request_id=req_id,
                 trace_id=trc_id,
                 root_span=root_span,
-                span="llm_parse_prompt.parse_response",
+                span=SPAN_LLM_PARSE_PARSE_RESPONSE,
                 parent_span=root_span,
                 kind="compute",
             ):

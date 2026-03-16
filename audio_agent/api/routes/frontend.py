@@ -3,6 +3,8 @@ from pathlib import Path
 from fastapi import APIRouter
 from fastapi.responses import FileResponse
 
+from audio_agent.api.state import _err
+
 
 def build_frontend_router(frontend_dir: Path) -> APIRouter:
     router = APIRouter(tags=["frontend"])
@@ -12,6 +14,6 @@ def build_frontend_router(frontend_dir: Path) -> APIRouter:
         index_file = frontend_dir / "index.html"
         if index_file.exists():
             return FileResponse(str(index_file))
-        return {"ok": False, "error": "index not found"}
+        return _err("index_not_found", "index not found")
 
     return router
