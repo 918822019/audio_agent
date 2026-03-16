@@ -832,23 +832,16 @@ def pitch_change_rate(f0s: np.ndarray, hop_seconds: float) -> float:
 
 
 # -----------------------------
-# 聚合入口
+# 聚合入口（拆分，防止单函数臃肿）
 # -----------------------------
-def extract_features(
-    signal: np.ndarray,
-    samplerate: float,
-    frame_size: int = 2048,
-    hop: int = 1024,
-    noise_percentile: float = 10.0,
-    silence_threshold_db: float = -45.0,
-    rolloff_percent: float = 0.85,
-    ref: float = 1.0,
+def _extract_level_noise_features(
+    x: np.ndarray,
+    frame_size: int,
+    hop: int,
+    noise_percentile: float,
+    ref: float,
 ) -> Dict[str, float]:
-    """统一特征提取入口（扁平字典）。"""
-    x = _to_mono_float64(signal)
     feats: Dict[str, float] = {}
-
-    # 电平/噪声
     feats["rms_db"] = _safe_float(rms_db(x, ref=ref), default=float("-inf"))
     feats["crest_factor_db"] = crest_factor_db(x)
     feats["clipping_ratio"] = clipping_ratio(x)
@@ -863,8 +856,17 @@ def extract_features(
         hop=hop,
         percentile=noise_percentile,
     )
+    return feats
 
-    # 时域统计
+
+def _extract_time_features(
+    x: np.ndarray,
+    frame_size: int,
+    hop: int,
+    silence_threshold_db: float,
+    ref: float,
+) -> Dict[str, float]:
+    feats: Dict[str, float] = {}
     feats.update(zero_crossing_rate(x, frame_size=frame_size, hop=hop))
     feats.update(short_time_energy_stats(x, frame_size=frame_size, hop=hop))
     feats["silence_ratio"] = silence_ratio(
@@ -880,8 +882,17 @@ def extract_features(
     feats["dynamic_range_p95_p5_db"] = dynamic_range_percentile_db(
         x, frame_size=frame_size, hop=hop, p_low=5.0, p_high=95.0, ref=ref
     )
+    return feats
 
-    # 频域统计
+
+def _extract_frequency_features(
+    x: np.ndarray,
+    samplerate: float,
+    frame_size: int,
+    hop: int,
+    rolloff_percent: float,
+) -> Dict[str, float]:
+    feats: Dict[str, float] = {}
     feats.update(
         spectral_shape_features(
             x, samplerate=samplerate, rolloff_percent=rolloff_percent
@@ -907,12 +918,22 @@ def extract_features(
         )
     )
     feats.update(spectral_contrast(x, samplerate=samplerate))
+    return feats
 
-    # 声卡调校增强
-    feats.update(frequency_response_deviation_db(x, samplerate=samplerate))
+
+def _extract_calibration_features(
+    signal: np.ndarray,
+    x_mono: np.ndarray,
+    samplerate: float,
+    frame_size: int,
+    hop: int,
+    noise_percentile: float,
+) -> Dict[str, float]:
+    feats: Dict[str, float] = {}
+    feats.update(frequency_response_deviation_db(x_mono, samplerate=samplerate))
     feats.update(
         hum_components_db(
-            x,
+            x_mono,
             samplerate=samplerate,
             mains_freq=50.0,
             n_harmonics=6,
@@ -921,7 +942,7 @@ def extract_features(
     )
     feats.update(
         noise_floor_dbfs(
-            x,
+            x_mono,
             frame_size=max(frame_size, 4096),
             hop=max(hop, 2048),
             percentile=noise_percentile,
@@ -929,14 +950,72 @@ def extract_features(
     )
     feats.update(
         clipping_events(
-            x, clip_threshold=0.999, min_event_len=2, samplerate=samplerate
+            x_mono, clip_threshold=0.999, min_event_len=2, samplerate=samplerate
         )
     )
     feats.update(stereo_consistency(signal, samplerate=samplerate, max_lag_ms=2.0))
+    return feats
 
-    # 频带
+
+def _extract_band_features(x: np.ndarray, samplerate: float) -> Dict[str, float]:
+    feats: Dict[str, float] = {}
     for k, v in band_levels_db(x, samplerate=samplerate).items():
         feats[f"band_{k}"] = float(v)
+    return feats
+
+
+def extract_features(
+    signal: np.ndarray,
+    samplerate: float,
+    frame_size: int = 2048,
+    hop: int = 1024,
+    noise_percentile: float = 10.0,
+    silence_threshold_db: float = -45.0,
+    rolloff_percent: float = 0.85,
+    ref: float = 1.0,
+) -> Dict[str, float]:
+    """统一特征提取入口（扁平字典）。"""
+    x = _to_mono_float64(signal)
+    feats: Dict[str, float] = {}
+
+    feats.update(
+        _extract_level_noise_features(
+            x=x,
+            frame_size=frame_size,
+            hop=hop,
+            noise_percentile=noise_percentile,
+            ref=ref,
+        )
+    )
+    feats.update(
+        _extract_time_features(
+            x=x,
+            frame_size=frame_size,
+            hop=hop,
+            silence_threshold_db=silence_threshold_db,
+            ref=ref,
+        )
+    )
+    feats.update(
+        _extract_frequency_features(
+            x=x,
+            samplerate=samplerate,
+            frame_size=frame_size,
+            hop=hop,
+            rolloff_percent=rolloff_percent,
+        )
+    )
+    feats.update(
+        _extract_calibration_features(
+            signal=signal,
+            x_mono=x,
+            samplerate=samplerate,
+            frame_size=frame_size,
+            hop=hop,
+            noise_percentile=noise_percentile,
+        )
+    )
+    feats.update(_extract_band_features(x, samplerate=samplerate))
 
     return feats
 
