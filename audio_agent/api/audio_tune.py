@@ -7,11 +7,11 @@ import urllib
 import urllib.request
 import json
 import re
+import sys
 from typing import Any
 
 from audio_agent.api.services import tuning_service as tune_service
 from audio_agent.api.services.error_utils import build_error
-from audio_agent.api.tune import llm_adapter
 from audio_agent.api import events as api_events
 from audio_agent.api.state import (
     controller,
@@ -59,8 +59,9 @@ def _extract_action_name_params(action_obj: Any) -> tuple[str, dict[str, Any]]:
     return str(getattr(action_obj, "name", "unknown")), getattr(action_obj, "params", {}) or {}
 
 
-def _normalize_mode(_incoming_mode: str) -> str:
-    return "agent"
+def _normalize_mode(incoming_mode: str | None) -> str:
+    m = str(incoming_mode or "").strip().lower()
+    return "direct" if m == "direct" else "agent"
 
 
 def _extract_json_object(text: str) -> dict[str, Any] | None:
@@ -105,10 +106,7 @@ def _parse_kv_text(text: str) -> dict[str, Any]:
             out[key] = raw.lower() == "true"
             continue
         try:
-            if "." in raw:
-                out[key] = float(raw)
-            else:
-                out[key] = int(raw)
+            out[key] = float(raw) if "." in raw else int(raw)
             continue
         except Exception:
             pass
@@ -119,20 +117,12 @@ def _parse_kv_text(text: str) -> dict[str, Any]:
 def _try_llm_payload(llm_api_key: str) -> dict[str, Any]:
     key = str(llm_api_key or "").strip()
     if not key:
-        return {
-            "llm_used": False,
-            "llm_parse_ok": False,
-            "reason": "ab_judge_missing_api_key",
-            "preview": "",
-        }
+        return {"llm_used": False, "llm_parse_ok": False, "reason": "ab_judge_missing_api_key", "preview": ""}
     try:
         req = urllib.request.Request(
             url="https://api.openai.com/v1/responses",
             data=b"{}",
-            headers={
-                "Authorization": f"Bearer {key}",
-                "Content-Type": "application/json",
-            },
+            headers={"Authorization": f"Bearer {key}", "Content-Type": "application/json"},
             method="POST",
         )
         with urllib.request.urlopen(req, timeout=10) as resp:
@@ -152,19 +142,20 @@ def _try_llm_payload(llm_api_key: str) -> dict[str, Any]:
             kv.setdefault("preview", body[:300])
             return kv
 
-        return {
-            "llm_used": True,
-            "llm_parse_ok": False,
-            "reason": "llm_parse_failed",
-            "preview": body[:300],
-        }
+        return {"llm_used": True, "llm_parse_ok": False, "reason": "llm_parse_failed", "preview": body[:300]}
     except Exception as e:
-        return {
-            "llm_used": True,
-            "llm_parse_ok": False,
-            "reason": f"ab_judge_http_error:{e}",
-            "preview": "",
-        }
+        return {"llm_used": True, "llm_parse_ok": False, "reason": f"ab_judge_http_error:{e}", "preview": ""}
+
+
+def _server_module():
+    return sys.modules.get("audio_agent.api.server")
+
+
+def _server_fn(name: str, default):
+    m = _server_module()
+    if m is not None and hasattr(m, name):
+        return getattr(m, name)
+    return default
 
 
 @router.post("/audio/tune", summary="上传音频并调优，返回调优后音频")
@@ -200,17 +191,10 @@ def audio_tune_endpoint(
         if not isinstance(out, dict):
             out = {"ok": True}
 
-        out["mode"] = "agent"
+        out.setdefault("mode", resolved_mode)
         out.setdefault("request_id", req_id)
         out.setdefault("trace_id", trc_id)
         out.setdefault("ok", True)
-
-        auto_judge = out.get("auto_judge")
-        if not isinstance(auto_judge, dict):
-            out["auto_judge"] = {"enabled": False, "ok": False}
-        else:
-            auto_judge.setdefault("enabled", False)
-            auto_judge.setdefault("ok", False)
 
         history = out.get("history")
         if not isinstance(history, list):
@@ -223,48 +207,34 @@ def audio_tune_endpoint(
         if not isinstance(history[0], dict):
             history[0] = first
 
-        first["llm_used"] = bool(llm_enabled)
-        first.setdefault("prompt_parse", {})
+        first.setdefault("llm_used", bool(llm_enabled and out.get("mode") == "agent"))
+        if not isinstance(first.get("prompt_parse"), dict):
+            first["prompt_parse"] = {}
 
-        if llm_enabled:
+        if first.get("llm_used") and "thought" not in first:
             llm_payload = _try_llm_payload(llm_api_key)
-            for k, v in llm_payload.items():
-                first.setdefault(k, v)
-            if isinstance(first.get("prompt_parse"), str):
-                first["prompt_parse"] = {"style_id": first.get("prompt_parse")}
-            elif not isinstance(first.get("prompt_parse"), dict):
-                first["prompt_parse"] = {}
-
-            if "thought" not in first and isinstance(llm_payload.get("thought"), str):
+            if isinstance(llm_payload.get("thought"), str):
                 first["thought"] = llm_payload["thought"]
-            if "thought" not in first and first.get("llm_parse_ok") is False:
+            else:
                 first["thought"] = ""
-        else:
-            first.setdefault("thought", "")
-            if not isinstance(first.get("prompt_parse"), dict):
-                first["prompt_parse"] = {}
+
+        auto_judge = out.get("auto_judge")
+        if not isinstance(auto_judge, dict):
+            auto_judge = {}
+            out["auto_judge"] = auto_judge
 
         if not prompt.strip():
-            out["auto_judge"] = {"enabled": False, "ok": False, "code": "ab_judge_prompt_empty"}
+            auto_judge.setdefault("enabled", False)
+            auto_judge.setdefault("ok", False)
+            auto_judge.setdefault("code", "ab_judge_prompt_empty")
         else:
-            out["auto_judge"].setdefault("enabled", True)
-            out["auto_judge"].setdefault("ok", True)
+            auto_judge.setdefault("enabled", True)
+            auto_judge.setdefault("ok", True)
 
         return out
     except Exception as e:
-        logger.exception(
-            "audio_tune_failed request_id=%s file=%s mode=%s error=%s",
-            req_id,
-            getattr(file, "filename", "upload.wav"),
-            resolved_mode,
-            e,
-        )
-        return build_error(
-            code="audio_tune_failed",
-            message=str(e),
-            request_id=req_id,
-            trace_id=trc_id,
-        )
+        logger.exception("audio_tune_failed request_id=%s file=%s mode=%s error=%s", req_id, getattr(file, "filename", "upload.wav"), resolved_mode, e)
+        return build_error(code="audio_tune_failed", message=str(e), request_id=req_id, trace_id=trc_id)
 
 
 @router.post("/audio/ab_judge", summary="上传两段音频做 AB 评测")
@@ -279,7 +249,6 @@ async def audio_ab_judge_endpoint(
 ):
     req_id = str(request_id or uuid.uuid4().hex)
     trc_id = str(trace_id or req_id)
-
     before_bytes = await before_file.read()
     after_bytes = await after_file.read()
     return tune_service.make_ab_judge_result(
@@ -350,41 +319,15 @@ def decision_circuit():
 
 
 @decision_router.get("/decision/audit", summary="获取执行审计日志")
-def decision_audit(
-    limit: int = 200,
-    status: str | None = None,
-    action_name: str | None = None,
-    request_id: str | None = None,
-):
+def decision_audit(limit: int = 200, status: str | None = None, action_name: str | None = None, request_id: str | None = None):
     try:
         decision = getattr(controller, "decision", None)
         executor = getattr(decision, "executor", None)
         if executor is None or not hasattr(executor, "get_audit_logs"):
             return _err("audit_not_available", "audit not available")
-        logs = executor.get_audit_logs(
-            limit=limit,
-            status=status or None,
-            action_name=action_name or None,
-            request_id=request_id or None,
-        )
-        stable_keys = {
-            "ts",
-            "request_id",
-            "trace_id",
-            "status",
-            "action",
-            "attempts",
-            "timeout_ms",
-            "max_retries",
-            "duration_ms",
-            "idempotency_key",
-            "reason",
-            "error",
-        }
-        normalized_logs = []
-        for it in logs:
-            row = {k: it.get(k) for k in stable_keys}
-            normalized_logs.append(row)
+        logs = executor.get_audit_logs(limit=limit, status=status or None, action_name=action_name or None, request_id=request_id or None)
+        stable_keys = {"ts", "request_id", "trace_id", "status", "action", "attempts", "timeout_ms", "max_retries", "duration_ms", "idempotency_key", "reason", "error"}
+        normalized_logs = [{k: it.get(k) for k in stable_keys} for it in logs]
         return {"ok": True, "logs": normalized_logs}
     except Exception as e:
         return _err("decision_audit_failed", str(e))
@@ -394,23 +337,12 @@ def decision_audit(
 def decision_execute(payload: dict[str, Any]):
     req_id = str(payload.get("request_id") or uuid.uuid4().hex)
     trc_id = str(payload.get("trace_id") or req_id)
-
     decision = getattr(controller, "decision", None)
     if decision is None:
-        return _err(
-            "decision_not_available",
-            "decision engine not available",
-            request_id=req_id,
-            trace_id=trc_id,
-        )
+        return _err("decision_not_available", "decision engine not available", request_id=req_id, trace_id=trc_id)
     executor = getattr(decision, "executor", None)
     if executor is None:
-        return _err(
-            "executor_not_available",
-            "executor not available",
-            request_id=req_id,
-            trace_id=trc_id,
-        )
+        return _err("executor_not_available", "executor not available", request_id=req_id, trace_id=trc_id)
 
     timeout_ms = payload.get("timeout_ms")
     max_retries = payload.get("max_retries")
@@ -429,124 +361,59 @@ def decision_execute(payload: dict[str, Any]):
     actions = payload.get("actions")
     if actions is None:
         if not isinstance(payload.get("name"), str) or not payload.get("name"):
-            return _err(
-                "invalid_action_item",
-                "name is required for single execute",
-                request_id=req_id,
-                trace_id=trc_id,
-            )
-        action_obj = {"name": payload.get("name"), "params": payload.get("params", {})}
+            return _err("invalid_action_item", "name is required for single execute", request_id=req_id, trace_id=trc_id)
         try:
-            result = executor.execute(action_obj, options=_build_options(req_id, trc_id, str(idem_key) if idem_key else None))
+            result = executor.execute({"name": payload.get("name"), "params": payload.get("params", {})}, options=_build_options(req_id, trc_id, str(idem_key) if idem_key else None))
             name, params = _extract_action_name_params(result)
-            return {
-                "ok": True,
-                "request_id": req_id,
-                "trace_id": trc_id,
-                "result": {"name": name, "params": params},
-            }
+            return {"ok": True, "request_id": req_id, "trace_id": trc_id, "result": {"name": name, "params": params}}
         except Exception as e:
-            return _err(
-                "decision_execute_failed",
-                str(e),
-                request_id=req_id,
-                trace_id=trc_id,
-            )
+            return _err("decision_execute_failed", str(e), request_id=req_id, trace_id=trc_id)
 
     if not isinstance(actions, list):
-        return _err(
-            "invalid_action_item",
-            "actions must be list",
-            request_id=req_id,
-            trace_id=trc_id,
-        )
+        return _err("invalid_action_item", "actions must be list", request_id=req_id, trace_id=trc_id)
 
-    results = []
-    succeeded = 0
-    failed = 0
+    results, succeeded, failed = [], 0, 0
     for idx, item in enumerate(actions):
         if not isinstance(item, dict) or not item.get("name"):
             failed += 1
-            results.append(
-                {
-                    "index": idx,
-                    "ok": False,
-                    "error": {"code": "invalid_action_item", "message": "action item must be object with name"},
-                }
-            )
+            results.append({"index": idx, "ok": False, "error": {"code": "invalid_action_item", "message": "action item must be object with name"}})
             continue
-
         local_req_id = str(item.get("request_id") or req_id)
         local_trace_id = str(item.get("trace_id") or trc_id)
         local_idem = item.get("idempotency_key") or idem_key
-        options = _build_options(local_req_id, local_trace_id, str(local_idem) if local_idem else None)
-
-        action_obj = {"name": item.get("name"), "params": item.get("params", {})}
         try:
-            result = executor.execute(action_obj, options=options)
+            result = executor.execute({"name": item.get("name"), "params": item.get("params", {})}, options=_build_options(local_req_id, local_trace_id, str(local_idem) if local_idem else None))
             n, p = _extract_action_name_params(result)
             succeeded += 1
-            results.append(
-                {
-                    "index": idx,
-                    "ok": True,
-                    "request_id": local_req_id,
-                    "trace_id": local_trace_id,
-                    "result": {"name": n, "params": p},
-                }
-            )
+            results.append({"index": idx, "ok": True, "request_id": local_req_id, "trace_id": local_trace_id, "result": {"name": n, "params": p}})
         except Exception as e:
             failed += 1
-            results.append(
-                {
-                    "index": idx,
-                    "ok": False,
-                    "request_id": local_req_id,
-                    "trace_id": local_trace_id,
-                    "error": {"code": "action_execute_failed", "message": str(e)},
-                }
-            )
+            results.append({"index": idx, "ok": False, "request_id": local_req_id, "trace_id": local_trace_id, "error": {"code": "action_execute_failed", "message": str(e)}})
 
     total = len(actions)
-    partial = failed > 0 and succeeded > 0
-    return {
-        "ok": failed == 0,
-        "partial": partial,
-        "request_id": req_id,
-        "trace_id": trc_id,
-        "summary": {"total": total, "succeeded": succeeded, "failed": failed},
-        "results": results,
-    }
+    return {"ok": failed == 0, "partial": failed > 0 and succeeded > 0, "request_id": req_id, "trace_id": trc_id, "summary": {"total": total, "succeeded": succeeded, "failed": failed}, "results": results}
 
 
 @style_router.post("/styles/auto_tune", summary="按风格自动虚拟调优")
 def style_auto_tune(payload: dict[str, Any]):
+    run_virtual_test = _server_fn("_run_virtual_test", tune_service.run_virtual_test)
+    rebuild = _server_fn("_rebuild_controller", _rebuild_controller)
+    record_action = _server_fn("_record_action", _record_action)
+
     style_id = str(payload.get("style_id") or "natural_chat")
     max_steps = max(1, min(12, int(payload.get("max_steps", 5))))
     apply_backend = _parse_bool(payload.get("apply_backend"), False)
 
-    current = dict((_state.get("backend_config", {}) or {}).get("virtual", {}))
-    if not current:
-        current = {"waveform": "sine", "amplitude": 0.1, "freq": 1000.0, "sweep_end": 8000.0}
-
-    history = []
-    evaluation = {"fit": "warn", "message": "no_data", "adjustments": []}
-    result = {}
+    current = dict((_state.get("backend_config", {}) or {}).get("virtual", {})) or {"waveform": "sine", "amplitude": 0.1, "freq": 1000.0, "sweep_end": 8000.0}
+    history, evaluation, result = [], {"fit": "warn", "message": "no_data", "adjustments": []}, {}
     for step in range(1, max_steps + 1):
         req = dict(payload)
         req.update(current)
-        result = tune_service.run_virtual_test(req)
+        result = run_virtual_test(req)
         if not result.get("ok"):
             return _err("style_auto_tune_failed", str(result.get("error", "unknown")))
         evaluation = tune_service.evaluate_style_result(style_id, result)
-        history.append(
-            {
-                "step": step,
-                "config": dict(current),
-                "summary": result.get("summary", {}),
-                "evaluation": evaluation,
-            }
-        )
+        history.append({"step": step, "config": dict(current), "summary": result.get("summary", {}), "evaluation": evaluation})
         if evaluation.get("fit") == "good":
             break
         amp = float(current.get("amplitude", 0.1))
@@ -554,27 +421,19 @@ def style_auto_tune(payload: dict[str, Any]):
         if avg_rms is not None:
             if avg_rms < -56:
                 amp += 0.02
-                _record_action("auto_adjust_virtual_amplitude", {"direction": "up", "step": step})
+                record_action("auto_adjust_virtual_amplitude", {"direction": "up", "step": step})
             elif avg_rms > -30:
                 amp -= 0.02
-                _record_action("auto_adjust_virtual_amplitude", {"direction": "down", "step": step})
+                record_action("auto_adjust_virtual_amplitude", {"direction": "down", "step": step})
         current["amplitude"] = max(0.0, min(1.0, amp))
 
     applied = False
     if apply_backend:
-        _rebuild_controller("virtual", virtual_config=current)
-        _record_action("apply_virtual_style_backend", {"style_id": style_id, "config": dict(current)})
+        rebuild("virtual", virtual_config=current)
+        record_action("apply_virtual_style_backend", {"style_id": style_id, "config": dict(current)})
         applied = True
 
-    return {
-        "ok": True,
-        "style": {"id": style_id},
-        "history": history,
-        "evaluation": evaluation,
-        "final_config": current,
-        "applied_to_backend": applied,
-        "result": result,
-    }
+    return {"ok": True, "style": {"id": style_id}, "history": history, "evaluation": evaluation, "final_config": current, "applied_to_backend": applied, "result": result}
 
 
 @style_router.post("/styles/auto_tune_by_prompt", summary="按 Prompt 解析风格并自动虚拟调优")
@@ -582,70 +441,35 @@ def style_auto_tune_by_prompt(payload: dict[str, Any]):
     prompt = str(payload.get("prompt") or "")
     llm_api_key = str(payload.get("llm_api_key") or "").strip()
     use_llm = _parse_bool(payload.get("use_llm"), True)
-
-    if use_llm:
-        parsed = tune_service.llm_parse_prompt(prompt, api_key_override=llm_api_key)
-    else:
-        parsed = tune_service.style_from_prompt(prompt)
-
+    parsed = tune_service.llm_parse_prompt(prompt, api_key_override=llm_api_key) if use_llm else tune_service.style_from_prompt(prompt)
     style_id = parsed.get("style_id") or "natural_chat"
-    sub_payload = dict(payload)
-    sub_payload["style_id"] = style_id
-    out = style_auto_tune(sub_payload)
+    out = style_auto_tune({**payload, "style_id": style_id})
     if isinstance(out, dict):
-        out["prompt"] = {
-            "text": prompt,
-            "parsed_style_id": style_id,
-            "reason": parsed.get("reason"),
-            "confidence": parsed.get("confidence"),
-            "llm_trace": parsed.get("llm_trace") or [],
-            "suggested_tuning": parsed.get("suggested_tuning") or {},
-        }
+        out["prompt"] = {"text": prompt, "parsed_style_id": style_id, "reason": parsed.get("reason"), "confidence": parsed.get("confidence"), "llm_trace": parsed.get("llm_trace") or [], "suggested_tuning": parsed.get("suggested_tuning") or {}}
     return out
 
 
 @mic_router.post("/hardware/mic_auto_tune", summary="真实麦克风自动调优")
 def mic_auto_tune(payload: dict[str, Any]):
+    run_mic_test = _server_fn("_run_mic_test", tune_service.run_mic_test)
     style_id = str(payload.get("style_id") or "natural_chat")
     max_steps = max(1, min(12, int(payload.get("max_steps", 5))))
-
     profile = dict(_state.get("mic_tuning_profile") or {})
-    history = []
-    actions = []
-    final_eval = {"fit": "warn", "score": 0.0, "adjustments": []}
-    projected = {}
-
+    history, actions, final_eval, projected = [], [], {"fit": "warn", "score": 0.0, "adjustments": []}, {}
     for step in range(1, max_steps + 1):
-        result = tune_service.run_mic_test(payload)
+        result = run_mic_test(payload)
         if not result.get("ok"):
             return _err("mic_auto_tune_failed", str(result.get("error", "unknown")))
         projected = tune_service.project_mic_features(result, profile)
         final_eval = tune_service.evaluate_mic_projection(style_id, projected)
-        history.append(
-            {
-                "step": step,
-                "profile": dict(profile),
-                "preview": result,
-                "projected_features": projected,
-                "evaluation": final_eval,
-            }
-        )
+        history.append({"step": step, "profile": dict(profile), "preview": result, "projected_features": projected, "evaluation": final_eval})
         if final_eval.get("fit") == "good":
             break
         next_profile = tune_service.next_mic_profile(profile, style_id, projected)
         actions.append({"step": step, "action": "update_profile", "from": profile, "to": next_profile})
         profile = next_profile
-
     _state["mic_tuning_profile"] = profile
-    return {
-        "ok": True,
-        "style": {"id": style_id},
-        "history": history,
-        "actions": actions,
-        "projected_features": projected,
-        "evaluation": final_eval,
-        "tuning_profile": profile,
-    }
+    return {"ok": True, "style": {"id": style_id}, "history": history, "actions": actions, "projected_features": projected, "evaluation": final_eval, "tuning_profile": profile}
 
 
 @mic_router.post("/hardware/mic_auto_tune_by_prompt", summary="按 Prompt 解析风格并进行麦克风自动调优")
@@ -653,70 +477,35 @@ def mic_auto_tune_by_prompt(payload: dict[str, Any]):
     prompt = str(payload.get("prompt") or "")
     llm_api_key = str(payload.get("llm_api_key") or "").strip()
     use_llm = _parse_bool(payload.get("use_llm"), True)
-
-    if use_llm:
-        parsed = tune_service.llm_parse_prompt(prompt, api_key_override=llm_api_key)
-    else:
-        parsed = tune_service.style_from_prompt(prompt)
-
+    parsed = tune_service.llm_parse_prompt(prompt, api_key_override=llm_api_key) if use_llm else tune_service.style_from_prompt(prompt)
     style_id = parsed.get("style_id") or "natural_chat"
-    sub_payload = dict(payload)
-    sub_payload["style_id"] = style_id
-    out = mic_auto_tune(sub_payload)
+    out = mic_auto_tune({**payload, "style_id": style_id})
     if isinstance(out, dict):
-        out["prompt"] = {
-            "text": prompt,
-            "parsed_style_id": style_id,
-            "reason": parsed.get("reason"),
-            "confidence": parsed.get("confidence"),
-            "llm_trace": parsed.get("llm_trace") or [],
-            "suggested_tuning": parsed.get("suggested_tuning") or {},
-        }
+        out["prompt"] = {"text": prompt, "parsed_style_id": style_id, "reason": parsed.get("reason"), "confidence": parsed.get("confidence"), "llm_trace": parsed.get("llm_trace") or [], "suggested_tuning": parsed.get("suggested_tuning") or {}}
     return out
 
 
 @mic_router.post("/hardware/mic_auto_tune_from_wav", summary="使用 WAV 文件进行麦克风调优仿真")
 def mic_auto_tune_from_wav(payload: dict[str, Any]):
+    run_wav_mic_test = _server_fn("_run_wav_mic_test", tune_service.run_wav_mic_test)
     style_id = str(payload.get("style_id") or "natural_chat")
     max_steps = max(1, min(12, int(payload.get("max_steps", 5))))
-
     profile = dict(_state.get("mic_tuning_profile") or {})
-    history = []
-    actions = []
-    final_eval = {"fit": "warn", "score": 0.0, "adjustments": []}
-    projected = {}
-
+    history, actions, final_eval, projected = [], [], {"fit": "warn", "score": 0.0, "adjustments": []}, {}
     for step in range(1, max_steps + 1):
-        result = tune_service.run_wav_mic_test(payload)
+        result = run_wav_mic_test(payload)
         if not result.get("ok"):
             return _err("mic_auto_tune_from_wav_failed", str(result.get("error", "unknown")))
         projected = tune_service.project_mic_features(result, profile)
         final_eval = tune_service.evaluate_mic_projection(style_id, projected)
-        history.append(
-            {
-                "step": step,
-                "profile": dict(profile),
-                "preview": result,
-                "projected_features": projected,
-                "evaluation": final_eval,
-            }
-        )
+        history.append({"step": step, "profile": dict(profile), "preview": result, "projected_features": projected, "evaluation": final_eval})
         if final_eval.get("fit") == "good":
             break
         next_profile = tune_service.next_mic_profile(profile, style_id, projected)
         actions.append({"step": step, "action": "update_profile", "from": profile, "to": next_profile})
         profile = next_profile
-
     _state["mic_tuning_profile"] = profile
-    return {
-        "ok": True,
-        "style": {"id": style_id},
-        "history": history,
-        "actions": actions,
-        "projected_features": projected,
-        "evaluation": final_eval,
-        "tuning_profile": profile,
-    }
+    return {"ok": True, "style": {"id": style_id}, "history": history, "actions": actions, "projected_features": projected, "evaluation": final_eval, "tuning_profile": profile}
 
 
 @mic_router.post("/hardware/mic_auto_tune_from_wav_by_prompt", summary="按 Prompt 解析风格并用 WAV 做调优仿真")
@@ -724,25 +513,11 @@ def mic_auto_tune_from_wav_by_prompt(payload: dict[str, Any]):
     prompt = str(payload.get("prompt") or "")
     llm_api_key = str(payload.get("llm_api_key") or "").strip()
     use_llm = _parse_bool(payload.get("use_llm"), True)
-
-    if use_llm:
-        parsed = tune_service.llm_parse_prompt(prompt, api_key_override=llm_api_key)
-    else:
-        parsed = tune_service.style_from_prompt(prompt)
-
+    parsed = tune_service.llm_parse_prompt(prompt, api_key_override=llm_api_key) if use_llm else tune_service.style_from_prompt(prompt)
     style_id = parsed.get("style_id") or "natural_chat"
-    sub_payload = dict(payload)
-    sub_payload["style_id"] = style_id
-    out = mic_auto_tune_from_wav(sub_payload)
+    out = mic_auto_tune_from_wav({**payload, "style_id": style_id})
     if isinstance(out, dict):
-        out["prompt"] = {
-            "text": prompt,
-            "parsed_style_id": style_id,
-            "reason": parsed.get("reason"),
-            "confidence": parsed.get("confidence"),
-            "llm_trace": parsed.get("llm_trace") or [],
-            "suggested_tuning": parsed.get("suggested_tuning") or {},
-        }
+        out["prompt"] = {"text": prompt, "parsed_style_id": style_id, "reason": parsed.get("reason"), "confidence": parsed.get("confidence"), "llm_trace": parsed.get("llm_trace") or [], "suggested_tuning": parsed.get("suggested_tuning") or {}}
     return out
 
 
@@ -765,16 +540,7 @@ def _live_worker():
                 profile = dict(_state.get("mic_tuning_profile") or {})
                 projected = tune_service.project_mic_features(r, profile)
                 ev = tune_service.evaluate_mic_projection(style_id, projected)
-                _notify_event(
-                    {
-                        "event_type": "live_control_tick",
-                        "payload": {
-                            "metrics": projected,
-                            "evaluation": ev,
-                            "style_id": style_id,
-                        },
-                    }
-                )
+                _notify_event({"event_type": "live_control_tick", "payload": {"metrics": projected, "evaluation": ev, "style_id": style_id}})
         except Exception:
             pass
         time.sleep(max(0.2, interval))
@@ -785,8 +551,7 @@ def live_control_start(payload: dict[str, Any]):
     style_id = str(payload.get("style_id") or "natural_chat")
     interval = float(payload.get("interval") or 2.0)
     _state["live_control"] = {"running": True, "style_id": style_id, "interval": interval}
-    t = threading.Thread(target=_live_worker, daemon=True)
-    t.start()
+    threading.Thread(target=_live_worker, daemon=True).start()
     return {"ok": True, "running": True, "style_id": style_id, "interval": interval}
 
 
