@@ -208,11 +208,20 @@ def _call_llm_ab_judge(prompt_text: str, llm_api_key: str) -> dict[str, Any]:
     sig = inspect.signature(fn)
     params = sig.parameters
 
-    kwargs: dict[str, Any] = {
-        "prompt": prompt_text,
-        "mime_type": "audio/wav",
-        "api_key": llm_api_key,
-    }
+    kwargs: dict[str, Any] = {}
+
+    if "prompt" in params:
+        kwargs["prompt"] = prompt_text
+    if "mime_type" in params:
+        kwargs["mime_type"] = "audio/wav"
+
+    # 兼容不同命名的 API key 参数
+    if "api_key" in params:
+        kwargs["api_key"] = llm_api_key
+    elif "request_api_key" in params:
+        kwargs["request_api_key"] = llm_api_key
+    elif "llm_api_key" in params:
+        kwargs["llm_api_key"] = llm_api_key
 
     if "before_audio" in params:
         kwargs["before_audio"] = b""
