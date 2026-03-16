@@ -13,12 +13,7 @@ import logging
 
 
 class AbJudgeError(RuntimeError):
-    """自定义异常：A/B 判定调用最终失败时抛出。
-
-    Attributes:
-        code: 供上层识别的错误代码（如 'ab_judge_http_error' 等，含详细信息）
-        preview: 可选的响应预览文本，便于诊断
-    """
+    """自定义异常：A/B 判定调用最终失败时抛出。"""
 
     def __init__(
         self, message: str, *, code: str | None = None, preview: str | None = None
@@ -348,7 +343,8 @@ def _build_ab_judge_payloads(
     system_prompt = _ab_judge_system_prompt()
     audio_format = mime_type.split("/")[-1]
 
-    messages_audio_url = {
+    # 贴近你的示例：chat/completions + messages + audio_url
+    chat_audio_url = {
         "model": model_name,
         "messages": [
             {"role": "system", "content": system_prompt},
@@ -356,14 +352,8 @@ def _build_ab_judge_payloads(
                 "role": "user",
                 "content": [
                     {"type": "text", "text": user_prompt},
-                    {
-                        "type": "audio_url",
-                        "audio_url": {"url": f"data:{mime_type};base64,{before_audio_base64}"},
-                    },
-                    {
-                        "type": "audio_url",
-                        "audio_url": {"url": f"data:{mime_type};base64,{after_audio_base64}"},
-                    },
+                    {"type": "audio_url", "audio_url": {"url": f"data:{mime_type};base64,{before_audio_base64}"}},
+                    {"type": "audio_url", "audio_url": {"url": f"data:{mime_type};base64,{after_audio_base64}"}},
                 ],
             },
         ],
@@ -371,6 +361,7 @@ def _build_ab_judge_payloads(
         "max_tokens": 10240,
     }
 
+    messages_audio_url = dict(chat_audio_url)
     messages_input_audio = {
         "model": model_name,
         "messages": [
@@ -399,6 +390,7 @@ def _build_ab_judge_payloads(
     }
 
     return {
+        "chat.audio_url": chat_audio_url,
         "messages.audio_url": messages_audio_url,
         "messages.input_audio": messages_input_audio,
         "messages.text_only_meta": text_only,
@@ -409,16 +401,20 @@ def _build_ab_judge_candidate_calls(
     api_url: str,
     payloads: dict[str, dict[str, Any]],
 ) -> list[tuple[str, dict[str, Any], str]]:
-    calls: list[tuple[str, dict[str, Any], str]] = [
-        (api_url, payloads["messages.audio_url"], "messages.audio_url"),
-        (api_url, payloads["messages.input_audio"], "messages.input_audio"),
-        (api_url, payloads["messages.text_only_meta"], "messages.text_only_meta"),
-    ]
-    if "/v1/chat/completions" in api_url:
+    calls: list[tuple[str, dict[str, Any], str]] = []
+    if "/v1/messages" in api_url:
+        cc_url = api_url.replace("/v1/messages", "/v1/chat/completions")
+        calls.append((cc_url, payloads["chat.audio_url"], "chat.audio_url"))
+        calls.append((api_url, payloads["messages.audio_url"], "messages.audio_url"))
+    elif "/v1/chat/completions" in api_url:
         msg_url = api_url.replace("/v1/chat/completions", "/v1/messages")
-        calls.insert(0, (msg_url, payloads["messages.audio_url"], "messages.audio_url"))
-        calls.insert(1, (msg_url, payloads["messages.input_audio"], "messages.input_audio"))
-        calls.insert(2, (msg_url, payloads["messages.text_only_meta"], "messages.text_only_meta"))
+        calls.append((api_url, payloads["chat.audio_url"], "chat.audio_url"))
+        calls.append((msg_url, payloads["messages.audio_url"], "messages.audio_url"))
+    else:
+        calls.append((api_url, payloads["chat.audio_url"], "chat.audio_url"))
+
+    calls.append((api_url if "/v1/messages" in api_url else api_url.replace("/v1/chat/completions", "/v1/messages"), payloads["messages.input_audio"], "messages.input_audio"))
+    calls.append((api_url if "/v1/messages" in api_url else api_url.replace("/v1/chat/completions", "/v1/messages"), payloads["messages.text_only_meta"], "messages.text_only_meta"))
     return calls
 
 
@@ -491,9 +487,7 @@ def llm_ab_judge_audio_pair(
         or os.environ.get("OPENAI_API_KEY")
         or os.environ.get("LLM_API_KEY")
     )
-    api_url = os.environ.get(
-        "AB_JUDGE_API_URL", "https://modelservice.jdcloud.com/v1/messages"
-    )
+    api_url = os.environ.get("AB_JUDGE_API_URL", "https://modelservice.jdcloud.com/v1/messages")
     timeout = int(os.environ.get("AB_JUDGE_TIMEOUT", "120"))
 
     if not api_key:
@@ -560,8 +554,7 @@ def llm_ab_judge_audio_pair(
             )
             prefix = "ab_judge_gateway_error" if code in {502, 503, 504} else "ab_judge_http_error"
             last_http_err = (
-                f"{prefix}:status={code};shape={call_tag};url={call_url};"
-                f"model={model_name};body={preview}"
+                f"{prefix}:status={code};shape={call_tag};url={call_url};model={model_name};body={preview}"
             )
             continue
         except RuntimeError as exc:
