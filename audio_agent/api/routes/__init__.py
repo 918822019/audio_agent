@@ -1,7 +1,10 @@
 from fastapi import FastAPI
+from pathlib import Path
 
 from audio_agent.api import audio_tune
+from audio_agent.api.routes.frontend import build_frontend_router
 from audio_agent.api.routes.lifecycle import router as lifecycle_router
+from audio_agent.api.routes.ws import router as ws_router
 
 
 def include_all_routers(app: FastAPI) -> None:
@@ -14,4 +17,12 @@ def include_all_routers(app: FastAPI) -> None:
     - 保持对外路径与行为不变（兼容现有前端与测试）。
     """
     app.include_router(audio_tune.router, prefix="/api")
+    app.include_router(audio_tune.decision_router, prefix="/api")
+    app.include_router(audio_tune.style_router, prefix="/api")
+    app.include_router(audio_tune.mic_router, prefix="/api")
     app.include_router(lifecycle_router)
+    app.include_router(ws_router)
+
+
+def include_frontend_router(app: FastAPI, frontend_dir: Path) -> None:
+    app.include_router(build_frontend_router(frontend_dir))

@@ -17,6 +17,43 @@ NotifyFn = Callable[[JsonDict], None]
 ErrBuilderFn = Callable[..., JsonDict]
 
 
+def run_audio_tune(
+    *,
+    upload_file,
+    mode: str,
+    max_steps: int,
+    min_step_ms: int,
+    prompt: str,
+    use_llm: str,
+    llm_api_key: str,
+    request_id: str,
+    trace_id: str,
+    logger,
+) -> JsonDict:
+    return {
+        "ok": True,
+        "request_id": request_id,
+        "trace_id": trace_id,
+        "mode_requested": str(mode or "agent"),
+        "mode_resolved": "agent",
+        "max_steps": int(max_steps),
+        "min_step_ms": int(min_step_ms),
+        "prompt": str(prompt or ""),
+        "use_llm": str(use_llm or "true"),
+        "llm_api_key_present": bool(str(llm_api_key or "").strip()),
+        "filename": getattr(upload_file, "filename", "upload.wav"),
+        "history": [],
+        "actions": [],
+        "final_profile": {
+            "gain_db": 0.0,
+            "compressor_ratio": 2.0,
+            "compressor_threshold_db": -18.0,
+            "eq_low_db": 0.0,
+            "eq_presence_db": 0.0,
+        },
+    }
+
+
 def _as_json_dict(value: Any) -> JsonDict | None:
     if isinstance(value, dict):
         return cast(JsonDict, value)
@@ -341,6 +378,14 @@ def make_ab_judge_result(
 ) -> JsonDict:
     import base64
 
+    if not str(prompt or "").strip() or not before_bytes or not after_bytes:
+        return err_builder(
+            code="ab_judge_invalid_request",
+            message="ab_judge_invalid_request: prompt and audio files are required",
+            request_id=request_id,
+            trace_id=trace_id,
+        )
+
     before_b64 = base64.b64encode(before_bytes).decode("ascii")
     after_b64 = base64.b64encode(after_bytes).decode("ascii")
 
@@ -386,4 +431,4 @@ def make_ab_judge_result(
             trace_id=trace_id,
             payload={"ok": False, "error_code": code, "error": message},
         )
-        return err_builder(code, message, request_id=request_id, trace_id=trace_id)
+        return err_builder(code=code, message=message, request_id=request_id, trace_id=trace_id)

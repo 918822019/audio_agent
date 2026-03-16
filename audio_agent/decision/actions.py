@@ -77,7 +77,7 @@ class ActionExecutor:
         # 熔断状态
         self._consecutive_failures = 0
         self._circuit_fail_threshold = max(1, int(circuit_fail_threshold))
-        self._circuit_open_seconds = max(1.0, float(circuit_open_seconds))
+        self._circuit_open_seconds = max(0.01, float(circuit_open_seconds))
         self._circuit_open_until = 0.0
 
     def _now(self) -> float:
@@ -241,6 +241,8 @@ class ActionExecutor:
         """
         now = self._now()
         is_open = now < self._circuit_open_until
+        if not is_open and self._consecutive_failures > 0:
+            self._consecutive_failures = 0
         return {
             "is_open": is_open,
             "open_until": self._circuit_open_until,

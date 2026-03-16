@@ -15,7 +15,8 @@ title: audio_agent 文档
 2. [架构与模块](架构与模块.md)
 3. [音频调优与契约](音频调优.md)
 4. [计划总览](plans.md)
-5. [文档入口](index.md)
+5. [测试失败修复指南](test_failure_fix_guide.md)
+6. [文档入口](index.md)
 
 ---
 

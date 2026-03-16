@@ -1,13 +1,12 @@
-import asyncio
 import logging
 
-from fastapi import FastAPI, WebSocket, WebSocketDisconnect
+from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
-from fastapi.responses import FileResponse
 
-from audio_agent.api import events as api_events
-from audio_agent.api.routes import include_all_routers
+from audio_agent.api import audio_tune
+from audio_agent.api.tune import llm_adapter
+from audio_agent.api.routes import include_all_routers, include_frontend_router
 from audio_agent.api.state import frontend_directory
 
 
@@ -35,23 +34,4 @@ app.add_middleware(
 frontend_dir = frontend_directory()
 if frontend_dir is not None:
     app.mount("/static", StaticFiles(directory=str(frontend_dir), html=True), name="frontend")
-
-    @app.get("/", summary="前端首页", description="返回前端控制台入口页面（frontend/index.html）。", tags=["frontend"])
-    async def root_index():
-        index_file = frontend_dir / "index.html"
-        if index_file.exists():
-            return FileResponse(str(index_file))
-        return {"ok": False, "error": "index not found"}
-
-
-@app.websocket("/ws/agent")
-async def ws_agent(ws: WebSocket):
-    await ws.accept()
-    await api_events.register(ws)
-    try:
-        while True:
-            await asyncio.sleep(1.0)
-    except WebSocketDisconnect:
-        pass
-    finally:
-        await api_events.unregister(ws)
+    include_frontend_router(app, frontend_dir)
