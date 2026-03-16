@@ -7,13 +7,9 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 
-from audio_agent.api import audio_tune
 from audio_agent.api.routes import include_all_routers, include_frontend_router
 from audio_agent.api.state import (
     frontend_directory,
-    controller,
-    _rebuild_controller,
-    _record_action,
 )
 from audio_agent.api.services import tuning_service
 
@@ -97,17 +93,8 @@ app = FastAPI(
 )
 logger = logging.getLogger("audio_agent.api.server")
 
-# 统一路由注册
+# 统一路由注册（单点，避免重复 include）
 include_all_routers(app)
-
-# 向后兼容：显式挂载 audio_tune 路由（带 /api 与 legacy /audio）
-app.include_router(audio_tune.router, prefix="/api")
-app.include_router(audio_tune.router)
-
-# decision/style/mic 仅保留 /api 前缀
-app.include_router(audio_tune.decision_router, prefix="/api")
-app.include_router(audio_tune.style_router, prefix="/api")
-app.include_router(audio_tune.mic_router, prefix="/api")
 
 # 向后兼容：为集成测试保留可 monkeypatch 的模块级别名
 _run_virtual_test = getattr(

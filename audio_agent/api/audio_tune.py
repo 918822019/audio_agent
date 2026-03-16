@@ -378,6 +378,7 @@ def audio_tune_endpoint(
 
     api_events.set_trace_context(req_id, trc_id)
     trace = _TraceSession(req_id, trc_id, "audio_tune_endpoint")
+    endpoint_started = time.perf_counter()
 
     with _trace_span(
         req_id,
@@ -439,7 +440,6 @@ def audio_tune_endpoint(
             if not isinstance(out, dict):
                 out = {"ok": False, "error": {"code": "invalid_service_output", "message": "service did not return dict"}}
 
-            # 关键修复：service 已明确失败时，直接透传，不再伪装成功结构
             if out.get("ok") is False:
                 _log_info(
                     "trace_summary endpoint=audio_tune_endpoint service_failed error=%s",
@@ -457,6 +457,26 @@ def audio_tune_endpoint(
                 )
                 out.setdefault("request_id", req_id)
                 out.setdefault("trace_id", trc_id)
+                _notify_event(
+                    {
+                        "event_type": "tune_chain_summary",
+                        "request_id": req_id,
+                        "trace_id": trc_id,
+                        "source": "api.audio_tune",
+                        "payload": {
+                            "ok": False,
+                            "endpoint": "/audio/tune",
+                            "requested_mode": requested_mode,
+                            "resolved_mode": resolved_mode,
+                            "service_ok": False,
+                            "error": api_events.summarize_for_trace(out.get("error") or {}),
+                            "steps": len(out.get("history") or []),
+                            "actions": len(out.get("actions") or []),
+                            "stop_reason": out.get("stop_reason"),
+                            "total_elapsed_ms": round((time.perf_counter() - endpoint_started) * 1000.0, 2),
+                        },
+                    }
+                )
                 return out
 
             out["mode"] = "agent"
@@ -523,6 +543,30 @@ def audio_tune_endpoint(
                     }
                 },
             )
+            _notify_event(
+                {
+                    "event_type": "tune_chain_summary",
+                    "request_id": req_id,
+                    "trace_id": trc_id,
+                    "source": "api.audio_tune",
+                    "payload": {
+                        "ok": True,
+                        "endpoint": "/audio/tune",
+                        "requested_mode": requested_mode,
+                        "resolved_mode": resolved_mode,
+                        "service_ok": True,
+                        "steps": len(out.get("history") or []),
+                        "actions": len(out.get("actions") or []),
+                        "fit": (out.get("evaluation") or {}).get("fit") if isinstance(out.get("evaluation"), dict) else None,
+                        "stop_reason": out.get("stop_reason"),
+                        "best_step": out.get("best_step"),
+                        "best_score": out.get("best_score"),
+                        "llm_invalid_count": ((out.get("agent_debug") or {}).get("llm_invalid_count") if isinstance(out.get("agent_debug"), dict) else None),
+                        "forced_numeric_count": ((out.get("agent_debug") or {}).get("forced_numeric_count") if isinstance(out.get("agent_debug"), dict) else None),
+                        "total_elapsed_ms": round((time.perf_counter() - endpoint_started) * 1000.0, 2),
+                    },
+                }
+            )
             return out
         except Exception as e:
             tb = traceback.format_exc()
@@ -535,6 +579,23 @@ def audio_tune_endpoint(
                 kind="summary",
                 fields={"error": str(e)},
                 io={"out": {"ok": False, "error": str(e)}},
+            )
+            _notify_event(
+                {
+                    "event_type": "tune_chain_summary",
+                    "request_id": req_id,
+                    "trace_id": trc_id,
+                    "source": "api.audio_tune",
+                    "payload": {
+                        "ok": False,
+                        "endpoint": "/audio/tune",
+                        "requested_mode": requested_mode,
+                        "resolved_mode": resolved_mode,
+                        "service_ok": False,
+                        "error": str(e),
+                        "total_elapsed_ms": round((time.perf_counter() - endpoint_started) * 1000.0, 2),
+                    },
+                }
             )
             return build_error(code="audio_tune_failed", message=str(e), request_id=req_id, trace_id=trc_id)
         finally:
