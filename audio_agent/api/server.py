@@ -74,6 +74,17 @@ def _configure_logging() -> None:
     )
 
 
+def _not_implemented_service(name: str):
+    def _fn(*args, **kwargs):
+        return {
+            "ok": False,
+            "error": f"{name}_not_implemented",
+            "message": f"{name} is not implemented in audio_agent.api.services.tuning_service",
+        }
+
+    return _fn
+
+
 _configure_logging()
 
 app = FastAPI(
@@ -96,9 +107,15 @@ app.include_router(audio_tune.style_router)
 app.include_router(audio_tune.mic_router)
 
 # 向后兼容：为集成测试保留可 monkeypatch 的模块级别名
-_run_virtual_test = tuning_service.run_virtual_test
-_run_mic_test = tuning_service.run_mic_test
-_run_wav_mic_test = tuning_service.run_wav_mic_test
+_run_virtual_test = getattr(
+    tuning_service, "run_virtual_test", _not_implemented_service("run_virtual_test")
+)
+_run_mic_test = getattr(
+    tuning_service, "run_mic_test", _not_implemented_service("run_mic_test")
+)
+_run_wav_mic_test = getattr(
+    tuning_service, "run_wav_mic_test", _not_implemented_service("run_wav_mic_test")
+)
 
 app.add_middleware(
     CORSMiddleware,
