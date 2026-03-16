@@ -1,5 +1,17 @@
 import numpy as np
-from audio_agent.analysis import snr_db, thd_percent, band_levels_db, estimate_noise_rms
+from audio_agent.analysis import (
+    snr_db,
+    thd_percent,
+    band_levels_db,
+    estimate_noise_rms,
+    zero_crossing_rate,
+    spectral_shape_features,
+    crest_factor_db,
+    short_time_energy_stats,
+    silence_ratio,
+    rms_fluctuation_db,
+    extract_features,
+)
 
 
 FS = 48000
@@ -65,3 +77,72 @@ def test_band_levels_identify_dominant_band():
     # 30-150Hz 段应当为最大
     assert levels["30-150Hz"] > levels["150-500Hz"]
     assert levels["150-500Hz"] > levels["500-5000Hz"]
+
+
+def test_zero_crossing_rate_higher_for_high_freq():
+    t = np.arange(0, 1.0, 1.0 / FS)
+    low = np.sin(2 * np.pi * 100.0 * t)
+    high = np.sin(2 * np.pi * 2000.0 * t)
+    z_low = zero_crossing_rate(low)["zcr_mean"]
+    z_high = zero_crossing_rate(high)["zcr_mean"]
+    assert z_high > z_low
+
+
+def test_spectral_shape_features_sine_around_expected_centroid():
+    t = np.arange(0, 1.0, 1.0 / FS)
+    f0 = 1000.0
+    sig = np.sin(2 * np.pi * f0 * t)
+    feats = spectral_shape_features(sig, FS)
+    assert abs(feats["spectral_centroid_hz"] - f0) < 150.0
+    assert feats["spectral_rolloff_hz"] > 0
+    assert feats["spectral_flatness"] >= 0.0
+
+
+def test_crest_factor_of_sine_close_to_3db():
+    t = np.arange(0, 1.0, 1.0 / FS)
+    sig = np.sin(2 * np.pi * 440.0 * t)
+    cf = crest_factor_db(sig)
+    assert abs(cf - 3.0103) < 0.3
+
+
+def test_short_time_energy_stats_and_fluctuation_nonnegative():
+    t = np.arange(0, 1.0, 1.0 / FS)
+    sig = 0.1 * np.sin(2 * np.pi * 440.0 * t)
+    stats = short_time_energy_stats(sig)
+    assert stats["ste_mean"] >= 0.0
+    assert stats["ste_std"] >= 0.0
+    fluc = rms_fluctuation_db(sig)
+    assert fluc >= 0.0
+
+
+def test_silence_ratio_detects_half_silence():
+    t = np.arange(0, 2.0, 1.0 / FS)
+    sig = np.zeros_like(t)
+    sig[FS:] = 0.5 * np.sin(2 * np.pi * 440.0 * np.arange(0, 1.0, 1.0 / FS))
+    ratio = silence_ratio(sig, threshold_db=-40.0)
+    assert 0.35 < ratio < 0.65
+
+
+def test_extract_features_contains_expected_keys():
+    t = np.arange(0, 1.0, 1.0 / FS)
+    sig = 0.5 * np.sin(2 * np.pi * 440.0 * t)
+    feats = extract_features(sig, FS)
+    keys = {
+        "rms_db",
+        "crest_factor_db",
+        "noise_rms_est",
+        "snr_db_est",
+        "zcr_mean",
+        "ste_mean",
+        "silence_ratio",
+        "rms_fluctuation_db",
+        "spectral_centroid_hz",
+        "spectral_bandwidth_hz",
+        "spectral_rolloff_hz",
+        "spectral_flatness",
+        "band_30-150Hz",
+        "band_150-500Hz",
+        "band_500-5000Hz",
+    }
+    assert keys.issubset(set(feats.keys()))
+    assert np.isfinite(feats["rms_db"])

@@ -7,6 +7,7 @@
 - `fft.py`：频谱计算（`compute_spectrum`）
 - `dynamics.py`：电平与动态范围（`rms_db`、`peak_db`、`dynamic_range_db`）
 - `latency.py`：延迟估计（`estimate_delay`）
+- `metrics.py`：质量与统计特征（SNR、THD、分带能量、F0、VAD 及更多分析特征）
 
 ## 使用入口
 
@@ -17,3 +18,15 @@
 
 - 支持 `1-D` 或 `2-D` numpy 数组输入
 - 多通道输入默认做通道平均后分析
+
+## 新增特征（metrics）
+
+除原有 `snr_db / thd_percent / band_levels_db / estimate_noise_rms` 外，还提供：
+
+- `zero_crossing_rate`：过零率统计（均值/方差/中位数）
+- `spectral_shape_features`：谱质心、谱带宽、谱滚降、谱平坦度
+- `crest_factor_db`：峰值因子（dB）
+- `short_time_energy_stats`：短时能量统计（均值/方差/分位数）
+- `silence_ratio`：静音占比（低于阈值 dBFS 的帧比例）
+- `rms_fluctuation_db`：RMS 时变波动（dB 标准差）
+- `extract_features`：统一聚合特征接口，返回扁平 `Dict[str, float]`

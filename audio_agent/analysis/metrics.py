@@ -15,6 +15,14 @@ from .fft import compute_spectrum
 from .dynamics import rms_db
 
 
+def _to_mono_float64(signal: np.ndarray) -> np.ndarray:
+    """将输入信号转换为 float64 单声道。"""
+    x = np.asarray(signal, dtype=np.float64)
+    if x.ndim > 1:
+        x = np.mean(x, axis=1)
+    return x
+
+
 def _frame_rms(
     signal: np.ndarray, frame_size: int = 2048, hop: int = 1024
 ) -> np.ndarray:
@@ -35,10 +43,7 @@ def _frame_rms(
         帧间重叠率为 (frame_size - hop) / frame_size，默认约 50% 重叠。
     """
     # 转换为 float64 精度以保证计算准确性
-    x = np.asarray(signal, dtype=np.float64)
-    # 多通道信号平均为单声道
-    if x.ndim > 1:
-        x = np.mean(x, axis=1)
+    x = _to_mono_float64(signal)
     N = x.shape[0]
     # 信号过短时返回整体 RMS
     if N < frame_size:
@@ -49,6 +54,22 @@ def _frame_rms(
         f = x[i : i + frame_size]
         frames.append(np.sqrt(np.mean(f * f)))
     return np.array(frames)
+
+
+def _frame_signal(
+    signal: np.ndarray, frame_size: int = 2048, hop: int = 1024
+) -> np.ndarray:
+    """将信号按帧切分为 shape=(n_frames, frame_size) 的数组。"""
+    x = _to_mono_float64(signal)
+    N = x.shape[0]
+    if N < frame_size:
+        pad = np.zeros(frame_size, dtype=np.float64)
+        pad[:N] = x
+        return pad[None, :]
+    frames = []
+    for i in range(0, N - frame_size + 1, hop):
+        frames.append(x[i : i + frame_size])
+    return np.stack(frames, axis=0)
 
 
 def estimate_noise_rms(
@@ -113,37 +134,21 @@ def snr_db(signal: np.ndarray, noise: Optional[np.ndarray] = None, **kwargs) -> 
     Returns:
         信噪比值（单位：dB）。计算公式：SNR = 20 * log10(signal_rms / noise_rms)
         当噪声或信号能量为 0 时返回负无穷（float("-inf")）。
-
-    Example:
-        >>> # 自动估计噪声
-        >>> snr = snr_db(audio_signal)
-        >>> 
-        >>> # 提供独立噪声采样
-        >>> snr = snr_db(mixed_signal, noise_reference)
-        >>> 
-        >>> # 提供同步噪声（更准确）
-        >>> snr = snr_db(microphone_signal, noise_floor_recording)
     """
-    # 转换为 numpy 数组并确保精度
-    x = np.asarray(signal, dtype=np.float64)
+    x = _to_mono_float64(signal)
     if noise is None:
-        # 无噪声参考时，自动估计背景噪声
         noise_rms = estimate_noise_rms(
-            signal,
+            x,
             **{
                 k: v
                 for k, v in kwargs.items()
                 if k in ("frame_size", "hop", "percentile")
             },
         )
-        # 计算整体信号 RMS
         sig_rms = float(np.sqrt(np.mean(x**2)))
     else:
-        # 有噪声参考时的处理
-        n = np.asarray(noise, dtype=np.float64)
-        # 直接使用提供的噪声信号的 RMS
+        n = _to_mono_float64(noise)
         noise_rms = float(np.sqrt(np.mean(n**2)))
-        # 如果提供了与 signal 等长的噪声序列，使用净信号 (mix - noise) 来估计信号 RMS
         if n.shape == x.shape:
             sig_clean = x - n
             sig_rms = float(np.sqrt(np.mean(sig_clean**2)))
@@ -161,90 +166,41 @@ def thd_percent(
     fmin: float = 50.0,
     fmax: float = 2000.0,
 ) -> float:
-    """估算总谐波失真 THD（Total Harmonic Distortion），以百分比表示。
-
-    通过检测信号的基频及其谐波成分，计算谐波失真占总信号的比例。
-    采用频域 + 时域混合方法：先在频域搜索基频候选，再使用时域正交投影
-    精确估计各次谐波的幅值，提高测量精度。
-
-    Args:
-        signal: 输入信号数组，通常为单频正弦测试音或其录音。
-        samplerate: 采样率（Hz），用于频率计算和时间轴转换。
-        n_harmonics: 考虑的谐波次数上限，默认 5。即计算 2~5 次谐波的贡献。
-        fmin: 基频搜索范围的下限（Hz），默认 50.0 Hz。
-        fmax: 基频搜索范围的上限（Hz），默认 2000.0 Hz。
-
-    Returns:
-        THD 百分比值。例如 3.5 表示 3.5% 的总谐波失真。
-        计算公式：THD = sqrt(Σ(Ak²)) / A1 × 100%，其中 A1 为基波幅值，Ak 为第 k 次谐波幅值。
-        若无法确定基频或幅值为 0 则返回 NaN。
-
-    Note:
-        - 该方法对窄带正弦信号精度较高，适合音频设备失真测试
-        - 对于复杂或非平稳信号，测量结果可能受窗函数和频率分辨率影响
-        - 建议使用足够长的信号片段以提高频率分辨率
-
-    Example:
-        >>> # 测试 1kHz 正弦波的失真
-        >>> thd = thd_percent(sine_wave, samplerate=48000, fmin=900, fmax=1100)
-        >>> print(f"THD: {thd:.2f}%")
-    """
-    # 提高 FFT 点数以获得更高的频率分辨率，便于精确测量谐波幅值
-    N = np.asarray(signal).shape[0]
+    """估算总谐波失真 THD（Total Harmonic Distortion），以百分比表示。"""
+    x = _to_mono_float64(signal)
+    N = x.shape[0]
     n_fft = max(4096, N * 8)
-    freqs, mag = compute_spectrum(signal, samplerate, n_fft=n_fft)
-    # 在指定频率范围内搜索幅值最大的频点作为基频候选
+    freqs, mag = compute_spectrum(x, samplerate, n_fft=n_fft)
     mask = (freqs >= fmin) & (freqs <= fmax)
     if not np.any(mask):
         return float("nan")
-    # 获取搜索范围内的所有频点索引
     idx_range = np.where(mask)[0]
     idx_fund_offset = int(idx_range[np.argmax(mag[idx_range])])
     fund_freq = freqs[idx_fund_offset]
     fund_mag = mag[idx_fund_offset]
-    # 基频无效检查
     if fund_mag <= 0 or fund_freq <= 0:
         return float("nan")
 
-    # 准备时域正交投影所需的时间轴
-    N = np.asarray(signal).shape[0]
     t = np.arange(N) / float(samplerate)
 
     def amp_at(freq: float) -> float:
-        """通过时域正交投影计算指定频率成分的幅值。
-        
-        使用最小二乘法将信号投影到该频率的正弦和余弦基函数上，
-        从而精确估计该频率成分的幅值。
-        
-        Args:
-            freq: 目标频率（Hz）
-            
-        Returns:
-            该频率成分的幅值估计
-        """
-        # 构建该频率的正弦和余弦基函数
         c = np.cos(2.0 * np.pi * freq * t)
         s = np.sin(2.0 * np.pi * freq * t)
-        # 因为信号可能为 sin 的线性组合，使用 2/N 因子恢复幅值
-        re = 2.0 / N * float(np.sum(np.asarray(signal) * c))
-        im = 2.0 / N * float(np.sum(np.asarray(signal) * s))
+        re = 2.0 / N * float(np.sum(x * c))
+        im = 2.0 / N * float(np.sum(x * s))
         return float(np.sqrt(re * re + im * im))
 
-    # 估计基波幅值
     fund_amp = amp_at(fund_freq)
     if fund_amp <= 0:
         return float("nan")
-    # 累加所有谐波的平方幅值
     harm_sum_sq = 0.0
     for k in range(2, n_harmonics + 1):
         target = fund_freq * k
-        # 检查谐波频率是否超过奈奎斯特频率
         if target > samplerate / 2.0:
             break
         a = amp_at(target)
         harm_sum_sq += a * a
 
-    # 计算 THD 百分比
     thd = (np.sqrt(harm_sum_sq) / fund_amp) * 100.0
     return float(thd)
 
@@ -255,63 +211,220 @@ def band_levels_db(
     bands: Optional[List[Tuple[float, float]]] = None,
     ref: float = 1.0,
 ) -> Dict[str, float]:
-    """返回若干频带（Hz）内的能量（以 dB 表示）。
-
-    基于 FFT 频谱分析，计算每个频带内所有频率成分的能量总和，
-    并转换为分贝值。用于快速诊断音频信号的频谱分布特性。
-
-    Args:
-        signal: 输入信号数组，支持 1-D（单声道）或 2-D（多通道）。
-        samplerate: 采样率（Hz），用于频率轴计算。
-        bands: 频带列表，每个元素为 (low_freq, high_freq) 元组，单位 Hz。
-               默认值为 [(30,150),(150,500),(500,5000)]，分别对应：
-               - 低频带：30-150Hz（低音、底鼓等）
-               - 中低频带：150-500Hz（人声基频、和声等）
-               - 中高频带：500-5000Hz（人声清晰度、乐器细节等）
-        ref: 参考幅值，用于 dB 计算，默认 1.0。
-
-    Returns:
-        字典，键为频带名称字符串（格式："low-highHz"），值为对应的能量（dB）。
-        当某频带无有效能量时返回负无穷（float("-inf")）。
-
-    Note:
-        这里使用的是幅值谱的均方近似来估计频带能量，作为快速诊断手段。
-        若需严格的带通能量，请先对时域信号做带通滤波再计算时域 RMS。
-
-    Example:
-        >>> levels = band_levels_db(audio_signal, samplerate=48000)
-        >>> print(levels)
-        {'30-150Hz': -12.5, '150-500Hz': -8.3, '500-5000Hz': -15.2}
-    """
-    # 使用默认频带设置
+    """返回若干频带（Hz）内的能量（以 dB 表示）。"""
     if bands is None:
         bands = [(30.0, 150.0), (150.0, 500.0), (500.0, 5000.0)]
-    # 计算信号的幅度谱
     freqs, mag = compute_spectrum(signal, samplerate)
     out: Dict[str, float] = {}
-    # mag 是幅值谱；我们以带内均方值近似能量
-    # 遍历所有频带并计算每个频带的能量
     for low, high in bands:
-        # 创建频带掩码，筛选出该频带内的频率成分
         mask = (freqs >= low) & (freqs < high)
         if not np.any(mask):
-            # 频带内无有效频率成分
             out[f"{int(low)}-{int(high)}Hz"] = float("-inf")
             continue
-        # 提取该频带内的幅度谱数据
         band_mag = mag[mask]
-        # RMS of band (基于幅值谱的近似)
         band_rms = float(np.sqrt(np.mean(band_mag**2)))
         if band_rms <= 0:
-            # 频带能量为零或负
             out[f"{int(low)}-{int(high)}Hz"] = float("-inf")
         else:
-            # 转换为分贝值并存储结果
             out[f"{int(low)}-{int(high)}Hz"] = 20.0 * np.log10(band_rms / ref)
     return out
 
 
-__all__ = ["snr_db", "thd_percent", "band_levels_db", "estimate_noise_rms"]
+def zero_crossing_rate(
+    signal: np.ndarray, frame_size: int = 2048, hop: int = 1024
+) -> Dict[str, float]:
+    """计算过零率（ZCR）统计特征。"""
+    frames = _frame_signal(signal, frame_size=frame_size, hop=hop)
+    zcr_vals = []
+    for f in frames:
+        s = np.sign(f)
+        s[s == 0] = 1
+        z = np.mean(s[:-1] != s[1:]) if f.size > 1 else 0.0
+        zcr_vals.append(float(z))
+    arr = np.asarray(zcr_vals, dtype=np.float64)
+    return {
+        "zcr_mean": float(np.mean(arr)),
+        "zcr_std": float(np.std(arr)),
+        "zcr_median": float(np.median(arr)),
+    }
+
+
+def spectral_shape_features(
+    signal: np.ndarray,
+    samplerate: float,
+    rolloff_percent: float = 0.85,
+    n_fft: Optional[int] = None,
+) -> Dict[str, float]:
+    """计算谱形状特征：质心、带宽、滚降、平坦度。"""
+    x = _to_mono_float64(signal)
+    freqs, mag = compute_spectrum(x, samplerate, n_fft=n_fft)
+    eps = 1e-20
+    m = np.maximum(mag, eps)
+    power = m * m
+    p_sum = float(np.sum(power))
+    if p_sum <= 0:
+        return {
+            "spectral_centroid_hz": 0.0,
+            "spectral_bandwidth_hz": 0.0,
+            "spectral_rolloff_hz": 0.0,
+            "spectral_flatness": 0.0,
+        }
+
+    centroid = float(np.sum(freqs * power) / p_sum)
+    bandwidth = float(np.sqrt(np.sum(((freqs - centroid) ** 2) * power) / p_sum))
+    csum = np.cumsum(power)
+    target = rolloff_percent * csum[-1]
+    idx = int(np.searchsorted(csum, target))
+    idx = min(max(idx, 0), len(freqs) - 1)
+    rolloff = float(freqs[idx])
+
+    gmean = float(np.exp(np.mean(np.log(m))))
+    amean = float(np.mean(m))
+    flatness = float(gmean / amean) if amean > 0 else 0.0
+
+    return {
+        "spectral_centroid_hz": centroid,
+        "spectral_bandwidth_hz": bandwidth,
+        "spectral_rolloff_hz": rolloff,
+        "spectral_flatness": flatness,
+    }
+
+
+def crest_factor_db(signal: np.ndarray, eps: float = 1e-20) -> float:
+    """计算峰值因子（dB）：20*log10(peak/rms)。"""
+    x = _to_mono_float64(signal)
+    peak = float(np.max(np.abs(x))) if x.size > 0 else 0.0
+    rms = float(np.sqrt(np.mean(x**2))) if x.size > 0 else 0.0
+    if peak <= eps or rms <= eps:
+        return 0.0
+    return float(20.0 * np.log10(peak / rms))
+
+
+def short_time_energy_stats(
+    signal: np.ndarray,
+    frame_size: int = 2048,
+    hop: int = 1024,
+) -> Dict[str, float]:
+    """短时能量统计：均值/标准差/中位数/分位数。"""
+    frms = _frame_rms(signal, frame_size=frame_size, hop=hop)
+    energy = frms**2
+    return {
+        "ste_mean": float(np.mean(energy)),
+        "ste_std": float(np.std(energy)),
+        "ste_median": float(np.median(energy)),
+        "ste_p10": float(np.percentile(energy, 10)),
+        "ste_p90": float(np.percentile(energy, 90)),
+    }
+
+
+def silence_ratio(
+    signal: np.ndarray,
+    frame_size: int = 2048,
+    hop: int = 1024,
+    threshold_db: float = -45.0,
+    ref: float = 1.0,
+) -> float:
+    """静音占比：低于阈值（dBFS）的帧比例。"""
+    frms = _frame_rms(signal, frame_size=frame_size, hop=hop)
+    eps = 1e-20
+    db = 20.0 * np.log10(np.maximum(frms, eps) / max(ref, eps))
+    return float(np.mean(db < threshold_db))
+
+
+def rms_fluctuation_db(
+    signal: np.ndarray,
+    frame_size: int = 2048,
+    hop: int = 1024,
+    ref: float = 1.0,
+) -> float:
+    """RMS 波动（dB 标准差）：反映时变动态起伏。"""
+    frames = _frame_signal(signal, frame_size=frame_size, hop=hop)
+    vals = np.array([rms_db(f, ref=ref) for f in frames], dtype=np.float64)
+    finite = np.isfinite(vals)
+    if not np.any(finite):
+        return 0.0
+    return float(np.std(vals[finite]))
+
+
+def extract_features(
+    signal: np.ndarray,
+    samplerate: float,
+    frame_size: int = 2048,
+    hop: int = 1024,
+    noise_percentile: float = 10.0,
+    silence_threshold_db: float = -45.0,
+    rolloff_percent: float = 0.85,
+    ref: float = 1.0,
+) -> Dict[str, float]:
+    """统一提取常用分析特征，返回扁平字典。"""
+    x = _to_mono_float64(signal)
+    feats: Dict[str, float] = {}
+
+    # 全局电平特征
+    feats["rms_db"] = float(rms_db(x, ref=ref))
+    feats["crest_factor_db"] = float(crest_factor_db(x))
+
+    # 噪声/SNR 相关
+    noise_rms = estimate_noise_rms(
+        x, frame_size=frame_size, hop=hop, percentile=noise_percentile
+    )
+    feats["noise_rms_est"] = float(noise_rms)
+    feats["snr_db_est"] = float(
+        snr_db(
+            x,
+            noise=None,
+            frame_size=frame_size,
+            hop=hop,
+            percentile=noise_percentile,
+        )
+    )
+
+    # 时域帧统计
+    feats.update(zero_crossing_rate(x, frame_size=frame_size, hop=hop))
+    feats.update(short_time_energy_stats(x, frame_size=frame_size, hop=hop))
+    feats["silence_ratio"] = float(
+        silence_ratio(
+            x,
+            frame_size=frame_size,
+            hop=hop,
+            threshold_db=silence_threshold_db,
+            ref=ref,
+        )
+    )
+    feats["rms_fluctuation_db"] = float(
+        rms_fluctuation_db(x, frame_size=frame_size, hop=hop, ref=ref)
+    )
+
+    # 频域谱形状
+    feats.update(
+        spectral_shape_features(
+            x,
+            samplerate=samplerate,
+            rolloff_percent=rolloff_percent,
+        )
+    )
+
+    # 传统三段频带
+    levels = band_levels_db(x, samplerate=samplerate)
+    for k, v in levels.items():
+        feats[f"band_{k}"] = float(v)
+
+    return feats
+
+
+__all__ = [
+    "snr_db",
+    "thd_percent",
+    "band_levels_db",
+    "estimate_noise_rms",
+    "zero_crossing_rate",
+    "spectral_shape_features",
+    "crest_factor_db",
+    "short_time_energy_stats",
+    "silence_ratio",
+    "rms_fluctuation_db",
+    "extract_features",
+]
 
 
 def yin_f0(
