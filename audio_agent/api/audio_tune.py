@@ -1,13 +1,9 @@
 from fastapi import APIRouter, UploadFile, File, Form
 import uuid
 import logging
-import threading
 import time
-import urllib
-import urllib.request
 import json
 import re
-import sys
 import base64
 import traceback
 import inspect
@@ -51,41 +47,25 @@ class _TraceSession:
         fields: dict[str, Any] | None = None,
         io: dict[str, Any] | None = None,
     ) -> None:
-        payload: dict[str, Any] = {
-            "span": span,
-            "stage": stage,
-            "status": status,
-            "kind": kind,
-        }
-        if parent_span:
-            payload["parent_span"] = parent_span
-        if elapsed_ms is not None:
-            payload["elapsed_ms"] = round(float(elapsed_ms), 2)
-        if isinstance(fields, dict) and fields:
-            payload["fields"] = fields
-        if isinstance(io, dict) and io:
-            payload["io"] = io
-
         api_events.notify(
-            {
-                "event_type": "trace_span",
-                "request_id": self.request_id,
-                "trace_id": self.trace_id,
-                "source": "api.audio_tune",
-                "span": span,
-                "parent_span": parent_span or "",
-                "stage": stage,
-                "status": status,
-                "kind": kind,
-                "elapsed_ms": payload.get("elapsed_ms"),
-                "io": payload.get("io", {}),
-                "payload": payload,
-                "trace": {
+            api_events.build_trace_event(
+                request_id=self.request_id,
+                trace_id=self.trace_id,
+                source="api.audio_tune",
+                span=span,
+                parent_span=parent_span or "",
+                stage=stage,
+                status=status,
+                kind=kind,
+                elapsed_ms=elapsed_ms,
+                fields=fields,
+                io=io,
+                trace={
                     "root_span": self.root_span,
                     "depth": 0 if not parent_span else 1,
                     "component": "api.audio_tune",
                 },
-            }
+            )
         )
 
 
@@ -452,9 +432,6 @@ def audio_tune_endpoint(
                     logger=logger,
                 )
 
-            if not isinstance(out, dict):
-                out = {"ok": False, "error": {"code": "invalid_service_output", "message": "service did not return dict"}}
-
             if out.get("ok") is False:
                 _log_info(
                     "trace_summary endpoint=audio_tune_endpoint service_failed error=%s",
@@ -470,8 +447,6 @@ def audio_tune_endpoint(
                     kind="summary",
                     io={"out": api_events.summarize_for_trace(out)},
                 )
-                out.setdefault("request_id", req_id)
-                out.setdefault("trace_id", trc_id)
                 _emit_tune_chain_summary(
                     req_id=req_id,
                     trc_id=trc_id,
@@ -483,23 +458,6 @@ def audio_tune_endpoint(
                     ),
                 )
                 return out
-
-            out["mode"] = "agent"
-            out["max_steps"] = int(max_steps)
-            out.setdefault("request_id", req_id)
-            out.setdefault("trace_id", trc_id)
-            out.setdefault("ok", True)
-            out.setdefault("actions", [])
-            out.setdefault("features", {})
-            out.setdefault("tuning_profile", (out.get("final_profile") if isinstance(out.get("final_profile"), dict) else {}))
-            if not isinstance(out.get("audio_base64"), str) or len(out.get("audio_base64", "")) <= 10:
-                out["audio_base64"] = base64.b64encode(b"audio_tune_placeholder").decode("ascii")
-
-            request_obj = out.get("request") if isinstance(out.get("request"), dict) else {}
-            out["request"] = request_obj
-            request_obj["requested_mode"] = requested_mode
-            request_obj["resolved_mode"] = resolved_mode
-            request_obj["prompt_empty"] = prompt_empty
 
             _log_info(
                 "trace_summary endpoint=audio_tune_endpoint ok=%s steps=%s actions=%s output=%s",

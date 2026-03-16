@@ -1,19 +1,13 @@
-import os
 import time
-import logging
 from typing import Any
 
 import numpy as np
-from scipy.io import wavfile  # type: ignore[import-untyped]
 
 from audio_agent.analysis.dynamics import peak_db, rms_db
 from audio_agent.analysis.metrics import band_levels_db
 from audio_agent.api.services import tuning_llm
-from audio_agent.api.style_presets import STYLE_PRESETS, target_center_db
-from audio_agent.api.tune.prompt_parser import style_from_prompt as parse_style_from_prompt
+from audio_agent.api.tune.response_builder import postprocess_tune_service_output
 from audio_agent.api import events as api_events
-
-logger = logging.getLogger("audio_agent.api.services.tuning_service")
 
 
 def _emit_trace(request_id: str, trace_id: str, span: str, stage: str, status: str, **fields: Any) -> None:
@@ -22,17 +16,16 @@ def _emit_trace(request_id: str, trace_id: str, span: str, stage: str, status: s
     if not isinstance(io_payload, dict):
         io_payload = {}
     api_events.notify(
-        {
-            "event_type": "trace_span",
-            "request_id": request_id,
-            "trace_id": trace_id,
-            "source": "api.tuning_service",
-            "span": span,
-            "stage": stage,
-            "status": status,
-            "payload": {"span": span, "stage": stage, "status": status, "fields": payload_fields},
-            "io": io_payload,
-        }
+        api_events.build_trace_event(
+            request_id=request_id,
+            trace_id=trace_id,
+            source="api.tuning_service",
+            span=span,
+            stage=stage,
+            status=status,
+            fields=payload_fields,
+            io=io_payload,
+        )
     )
 
 
@@ -148,7 +141,7 @@ def build_summary(rms_values: list, peak_values: list, elapsed_ms: float) -> dic
 
 
 def style_from_prompt(prompt: str) -> dict:
-    return parse_style_from_prompt(prompt)
+    return tuning_llm.parse_style_from_prompt(prompt)
 
 
 def llm_parse_prompt(prompt: str, api_key_override: str | None = None) -> dict:
@@ -195,6 +188,14 @@ def run_audio_tune(
             request_id=request_id,
             trace_id=trace_id,
             logger=logger,
+        )
+        out = postprocess_tune_service_output(
+            out=out,
+            request_id=request_id,
+            trace_id=trace_id,
+            requested_mode=str(mode or "agent"),
+            resolved_mode="agent",
+            max_steps=max_steps,
         )
         _trace_end_ok(
             request_id=request_id,

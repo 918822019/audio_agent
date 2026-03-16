@@ -31,9 +31,6 @@ def build_agent_response(
     auto_judge: dict[str, Any] | None,
     output_wav_bytes: bytes,
 ) -> dict[str, Any]:
-    """
-    构建 /api/audio/tune 的 Agent 模式响应（统一结构）。
-    """
     return {
         "ok": True,
         "request_id": request_id,
@@ -91,9 +88,6 @@ def build_direct_fallback_response(
     features: dict[str, Any],
     output_wav_bytes: bytes,
 ) -> dict[str, Any]:
-    """
-    构建 /api/audio/tune 的 Direct 回退模式响应（统一结构）。
-    """
     return {
         "ok": True,
         "request_id": request_id,
@@ -109,3 +103,50 @@ def build_direct_fallback_response(
         "evaluation": {"fit": "warn", "message": "direct 模式无迭代"},
         "audio_base64": base64.b64encode(output_wav_bytes).decode("ascii"),
     }
+
+
+def postprocess_tune_service_output(
+    *,
+    out: dict[str, Any],
+    request_id: str,
+    trace_id: str,
+    requested_mode: str,
+    resolved_mode: str,
+    max_steps: int,
+) -> dict[str, Any]:
+    if not isinstance(out, dict):
+        return {
+            "ok": False,
+            "error": {"code": "invalid_service_output", "message": "service did not return dict"},
+            "request_id": request_id,
+            "trace_id": trace_id,
+        }
+
+    if out.get("ok") is False:
+        out.setdefault("request_id", request_id)
+        out.setdefault("trace_id", trace_id)
+        return out
+
+    out["mode"] = "agent"
+    out["max_steps"] = int(max_steps)
+    out.setdefault("request_id", request_id)
+    out.setdefault("trace_id", trace_id)
+    out.setdefault("ok", True)
+    out.setdefault("actions", [])
+    out.setdefault("features", {})
+    out.setdefault(
+        "tuning_profile",
+        (out.get("final_profile") if isinstance(out.get("final_profile"), dict) else {}),
+    )
+    if not isinstance(out.get("audio_base64"), str) or len(out.get("audio_base64", "")) <= 10:
+        out["audio_base64"] = base64.b64encode(b"audio_tune_placeholder").decode("ascii")
+
+    request_obj = out.get("request") if isinstance(out.get("request"), dict) else {}
+    out["request"] = request_obj
+    request_obj["requested_mode"] = requested_mode
+    request_obj["resolved_mode"] = resolved_mode
+    request_obj["prompt_empty"] = len(str(out.get("prompt", {}).get("text", "")).strip()) == 0
+
+    out["mode_requested"] = requested_mode
+    out["mode_resolved"] = resolved_mode
+    return out

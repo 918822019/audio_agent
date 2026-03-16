@@ -91,6 +91,56 @@ def summarize_for_trace(
     return str(value)
 
 
+def build_trace_event(
+    *,
+    event_type: str = "trace_span",
+    request_id: str,
+    trace_id: str,
+    source: str,
+    span: str,
+    stage: str,
+    status: str,
+    kind: str = "internal",
+    parent_span: str = "",
+    elapsed_ms: float | None = None,
+    fields: dict[str, Any] | None = None,
+    io: dict[str, Any] | None = None,
+    trace: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    payload: dict[str, Any] = {
+        "span": span,
+        "stage": stage,
+        "status": status,
+        "kind": kind,
+    }
+    if parent_span:
+        payload["parent_span"] = parent_span
+    if elapsed_ms is not None:
+        payload["elapsed_ms"] = round(float(elapsed_ms), 2)
+    if isinstance(fields, dict) and fields:
+        payload["fields"] = fields
+    if isinstance(io, dict) and io:
+        payload["io"] = io
+
+    event: dict[str, Any] = {
+        "event_type": event_type,
+        "request_id": str(request_id),
+        "trace_id": str(trace_id),
+        "source": str(source),
+        "span": str(span),
+        "parent_span": str(parent_span or ""),
+        "stage": str(stage),
+        "status": str(status),
+        "kind": str(kind),
+        "elapsed_ms": payload.get("elapsed_ms"),
+        "io": payload.get("io", {}),
+        "payload": payload,
+    }
+    if isinstance(trace, dict) and trace:
+        event["trace"] = trace
+    return event
+
+
 def _coerce_event_raw(event: Any) -> dict:
     if isinstance(event, dict):
         return dict(event)
