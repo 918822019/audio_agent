@@ -139,18 +139,31 @@ def run_audio_tune(
     trace_id: str,
     logger,
 ) -> JsonDict:
-    """
-    真实 /audio/tune 入口：
-    - 读取上传 WAV
-    - 解析 prompt -> style
-    - 走 orchestrator.run_agent_tuning
-    - 返回统一响应结构
-    """
     started = time.perf_counter()
     requested_mode = str(mode or "agent")
     resolved_mode = "agent"
 
-    raw = upload_file.file.read()
+    # 兼容 UploadFile 不同实现：优先 async/file 接口，其次 file.read()，最后 read()
+    try:
+        if hasattr(upload_file, "file") and upload_file.file is not None:
+            try:
+                upload_file.file.seek(0)
+            except Exception:
+                pass
+            raw = upload_file.file.read()
+        else:
+            raw = upload_file.read()
+            if hasattr(raw, "__await__"):
+                # 防御：如果是协程对象，这里不支持异步，抛清晰错误
+                raise RuntimeError("upload_file.read() returned awaitable in sync context")
+    except Exception as e:
+        return {
+            "ok": False,
+            "request_id": request_id,
+            "trace_id": trace_id,
+            "error": {"code": "upload_read_failed", "message": str(e)},
+        }
+
     if not raw:
         return {
             "ok": False,
@@ -343,11 +356,15 @@ def _parse_openai_style_response(raw: str) -> JsonDict | None:
             return None
 
         content = message.get("content")
-        if not isinstance(content, str) or not content.strip():
-            return None
-
-        inner = _as_json_dict(json.loads(content))
-        return inner
+        if isinstance(content, str) and content.strip():
+            inner = _as_json_dict(json.loads(content))
+            return inner
+        if isinstance(content, dict):
+            txt = content.get("text")
+            if isinstance(txt, str) and txt.strip():
+                inner = _as_json_dict(json.loads(txt))
+                return inner
+        return None
     except Exception:
         return None
 
