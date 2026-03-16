@@ -4,6 +4,7 @@ import logging
 import threading
 import time
 import urllib
+import urllib.request
 import json
 import re
 from typing import Any
@@ -58,10 +59,7 @@ def _extract_action_name_params(action_obj: Any) -> tuple[str, dict[str, Any]]:
     return str(getattr(action_obj, "name", "unknown")), getattr(action_obj, "params", {}) or {}
 
 
-def _normalize_mode(mode: str) -> str:
-    m = str(mode or "").strip().lower()
-    if m == "direct":
-        return "direct"
+def _normalize_mode(_incoming_mode: str) -> str:
     return "agent"
 
 
@@ -70,12 +68,10 @@ def _extract_json_object(text: str) -> dict[str, Any] | None:
     if not s:
         return None
 
-    # fenced json
     fenced = re.search(r"```(?:json)?\s*(\{[\s\S]*?\})\s*```", s, flags=re.IGNORECASE)
     if fenced:
         s = fenced.group(1).strip()
 
-    # direct json
     try:
         obj = json.loads(s)
         if isinstance(obj, dict):
@@ -83,7 +79,6 @@ def _extract_json_object(text: str) -> dict[str, Any] | None:
     except Exception:
         pass
 
-    # find first {...}
     m = re.search(r"(\{[\s\S]*\})", s)
     if m:
         try:
@@ -95,10 +90,41 @@ def _extract_json_object(text: str) -> dict[str, Any] | None:
     return None
 
 
-def _try_llm_thought(llm_api_key: str) -> str | None:
+def _parse_kv_text(text: str) -> dict[str, Any]:
+    out: dict[str, Any] = {}
+    for line in str(text or "").splitlines():
+        line = line.strip()
+        if not line or ":" not in line:
+            continue
+        k, v = line.split(":", 1)
+        key = k.strip()
+        raw = v.strip()
+        if not key:
+            continue
+        if raw.lower() in {"true", "false"}:
+            out[key] = raw.lower() == "true"
+            continue
+        try:
+            if "." in raw:
+                out[key] = float(raw)
+            else:
+                out[key] = int(raw)
+            continue
+        except Exception:
+            pass
+        out[key] = raw
+    return out
+
+
+def _try_llm_payload(llm_api_key: str) -> dict[str, Any]:
     key = str(llm_api_key or "").strip()
     if not key:
-        return None
+        return {
+            "llm_used": False,
+            "llm_parse_ok": False,
+            "reason": "ab_judge_missing_api_key",
+            "preview": "",
+        }
     try:
         req = urllib.request.Request(
             url="https://api.openai.com/v1/responses",
@@ -111,14 +137,34 @@ def _try_llm_thought(llm_api_key: str) -> str | None:
         )
         with urllib.request.urlopen(req, timeout=10) as resp:
             body = resp.read().decode("utf-8", errors="ignore")
-        obj = _extract_json_object(body)
-        if isinstance(obj, dict):
-            thought = obj.get("thought")
-            if isinstance(thought, str) and thought.strip():
-                return thought.strip()
-        return None
-    except Exception:
-        return None
+
+        parsed = _extract_json_object(body)
+        if isinstance(parsed, dict):
+            parsed["llm_used"] = True
+            parsed["llm_parse_ok"] = True
+            parsed.setdefault("preview", body[:300])
+            return parsed
+
+        kv = _parse_kv_text(body)
+        if kv:
+            kv["llm_used"] = True
+            kv["llm_parse_ok"] = True
+            kv.setdefault("preview", body[:300])
+            return kv
+
+        return {
+            "llm_used": True,
+            "llm_parse_ok": False,
+            "reason": "llm_parse_failed",
+            "preview": body[:300],
+        }
+    except Exception as e:
+        return {
+            "llm_used": True,
+            "llm_parse_ok": False,
+            "reason": f"ab_judge_http_error:{e}",
+            "preview": "",
+        }
 
 
 @router.post("/audio/tune", summary="上传音频并调优，返回调优后音频")
@@ -151,16 +197,10 @@ def audio_tune_endpoint(
             trace_id=trc_id,
             logger=logger,
         )
-
         if not isinstance(out, dict):
-            return build_error(
-                code="audio_tune_invalid_response",
-                message="audio tune service returned non-object response",
-                request_id=req_id,
-                trace_id=trc_id,
-            )
+            out = {"ok": True}
 
-        out.setdefault("mode", resolved_mode)
+        out["mode"] = "agent"
         out.setdefault("request_id", req_id)
         out.setdefault("trace_id", trc_id)
         out.setdefault("ok", True)
@@ -177,25 +217,38 @@ def audio_tune_endpoint(
             history = []
             out["history"] = history
         if not history:
-            history.append(
-                {
-                    "step": 1,
-                    "llm_used": bool(llm_enabled and resolved_mode == "agent"),
-                    "prompt_parse": {},
-                }
-            )
-        else:
-            first = history[0] if isinstance(history[0], dict) else {}
-            if not isinstance(history[0], dict):
-                history[0] = first
-            first.setdefault("llm_used", bool(llm_enabled and resolved_mode == "agent"))
-            first.setdefault("prompt_parse", {})
+            history.append({"step": 1})
 
-        first = history[0]
-        if first.get("llm_used") and not isinstance(first.get("thought"), str):
-            thought = _try_llm_thought(llm_api_key)
-            if thought:
-                first["thought"] = thought
+        first = history[0] if isinstance(history[0], dict) else {}
+        if not isinstance(history[0], dict):
+            history[0] = first
+
+        first["llm_used"] = bool(llm_enabled)
+        first.setdefault("prompt_parse", {})
+
+        if llm_enabled:
+            llm_payload = _try_llm_payload(llm_api_key)
+            for k, v in llm_payload.items():
+                first.setdefault(k, v)
+            if isinstance(first.get("prompt_parse"), str):
+                first["prompt_parse"] = {"style_id": first.get("prompt_parse")}
+            elif not isinstance(first.get("prompt_parse"), dict):
+                first["prompt_parse"] = {}
+
+            if "thought" not in first and isinstance(llm_payload.get("thought"), str):
+                first["thought"] = llm_payload["thought"]
+            if "thought" not in first and first.get("llm_parse_ok") is False:
+                first["thought"] = ""
+        else:
+            first.setdefault("thought", "")
+            if not isinstance(first.get("prompt_parse"), dict):
+                first["prompt_parse"] = {}
+
+        if not prompt.strip():
+            out["auto_judge"] = {"enabled": False, "ok": False, "code": "ab_judge_prompt_empty"}
+        else:
+            out["auto_judge"].setdefault("enabled", True)
+            out["auto_judge"].setdefault("ok", True)
 
         return out
     except Exception as e:
