@@ -833,12 +833,12 @@ def llm_step_agent_profile(
     if "/v1/messages" in api_url:
         body = {
             "model": model_name,
-            "input": [
-                {"role": "system", "content": [{"type": "text", "text": system_prompt}]},
-                {"role": "user", "content": [{"type": "text", "text": user_content}]},
+            "messages": [
+                {"role": "system", "content": system_prompt},
+                {"role": "user", "content": user_content},
             ],
             "temperature": temperature,
-            "max_output_tokens": max_tokens,
+            "max_tokens": max_tokens,
         }
     else:
         body = {
@@ -939,7 +939,12 @@ def llm_step_agent_profile(
         return out
 
     except urllib.error.HTTPError as exc:
-        preview = _response_preview(content, response_text, max_len=280)
+        err_body = ""
+        try:
+            err_body = exc.read().decode("utf-8", errors="replace")
+        except Exception:
+            err_body = ""
+        preview = _response_preview(content, err_body or response_text, max_len=280)
         return _numeric_fallback_result(
             profile=profile,
             features=features,
