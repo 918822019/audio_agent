@@ -15,9 +15,9 @@ _trace_request_id_var: ContextVar[str] = ContextVar("trace_request_id", default=
 _trace_trace_id_var: ContextVar[str] = ContextVar("trace_trace_id", default="")
 _trace_seq_var: ContextVar[int] = ContextVar("trace_seq", default=0)
 
-_TRACE_DEFAULT_MAX_DEPTH = 4
-_TRACE_DEFAULT_MAX_ITEMS = 24
-_TRACE_DEFAULT_MAX_STR = 400
+_TRACE_DEFAULT_MAX_DEPTH = 6
+_TRACE_DEFAULT_MAX_ITEMS = 64
+_TRACE_DEFAULT_MAX_STR = 1000
 
 
 def set_trace_context(request_id: str | None, trace_id: str | None) -> None:
@@ -89,6 +89,10 @@ def summarize_for_trace(
             idx += 1
         return out
     return str(value)
+
+
+def _stable_event_id(request_id: str, trace_id: str, seq: int, event_type: str) -> str:
+    return f"{request_id}:{trace_id}:{seq}:{event_type}"
 
 
 def build_trace_event(
@@ -170,6 +174,7 @@ def _extract_payload(raw: dict) -> dict:
             "kind",
             "io",
             "trace",
+            "event_id",
         }
     }
 
@@ -222,7 +227,12 @@ def _normalize_event(event: Any) -> dict:
     if seq is None:
         seq = next_trace_seq()
 
+    event_id = raw.get("event_id")
+    if not isinstance(event_id, str) or not event_id:
+        event_id = _stable_event_id(str(request_id), str(trace_id), int(seq), str(event_type))
+
     normalized = {
+        "event_id": event_id,
         "event_type": str(event_type),
         "type": str(event_type),
         "ts": float(ts),
@@ -236,10 +246,10 @@ def _normalize_event(event: Any) -> dict:
         "stage": str(raw.get("stage") or payload.get("stage") or ""),
         "status": str(raw.get("status") or payload.get("status") or ""),
         "kind": str(raw.get("kind") or payload.get("kind") or ""),
-        "seq": seq,
+        "seq": int(seq),
         "elapsed_ms": payload.get("elapsed_ms", raw.get("elapsed_ms")),
         "trace": {
-            "seq": seq,
+            "seq": int(seq),
             "ts_ms": int(float(ts) * 1000),
             "root_span": str(trace_block.get("root_span") or ""),
             "depth": int(trace_block.get("depth", 0) or 0),
@@ -347,7 +357,8 @@ def _notify_via_background_thread(event: Any) -> None:
 def notify(event: Any) -> None:
     normalized = _normalize_event(event)
     logger.info(
-        "trace_event event_type=%s span=%s parent_span=%s stage=%s status=%s kind=%s seq=%s elapsed_ms=%s io=%s payload=%s request_id=%s trace_id=%s",
+        "trace_event event_id=%s event_type=%s span=%s parent_span=%s stage=%s status=%s kind=%s seq=%s elapsed_ms=%s io=%s payload=%s request_id=%s trace_id=%s",
+        normalized.get("event_id"),
         normalized.get("event_type"),
         normalized.get("span") or "-",
         normalized.get("parent_span") or "-",
