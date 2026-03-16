@@ -29,6 +29,35 @@ def clear_trace_context() -> None:
     _trace_trace_id_var.set("")
 
 
+def summarize_for_trace(value: Any, *, max_depth: int = 2, max_items: int = 8) -> Any:
+    if max_depth <= 0:
+        return str(type(value).__name__)
+    if value is None or isinstance(value, (bool, int, float)):
+        return value
+    if isinstance(value, str):
+        s = value.strip()
+        return s if len(s) <= 200 else (s[:200] + "…")
+    if isinstance(value, bytes):
+        return {"type": "bytes", "len": len(value)}
+    if isinstance(value, (list, tuple)):
+        items = [summarize_for_trace(v, max_depth=max_depth - 1, max_items=max_items) for v in list(value)[:max_items]]
+        out: dict[str, Any] = {"type": type(value).__name__, "len": len(value), "items": items}
+        if len(value) > max_items:
+            out["truncated"] = True
+        return out
+    if isinstance(value, dict):
+        out: dict[str, Any] = {}
+        idx = 0
+        for k, v in value.items():
+            if idx >= max_items:
+                out["__truncated__"] = True
+                break
+            out[str(k)] = summarize_for_trace(v, max_depth=max_depth - 1, max_items=max_items)
+            idx += 1
+        return out
+    return str(value)
+
+
 def _coerce_event_raw(event: Any) -> dict:
     if isinstance(event, dict):
         return dict(event)
@@ -56,6 +85,7 @@ def _extract_payload(raw: dict) -> dict:
             "seq",
             "parent_span",
             "kind",
+            "io",
         }
     }
 
@@ -96,6 +126,10 @@ def _normalize_event(event: Any) -> dict:
 
     payload = _extract_payload(raw)
 
+    io_payload = raw.get("io")
+    if not isinstance(io_payload, dict):
+        io_payload = payload.get("io") if isinstance(payload.get("io"), dict) else {}
+
     normalized = {
         "event_type": str(event_type),
         "type": str(event_type),
@@ -104,6 +138,7 @@ def _normalize_event(event: Any) -> dict:
         "trace_id": str(trace_id),
         "source": str(source),
         "payload": payload,
+        "io": io_payload or {},
         "span": str(raw.get("span") or payload.get("span") or ""),
         "parent_span": str(raw.get("parent_span") or payload.get("parent_span") or ""),
         "stage": str(raw.get("stage") or payload.get("stage") or ""),
@@ -213,7 +248,7 @@ def _notify_via_background_thread(event: Any) -> None:
 def notify(event: Any) -> None:
     normalized = _normalize_event(event)
     logger.info(
-        "trace_event event_type=%s span=%s parent_span=%s stage=%s status=%s kind=%s seq=%s request_id=%s trace_id=%s",
+        "trace_event event_type=%s span=%s parent_span=%s stage=%s status=%s kind=%s seq=%s io=%s request_id=%s trace_id=%s",
         normalized.get("event_type"),
         normalized.get("span") or "-",
         normalized.get("parent_span") or "-",
@@ -221,6 +256,7 @@ def notify(event: Any) -> None:
         normalized.get("status") or "-",
         normalized.get("kind") or "-",
         normalized.get("seq") if normalized.get("seq") is not None else "-",
+        summarize_for_trace(normalized.get("io") or {}),
         normalized.get("request_id"),
         normalized.get("trace_id"),
         extra={

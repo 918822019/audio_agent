@@ -54,6 +54,7 @@ class _TraceSession:
         parent_span: str | None = None,
         elapsed_ms: float | None = None,
         fields: dict[str, Any] | None = None,
+        io: dict[str, Any] | None = None,
     ) -> None:
         payload: dict[str, Any] = {
             "span": span,
@@ -68,6 +69,8 @@ class _TraceSession:
             payload["elapsed_ms"] = round(float(elapsed_ms), 2)
         if isinstance(fields, dict) and fields:
             payload["fields"] = fields
+        if isinstance(io, dict) and io:
+            payload["io"] = io
 
         api_events.notify(
             {
@@ -82,6 +85,7 @@ class _TraceSession:
                 "kind": kind,
                 "seq": payload["seq"],
                 "elapsed_ms": payload.get("elapsed_ms"),
+                "io": payload.get("io", {}),
                 "payload": payload,
             }
         )
@@ -105,6 +109,7 @@ def _trace_span(
     trace: _TraceSession | None = None,
     parent_span: str | None = None,
     kind: str = "internal",
+    io_in: dict[str, Any] | None = None,
     **fields: Any,
 ):
     started = time.perf_counter()
@@ -118,6 +123,7 @@ def _trace_span(
             kind=kind,
             parent_span=parent_span,
             fields=safe_fields,
+            io={"in": api_events.summarize_for_trace(io_in or {})},
         )
     try:
         yield
@@ -382,6 +388,16 @@ def audio_tune_endpoint(
         trace=trace,
         parent_span="",
         kind="server",
+        io_in={
+            "endpoint": "/audio/tune",
+            "filename": getattr(file, "filename", "<unknown>"),
+            "mode": mode,
+            "max_steps": max_steps,
+            "min_step_ms": min_step_ms,
+            "prompt_len": len(str(prompt or "")),
+            "use_llm": use_llm,
+            "llm_api_key_present": bool(str(llm_api_key or "").strip()),
+        },
         filename=getattr(file, "filename", "<unknown>"),
         mode=mode,
     ):
@@ -398,6 +414,12 @@ def audio_tune_endpoint(
                 trace=trace,
                 parent_span="audio_tune_endpoint",
                 kind="service_call",
+                io_in={
+                    "requested_mode": requested_mode,
+                    "resolved_mode": resolved_mode,
+                    "llm_enabled": llm_enabled,
+                    "prompt_empty": prompt_empty,
+                },
                 resolved_mode=resolved_mode,
                 llm_enabled=llm_enabled,
             ):
@@ -452,6 +474,18 @@ def audio_tune_endpoint(
                     "actions": len(out.get("actions") or []),
                     "mode": out.get("mode"),
                 },
+                io={
+                    "out": {
+                        "ok": bool(out.get("ok")),
+                        "mode": out.get("mode"),
+                        "history_len": len(out.get("history") or []),
+                        "actions_len": len(out.get("actions") or []),
+                        "features": api_events.summarize_for_trace(out.get("features") or {}),
+                        "evaluation": api_events.summarize_for_trace(out.get("evaluation") or {}),
+                        "has_audio_base64": isinstance(out.get("audio_base64"), str),
+                        "audio_base64_len": len(out.get("audio_base64") or ""),
+                    }
+                },
             )
             return out
         except Exception as e:
@@ -493,14 +527,35 @@ async def audio_ab_judge_endpoint(
         trace=trace,
         parent_span="",
         kind="server",
+        io_in={
+            "endpoint": "/audio/ab_judge",
+            "before_filename": getattr(before_file, "filename", "<unknown>"),
+            "after_filename": getattr(after_file, "filename", "<unknown>"),
+            "prompt_len": len(str(prompt or "")),
+            "mime_type": mime_type,
+            "llm_api_key_present": bool(str(llm_api_key or "").strip()),
+        },
         before_filename=getattr(before_file, "filename", "<unknown>"),
         after_filename=getattr(after_file, "filename", "<unknown>"),
     ):
         before_bytes = await before_file.read()
         after_bytes = await after_file.read()
         try:
-            with _trace_span(req_id, trc_id, "service.make_ab_judge_result", trace=trace, parent_span="audio_ab_judge_endpoint", kind="service_call"):
-                return tune_service.make_ab_judge_result(
+            with _trace_span(
+                req_id,
+                trc_id,
+                "service.make_ab_judge_result",
+                trace=trace,
+                parent_span="audio_ab_judge_endpoint",
+                kind="service_call",
+                io_in={
+                    "before_bytes_len": len(before_bytes),
+                    "after_bytes_len": len(after_bytes),
+                    "mime_type": mime_type,
+                    "prompt_len": len(str(prompt or "")),
+                },
+            ):
+                out = tune_service.make_ab_judge_result(
                     prompt=prompt,
                     before_bytes=before_bytes,
                     after_bytes=after_bytes,
@@ -511,8 +566,32 @@ async def audio_ab_judge_endpoint(
                     notify_fn=_noop_notify,
                     err_builder=build_error,
                 )
+            trace.emit(
+                span="audio_ab_judge_endpoint",
+                parent_span="",
+                stage="summary",
+                status="ok",
+                kind="summary",
+                io={
+                    "out": {
+                        "ok": bool((out or {}).get("ok")),
+                        "winner": (out or {}).get("winner"),
+                        "confidence": (out or {}).get("confidence"),
+                        "elapsed_ms": (out or {}).get("elapsed_ms"),
+                    }
+                },
+            )
+            return out
         except Exception as e:
             _log_exception("audio_ab_judge_endpoint_failed", request_id=req_id, trace_id=trc_id)
+            trace.emit(
+                span="audio_ab_judge_endpoint",
+                parent_span="",
+                stage="summary",
+                status="error",
+                kind="summary",
+                fields={"error": str(e)},
+            )
             return build_error(
                 code="audio_ab_judge_failed",
                 message=str(e),
