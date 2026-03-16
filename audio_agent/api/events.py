@@ -13,20 +13,30 @@ logger = logging.getLogger("audio_agent.api.events")
 
 _trace_request_id_var: ContextVar[str] = ContextVar("trace_request_id", default="")
 _trace_trace_id_var: ContextVar[str] = ContextVar("trace_trace_id", default="")
+_trace_seq_var: ContextVar[int] = ContextVar("trace_seq", default=0)
 
 
 def set_trace_context(request_id: str | None, trace_id: str | None) -> None:
     _trace_request_id_var.set(str(request_id or "").strip())
     _trace_trace_id_var.set(str(trace_id or "").strip())
+    _trace_seq_var.set(0)
 
 
 def get_trace_context() -> tuple[str, str]:
     return _trace_request_id_var.get(), _trace_trace_id_var.get()
 
 
+def next_trace_seq() -> int:
+    seq = int(_trace_seq_var.get())
+    seq += 1
+    _trace_seq_var.set(seq)
+    return seq
+
+
 def clear_trace_context() -> None:
     _trace_request_id_var.set("")
     _trace_trace_id_var.set("")
+    _trace_seq_var.set(0)
 
 
 def summarize_for_trace(value: Any, *, max_depth: int = 2, max_items: int = 8) -> Any:
@@ -86,6 +96,7 @@ def _extract_payload(raw: dict) -> dict:
             "parent_span",
             "kind",
             "io",
+            "trace",
         }
     }
 
@@ -130,6 +141,14 @@ def _normalize_event(event: Any) -> dict:
     if not isinstance(io_payload, dict):
         io_payload = payload.get("io") if isinstance(payload.get("io"), dict) else {}
 
+    trace_block = raw.get("trace")
+    if not isinstance(trace_block, dict):
+        trace_block = {}
+
+    seq = raw.get("seq")
+    if seq is None:
+        seq = next_trace_seq()
+
     normalized = {
         "event_type": str(event_type),
         "type": str(event_type),
@@ -144,8 +163,15 @@ def _normalize_event(event: Any) -> dict:
         "stage": str(raw.get("stage") or payload.get("stage") or ""),
         "status": str(raw.get("status") or payload.get("status") or ""),
         "kind": str(raw.get("kind") or payload.get("kind") or ""),
-        "seq": raw.get("seq"),
+        "seq": seq,
         "elapsed_ms": payload.get("elapsed_ms", raw.get("elapsed_ms")),
+        "trace": {
+            "seq": seq,
+            "ts_ms": int(float(ts) * 1000),
+            "root_span": str(trace_block.get("root_span") or ""),
+            "depth": int(trace_block.get("depth", 0) or 0),
+            "component": str(trace_block.get("component") or source),
+        },
     }
 
     _mirror_legacy_fields(normalized, payload)
