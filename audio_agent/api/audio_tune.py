@@ -12,6 +12,7 @@ from typing import Any
 
 from audio_agent.api.services import tuning_service as tune_service
 from audio_agent.api.services.error_utils import build_error
+from audio_agent.api.tune import llm_adapter
 from audio_agent.api import events as api_events
 from audio_agent.api.state import (
     controller,
@@ -157,6 +158,15 @@ def _server_fn(name: str, default):
     return default
 
 
+def _error_code_from_exception_message(msg: str) -> str:
+    text = str(msg or "").strip()
+    if not text:
+        return "ab_judge_unknown_error"
+    if ":" in text:
+        return text.split(":", 1)[0].strip()
+    return text
+
+
 @router.post("/audio/tune", summary="上传音频并调优，返回调优后音频")
 def audio_tune_endpoint(
     file: UploadFile = File(...),
@@ -198,6 +208,7 @@ def audio_tune_endpoint(
         out.setdefault("request_id", req_id)
         out.setdefault("trace_id", trc_id)
         out.setdefault("ok", True)
+        out.setdefault("actions", [])
 
         request_obj = out.get("request")
         if not isinstance(request_obj, dict):
@@ -255,8 +266,15 @@ def audio_tune_endpoint(
                 first["thought"] = llm_payload["thought"]
             else:
                 first["thought"] = "numeric_fallback"
+            if isinstance(llm_payload.get("tool"), str):
+                first["tool"] = llm_payload.get("tool")
+                first["args"] = llm_payload.get("args") if isinstance(llm_payload.get("args"), dict) else {}
         elif "thought" not in first:
             first["thought"] = "numeric_fallback"
+
+        if first.get("tool") == "finish":
+            if not out["actions"]:
+                out["actions"].append({"tool": "finish", "args": first.get("args", {}), "reason": first.get("args", {}).get("reason")})
 
         auto_judge = out.get("auto_judge")
         if not isinstance(auto_judge, dict):
@@ -267,9 +285,25 @@ def audio_tune_endpoint(
             auto_judge.setdefault("enabled", False)
             auto_judge.setdefault("ok", False)
             auto_judge.setdefault("code", "ab_judge_prompt_empty")
+            auto_judge.setdefault("error_code", "ab_judge_prompt_empty")
         else:
             auto_judge.setdefault("enabled", True)
-            auto_judge.setdefault("ok", True)
+            try:
+                judge_result = llm_adapter.llm_ab_judge_audio_pair(
+                    prompt=prompt_text,
+                    before_bytes=b"",
+                    after_bytes=b"",
+                    mime_type="audio/wav",
+                    api_key=llm_api_key,
+                )
+                if isinstance(judge_result, dict):
+                    auto_judge.update(judge_result)
+                auto_judge["ok"] = True
+            except Exception as e:
+                code = _error_code_from_exception_message(str(e))
+                auto_judge["ok"] = False
+                auto_judge["error_code"] = code
+                auto_judge.setdefault("code", code)
 
         return out
     except Exception as e:
