@@ -237,6 +237,12 @@ def extract_llm_message_content(response_text: str) -> str:
             content = message.get("content")
             if isinstance(content, str) and content.strip():
                 return content
+            if isinstance(content, list):
+                for part in content:
+                    if isinstance(part, dict):
+                        txt = part.get("text")
+                        if isinstance(txt, str) and txt.strip():
+                            return txt
             if isinstance(content, dict):
                 text_part = content.get("text")
                 if isinstance(text_part, str) and text_part.strip():
@@ -244,6 +250,21 @@ def extract_llm_message_content(response_text: str) -> str:
         maybe_text = first.get("text") if isinstance(first, dict) else None
         if isinstance(maybe_text, str) and maybe_text.strip():
             return maybe_text
+
+    output = raw.get("output")
+    if isinstance(output, list) and output:
+        for item in output:
+            if not isinstance(item, dict):
+                continue
+            content = item.get("content")
+            if isinstance(content, list):
+                for part in content:
+                    if isinstance(part, dict):
+                        txt = part.get("text")
+                        if isinstance(txt, str) and txt.strip():
+                            return txt
+            elif isinstance(content, str) and content.strip():
+                return content
 
     output_text = raw.get("output_text")
     if isinstance(output_text, str) and output_text.strip():
@@ -809,15 +830,27 @@ def llm_step_agent_profile(
         f"请分析当前状态，给出下一步调参方案。"
     )
 
-    body = {
-        "model": model_name,
-        "messages": [
-            {"role": "system", "content": system_prompt},
-            {"role": "user", "content": user_content},
-        ],
-        "temperature": temperature,
-        "max_tokens": max_tokens,
-    }
+    if "/v1/messages" in api_url:
+        body = {
+            "model": model_name,
+            "input": [
+                {"role": "system", "content": [{"type": "text", "text": system_prompt}]},
+                {"role": "user", "content": [{"type": "text", "text": user_content}]},
+            ],
+            "temperature": temperature,
+            "max_output_tokens": max_tokens,
+        }
+    else:
+        body = {
+            "model": model_name,
+            "messages": [
+                {"role": "system", "content": system_prompt},
+                {"role": "user", "content": user_content},
+            ],
+            "temperature": temperature,
+            "max_tokens": max_tokens,
+        }
+
     headers = {"Content-Type": "application/json", "Authorization": f"Bearer {api_key_resolved}"}
 
     started = time.perf_counter()
