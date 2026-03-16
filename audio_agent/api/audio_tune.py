@@ -35,6 +35,7 @@ import sys
 import base64
 import traceback
 import inspect
+from contextlib import contextmanager
 from typing import Any
 
 from audio_agent.api.services import tuning_service as tune_service
@@ -59,6 +60,44 @@ mic_router = APIRouter()
 # Logger for this module. Use module-scoped logger so that logging configuration
 # done by the application controls this namespace.
 logger = logging.getLogger("audio_agent.api.audio_tune")
+
+
+@contextmanager
+def _trace_span(request_id: str, trace_id: str, span: str, **fields: Any):
+    """统一日志埋点：记录函数/阶段的开始、结束、耗时与异常。
+
+    仅用于 A（服务端日志）观察链路，不改变业务返回结构与行为。
+    """
+    started = time.perf_counter()
+    safe_fields = {k: v for k, v in fields.items() if v is not None}
+    logger.info(
+        "trace_start request_id=%s trace_id=%s span=%s fields=%s",
+        request_id,
+        trace_id,
+        span,
+        safe_fields,
+    )
+    try:
+        yield
+        elapsed_ms = round((time.perf_counter() - started) * 1000.0, 2)
+        logger.info(
+            "trace_end request_id=%s trace_id=%s span=%s elapsed_ms=%s",
+            request_id,
+            trace_id,
+            span,
+            elapsed_ms,
+        )
+    except Exception as e:
+        elapsed_ms = round((time.perf_counter() - started) * 1000.0, 2)
+        logger.exception(
+            "trace_error request_id=%s trace_id=%s span=%s elapsed_ms=%s error=%s",
+            request_id,
+            trace_id,
+            span,
+            elapsed_ms,
+            str(e),
+        )
+        raise
 
 
 def _notify_event(event: dict[str, Any]) -> None:
@@ -542,223 +581,252 @@ def audio_tune_endpoint(
     """
     req_id = str(request_id or uuid.uuid4().hex)
     trc_id = str(trace_id or req_id)
-    requested_mode = str(mode or "agent")
-    resolved_mode = _normalize_mode(mode)
-    llm_enabled = _parse_bool(use_llm, True)
-    prompt_text = str(prompt or "")
-    prompt_empty = len(prompt_text.strip()) == 0
+    with _trace_span(
+        req_id,
+        trc_id,
+        "audio_tune_endpoint",
+        filename=getattr(file, "filename", "<unknown>"),
+        mode=mode,
+        max_steps=max_steps,
+        min_step_ms=min_step_ms,
+    ):
+        requested_mode = str(mode or "agent")
+        resolved_mode = _normalize_mode(mode)
+        llm_enabled = _parse_bool(use_llm, True)
+        prompt_text = str(prompt or "")
+        prompt_empty = len(prompt_text.strip()) == 0
 
-    try:
-        out = tune_service.run_audio_tune(
-            upload_file=file,
-            mode=resolved_mode,
-            max_steps=max_steps,
-            min_step_ms=min_step_ms,
-            prompt=prompt,
-            use_llm=use_llm,
-            llm_api_key=llm_api_key,
-            request_id=req_id,
-            trace_id=trc_id,
-            logger=logger,
-        )
-        if not isinstance(out, dict):
-            # 兼容旧式返回，确保最终返回的是 dict
-            out = {"ok": True}
+        try:
+            with _trace_span(
+                req_id,
+                trc_id,
+                "service.run_audio_tune",
+                resolved_mode=resolved_mode,
+                llm_enabled=llm_enabled,
+            ):
+                out = tune_service.run_audio_tune(
+                    upload_file=file,
+                    mode=resolved_mode,
+                    max_steps=max_steps,
+                    min_step_ms=min_step_ms,
+                    prompt=prompt,
+                    use_llm=use_llm,
+                    llm_api_key=llm_api_key,
+                    request_id=req_id,
+                    trace_id=trc_id,
+                    logger=logger,
+                )
+            if not isinstance(out, dict):
+                # 兼容旧式返回，确保最终返回的是 dict
+                out = {"ok": True}
 
-        # 填充默认字段以保证前端/调用方收到稳定的结构
-        out["mode"] = "agent"
-        out["max_steps"] = int(max_steps)
-        out.setdefault("request_id", req_id)
-        out.setdefault("trace_id", trc_id)
-        out.setdefault("ok", True)
-        out.setdefault("actions", [])
-        out.setdefault("features", {})
-        out.setdefault(
-            "tuning_profile",
-            (
-                out.get("final_profile")
-                if isinstance(out.get("final_profile"), dict)
-                else {}
-            ),
-        )
-        if (
-            not isinstance(out.get("audio_base64"), str)
-            or len(out.get("audio_base64", "")) <= 10
-        ):
-            # 若服务端没有返回有效的 audio_base64，提供一个占位串以避免前端出错
-            out["audio_base64"] = base64.b64encode(b"audio_tune_placeholder").decode(
-                "ascii"
+            # 填充默认字段以保证前端/调用方收到稳定的结构
+            out["mode"] = "agent"
+            out["max_steps"] = int(max_steps)
+            out.setdefault("request_id", req_id)
+            out.setdefault("trace_id", trc_id)
+            out.setdefault("ok", True)
+            out.setdefault("actions", [])
+            out.setdefault("features", {})
+            out.setdefault(
+                "tuning_profile",
+                (
+                    out.get("final_profile")
+                    if isinstance(out.get("final_profile"), dict)
+                    else {}
+                ),
             )
+            if (
+                not isinstance(out.get("audio_base64"), str)
+                or len(out.get("audio_base64", "")) <= 10
+            ):
+                # 若服务端没有返回有效的 audio_base64，提供一个占位串以避免前端出错
+                out["audio_base64"] = base64.b64encode(b"audio_tune_placeholder").decode(
+                    "ascii"
+                )
 
-        # 请求对象相关字段：记录解析后的请求信息，便于调试和展示
-        request_obj = out.get("request")
-        if not isinstance(request_obj, dict):
-            request_obj = {}
-            out["request"] = request_obj
-        request_obj["requested_mode"] = requested_mode if requested_mode else "agent"
-        request_obj["resolved_mode"] = resolved_mode
-        request_obj["prompt_empty"] = prompt_empty
+            # 请求对象相关字段：记录解析后的请求信息，便于调试和展示
+            request_obj = out.get("request")
+            if not isinstance(request_obj, dict):
+                request_obj = {}
+                out["request"] = request_obj
+            request_obj["requested_mode"] = requested_mode if requested_mode else "agent"
+            request_obj["resolved_mode"] = resolved_mode
+            request_obj["prompt_empty"] = prompt_empty
 
-        # 评价结构的默认数据保证
-        eval_obj = out.get("evaluation")
-        if not isinstance(eval_obj, dict):
-            out["evaluation"] = {"fit": "warn"}
-        else:
-            eval_obj.setdefault("fit", "warn")
+            # 评价结构的默认数据保证
+            eval_obj = out.get("evaluation")
+            if not isinstance(eval_obj, dict):
+                out["evaluation"] = {"fit": "warn"}
+            else:
+                eval_obj.setdefault("fit", "warn")
 
-        # prompt 解析信息
-        prompt_obj = out.get("prompt")
-        if not isinstance(prompt_obj, dict):
-            prompt_obj = {}
-            out["prompt"] = prompt_obj
-        prompt_obj.setdefault("llm_trace", [])
+            # prompt 解析信息
+            prompt_obj = out.get("prompt")
+            if not isinstance(prompt_obj, dict):
+                prompt_obj = {}
+                out["prompt"] = prompt_obj
+            prompt_obj.setdefault("llm_trace", [])
 
-        # 若没有 prompt，则使用默认的风格 id 并记录 reason
-        if prompt_empty:
-            prompt_obj.setdefault("parsed_style_id", "natural_chat")
-            prompt_obj.setdefault("reason", "missing_api_key_or_empty_prompt")
-        else:
-            # 简单的关键词匹配作为 fallback，用于在未调用 LLM 时推断风格
-            if not prompt_obj.get("parsed_style_id"):
-                low = prompt_text.lower()
-                if (
-                    ("御姐" in prompt_text)
-                    or ("radio" in low)
-                    or ("电台" in prompt_text)
-                    or ("主持" in prompt_text)
-                ):
-                    prompt_obj["parsed_style_id"] = "radio_host"
-                elif ("暖" in prompt_text) or ("warm" in low):
-                    prompt_obj["parsed_style_id"] = "warm_close"
-                else:
-                    prompt_obj["parsed_style_id"] = "natural_chat"
-            prompt_obj.setdefault(
-                "reason",
-                "keyword_match" if not llm_enabled else "llm_exception_fallback",
-            )
+            # 若没有 prompt，则使用默认的风格 id 并记录 reason
+            if prompt_empty:
+                prompt_obj.setdefault("parsed_style_id", "natural_chat")
+                prompt_obj.setdefault("reason", "missing_api_key_or_empty_prompt")
+            else:
+                # 简单的关键词匹配作为 fallback，用于在未调用 LLM 时推断风格
+                if not prompt_obj.get("parsed_style_id"):
+                    low = prompt_text.lower()
+                    if (
+                        ("御姐" in prompt_text)
+                        or ("radio" in low)
+                        or ("电台" in prompt_text)
+                        or ("主持" in prompt_text)
+                    ):
+                        prompt_obj["parsed_style_id"] = "radio_host"
+                    elif ("暖" in prompt_text) or ("warm" in low):
+                        prompt_obj["parsed_style_id"] = "warm_close"
+                    else:
+                        prompt_obj["parsed_style_id"] = "natural_chat"
+                prompt_obj.setdefault(
+                    "reason",
+                    "keyword_match" if not llm_enabled else "llm_exception_fallback",
+                )
 
-        # 确保 history 结构存在并包含至少一步信息
-        history = out.get("history")
-        if not isinstance(history, list):
-            history = []
-            out["history"] = history
-        if not history:
-            history.append({"step": 1})
+            # 确保 history 结构存在并包含至少一步信息
+            history = out.get("history")
+            if not isinstance(history, list):
+                history = []
+                out["history"] = history
+            if not history:
+                history.append({"step": 1})
 
-        first = history[0] if isinstance(history[0], dict) else {}
-        if not isinstance(history[0], dict):
-            history[0] = first
-        first.setdefault("step", 1)
-        first.setdefault("step_elapsed_ms", 0.0)
+            first = history[0] if isinstance(history[0], dict) else {}
+            if not isinstance(history[0], dict):
+                history[0] = first
+            first.setdefault("step", 1)
+            first.setdefault("step_elapsed_ms", 0.0)
 
-        if not isinstance(first.get("prompt_parse"), dict):
-            first["prompt_parse"] = {"style_id": prompt_obj.get("parsed_style_id")}
-        else:
-            first["prompt_parse"].setdefault(
-                "style_id", prompt_obj.get("parsed_style_id")
-            )
+            if not isinstance(first.get("prompt_parse"), dict):
+                first["prompt_parse"] = {"style_id": prompt_obj.get("parsed_style_id")}
+            else:
+                first["prompt_parse"].setdefault(
+                    "style_id", prompt_obj.get("parsed_style_id")
+                )
 
-        # 尝试通过 LLM 获取辅助决策（若启用并且传入了 API key）
-        llm_payload = None
-        effective_llm_used = False
-        if (
-            llm_enabled
-            and bool(str(llm_api_key or "").strip())
-            and out.get("mode") == "agent"
-        ):
-            llm_payload = _try_llm_payload(llm_api_key)
-            effective_llm_used = bool(llm_payload.get("llm_used"))
-            prompt_obj["llm_trace"].append(
-                {
-                    "ok": bool(llm_payload.get("llm_parse_ok")),
-                    "reason": llm_payload.get("reason"),
-                }
-            )
+            # 尝试通过 LLM 获取辅助决策（若启用并且传入了 API key）
+            llm_payload = None
+            effective_llm_used = False
+            if (
+                llm_enabled
+                and bool(str(llm_api_key or "").strip())
+                and out.get("mode") == "agent"
+            ):
+                with _trace_span(req_id, trc_id, "_try_llm_payload"):
+                    llm_payload = _try_llm_payload(llm_api_key)
+                effective_llm_used = bool(llm_payload.get("llm_used"))
+                prompt_obj["llm_trace"].append(
+                    {
+                        "ok": bool(llm_payload.get("llm_parse_ok")),
+                        "reason": llm_payload.get("reason"),
+                    }
+                )
 
-            if "thought" not in first:
-                if isinstance(llm_payload.get("thought"), str):
-                    first["thought"] = llm_payload.get("thought")
-                elif (
-                    not effective_llm_used
-                    and isinstance(llm_payload.get("preview"), str)
-                    and llm_payload.get("preview")
-                ):
-                    first["thought"] = f"原始返回预览: {llm_payload.get('preview')}"
-                else:
+                if "thought" not in first:
+                    if isinstance(llm_payload.get("thought"), str):
+                        first["thought"] = llm_payload.get("thought")
+                    elif (
+                        not effective_llm_used
+                        and isinstance(llm_payload.get("preview"), str)
+                        and llm_payload.get("preview")
+                    ):
+                        first["thought"] = f"原始返回预览: {llm_payload.get('preview')}"
+                    else:
+                        first["thought"] = "numeric_fallback"
+
+                if isinstance(llm_payload.get("tool"), str):
+                    first["tool"] = llm_payload.get("tool")
+                    first["args"] = (
+                        llm_payload.get("args")
+                        if isinstance(llm_payload.get("args"), dict)
+                        else {}
+                    )
+            else:
+                if "thought" not in first:
                     first["thought"] = "numeric_fallback"
 
-            if isinstance(llm_payload.get("tool"), str):
-                first["tool"] = llm_payload.get("tool")
-                first["args"] = (
-                    llm_payload.get("args")
-                    if isinstance(llm_payload.get("args"), dict)
-                    else {}
-                )
-        else:
-            if "thought" not in first:
-                first["thought"] = "numeric_fallback"
+            first["llm_used"] = effective_llm_used
 
-        first["llm_used"] = effective_llm_used
+            # 将 first 中解析出的工具/动作转换为 actions 列表条目
+            if isinstance(first.get("tool"), str):
+                action_item = {
+                    "step": int(first.get("step", 1)),
+                    "tool": first.get("tool"),
+                    "args": (
+                        first.get("args", {}) if isinstance(first.get("args"), dict) else {}
+                    ),
+                    "reason": (
+                        (first.get("args", {}) or {}).get("reason")
+                        if isinstance(first.get("args"), dict)
+                        else None
+                    ),
+                }
+                if first.get("tool") == "finish":
+                    action_item["action"] = "stop_llm_finish"
+                out["actions"].append(action_item)
 
-        # 将 first 中解析出的工具/动作转换为 actions 列表条目
-        if isinstance(first.get("tool"), str):
-            action_item = {
-                "step": int(first.get("step", 1)),
-                "tool": first.get("tool"),
-                "args": (
-                    first.get("args", {}) if isinstance(first.get("args"), dict) else {}
-                ),
-                "reason": (
-                    (first.get("args", {}) or {}).get("reason")
-                    if isinstance(first.get("args"), dict)
-                    else None
-                ),
-            }
+            # 若工具指示 finish，则将 history 截断只保留第一步
             if first.get("tool") == "finish":
-                action_item["action"] = "stop_llm_finish"
-            out["actions"].append(action_item)
+                out["history"] = [first]
 
-        # 若工具指示 finish，则将 history 截断只保留第一步
-        if first.get("tool") == "finish":
-            out["history"] = [first]
+            # 自动 AB 评测配置与调用
+            auto_judge = out.get("auto_judge")
+            if not isinstance(auto_judge, dict):
+                auto_judge = {}
+                out["auto_judge"] = auto_judge
 
-        # 自动 AB 评测配置与调用
-        auto_judge = out.get("auto_judge")
-        if not isinstance(auto_judge, dict):
-            auto_judge = {}
-            out["auto_judge"] = auto_judge
-
-        if prompt_empty:
-            auto_judge["enabled"] = False
-            auto_judge["ok"] = False
-            auto_judge["code"] = "ab_judge_prompt_empty"
-            auto_judge["error_code"] = "ab_judge_prompt_empty"
-        else:
-            auto_judge.setdefault("enabled", True)
-            try:
-                judge_result = _call_llm_ab_judge(prompt_text, llm_api_key)
-                if isinstance(judge_result, dict):
-                    auto_judge.update(judge_result)
-                auto_judge["ok"] = True
-            except Exception as e:
-                logger.exception("auto_ab_judge_failed")
-                code = _error_code_from_exception_message(str(e))
+            if prompt_empty:
+                auto_judge["enabled"] = False
                 auto_judge["ok"] = False
-                auto_judge["error_code"] = code
-                auto_judge["code"] = code
+                auto_judge["code"] = "ab_judge_prompt_empty"
+                auto_judge["error_code"] = "ab_judge_prompt_empty"
+            else:
+                auto_judge.setdefault("enabled", True)
+                try:
+                    with _trace_span(req_id, trc_id, "_call_llm_ab_judge"):
+                        judge_result = _call_llm_ab_judge(prompt_text, llm_api_key)
+                    if isinstance(judge_result, dict):
+                        auto_judge.update(judge_result)
+                    auto_judge["ok"] = True
+                except Exception as e:
+                    logger.exception("auto_ab_judge_failed")
+                    code = _error_code_from_exception_message(str(e))
+                    auto_judge["ok"] = False
+                    auto_judge["error_code"] = code
+                    auto_judge["code"] = code
 
-        return out
-    except Exception as e:
-        tb = traceback.format_exc()
-        logger.error(
-            "audio_tune_failed_with_traceback request_id=%s trace_id=%s\n%s",
-            req_id,
-            trc_id,
-            tb,
-        )
-        return build_error(
-            code="audio_tune_failed", message=str(e), request_id=req_id, trace_id=trc_id
-        )
+            logger.info(
+                "trace_summary request_id=%s trace_id=%s endpoint=audio_tune_endpoint "
+                "ok=%s steps=%s actions=%s llm_used=%s auto_judge_ok=%s",
+                req_id,
+                trc_id,
+                bool(out.get("ok")),
+                len(out.get("history") or []),
+                len(out.get("actions") or []),
+                bool(first.get("llm_used")),
+                bool((out.get("auto_judge") or {}).get("ok")),
+            )
+            return out
+        except Exception as e:
+            tb = traceback.format_exc()
+            logger.error(
+                "audio_tune_failed_with_traceback request_id=%s trace_id=%s\n%s",
+                req_id,
+                trc_id,
+                tb,
+            )
+            return build_error(
+                code="audio_tune_failed", message=str(e), request_id=req_id, trace_id=trc_id
+            )
 
 
 # Endpoint: accept two uploaded audio files (before/after) and run the
@@ -787,28 +855,36 @@ async def audio_ab_judge_endpoint(
     """
     req_id = str(request_id or uuid.uuid4().hex)
     trc_id = str(trace_id or req_id)
-    before_bytes = await before_file.read()
-    after_bytes = await after_file.read()
-    try:
-        return tune_service.make_ab_judge_result(
-            prompt=prompt,
-            before_bytes=before_bytes,
-            after_bytes=after_bytes,
-            mime_type=mime_type,
-            llm_api_key=llm_api_key,
-            request_id=req_id,
-            trace_id=trc_id,
-            notify_fn=_noop_notify,
-            err_builder=build_error,
-        )
-    except Exception as e:
-        logger.exception("audio_ab_judge_endpoint_failed")
-        return build_error(
-            code="audio_ab_judge_failed",
-            message=str(e),
-            request_id=req_id,
-            trace_id=trc_id,
-        )
+    with _trace_span(
+        req_id,
+        trc_id,
+        "audio_ab_judge_endpoint",
+        before_filename=getattr(before_file, "filename", "<unknown>"),
+        after_filename=getattr(after_file, "filename", "<unknown>"),
+    ):
+        before_bytes = await before_file.read()
+        after_bytes = await after_file.read()
+        try:
+            with _trace_span(req_id, trc_id, "service.make_ab_judge_result"):
+                return tune_service.make_ab_judge_result(
+                    prompt=prompt,
+                    before_bytes=before_bytes,
+                    after_bytes=after_bytes,
+                    mime_type=mime_type,
+                    llm_api_key=llm_api_key,
+                    request_id=req_id,
+                    trace_id=trc_id,
+                    notify_fn=_noop_notify,
+                    err_builder=build_error,
+                )
+        except Exception as e:
+            logger.exception("audio_ab_judge_endpoint_failed")
+            return build_error(
+                code="audio_ab_judge_failed",
+                message=str(e),
+                request_id=req_id,
+                trace_id=trc_id,
+            )
 
 
 # Decision router endpoints: introspect and execute decision-layer actions.
