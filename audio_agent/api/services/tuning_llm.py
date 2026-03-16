@@ -7,6 +7,7 @@ import time
 import wave
 import urllib.error
 import urllib.request
+import logging
 from typing import Any, Callable, cast
 
 import numpy as np
@@ -25,6 +26,8 @@ from audio_agent.api.style_presets import target_center_db as style_target_cente
 JsonDict = dict[str, Any]
 NotifyFn = Callable[[JsonDict], None]
 ErrBuilderFn = Callable[..., JsonDict]
+
+logger = logging.getLogger("audio_agent.api.services.tuning_llm")
 
 
 def _to_mono_float64(audio: np.ndarray) -> np.ndarray:
