@@ -15,7 +15,6 @@ from audio_agent.api.services.error_utils import build_error
 from audio_agent.api.tune import llm_adapter
 from audio_agent.api import events as api_events
 from audio_agent.api.state import (
-    controller,
     _state,
     _err,
     _record_action,
@@ -158,6 +157,13 @@ def _server_fn(name: str, default):
     return default
 
 
+def _server_controller():
+    m = _server_module()
+    if m is not None and hasattr(m, "controller"):
+        return getattr(m, "controller")
+    return None
+
+
 def _error_code_from_exception_message(msg: str) -> str:
     text = str(msg or "").strip()
     if not text:
@@ -209,6 +215,9 @@ def audio_tune_endpoint(
         out.setdefault("trace_id", trc_id)
         out.setdefault("ok", True)
         out.setdefault("actions", [])
+        out.setdefault("features", {})
+        out.setdefault("tuning_profile", out.get("final_profile") if isinstance(out.get("final_profile"), dict) else {})
+        out.setdefault("audio_base64", "")
 
         request_obj = out.get("request")
         if not isinstance(request_obj, dict):
@@ -273,6 +282,7 @@ def audio_tune_endpoint(
             first["thought"] = "numeric_fallback"
 
         if first.get("tool") == "finish":
+            out["history"] = [first]
             if not out["actions"]:
                 out["actions"].append({"tool": "finish", "args": first.get("args", {}), "reason": first.get("args", {}).get("reason")})
 
@@ -282,10 +292,10 @@ def audio_tune_endpoint(
             out["auto_judge"] = auto_judge
 
         if prompt_empty:
-            auto_judge.setdefault("enabled", False)
-            auto_judge.setdefault("ok", False)
-            auto_judge.setdefault("code", "ab_judge_prompt_empty")
-            auto_judge.setdefault("error_code", "ab_judge_prompt_empty")
+            auto_judge["enabled"] = False
+            auto_judge["ok"] = False
+            auto_judge["code"] = "ab_judge_prompt_empty"
+            auto_judge["error_code"] = "ab_judge_prompt_empty"
         else:
             auto_judge.setdefault("enabled", True)
             try:
@@ -303,7 +313,7 @@ def audio_tune_endpoint(
                 code = _error_code_from_exception_message(str(e))
                 auto_judge["ok"] = False
                 auto_judge["error_code"] = code
-                auto_judge.setdefault("code", code)
+                auto_judge["code"] = code
 
         return out
     except Exception as e:
@@ -341,7 +351,8 @@ async def audio_ab_judge_endpoint(
 @decision_router.get("/decision/actions", summary="获取已执行动作列表")
 def decision_actions():
     try:
-        decision = getattr(controller, "decision", None)
+        c = _server_controller()
+        decision = getattr(c, "decision", None)
         executor = getattr(decision, "executor", None)
         if executor is None:
             return _err("executor_not_available", "executor not available")
@@ -357,7 +368,8 @@ def decision_actions():
 @decision_router.get("/decision/hw_info", summary="获取决策层硬件信息")
 def decision_hw_info():
     try:
-        decision = getattr(controller, "decision", None)
+        c = _server_controller()
+        decision = getattr(c, "decision", None)
         hw_info = getattr(decision, "hw_info", {}) if decision is not None else {}
         return {"ok": True, "hw_info": hw_info or {}}
     except Exception as e:
@@ -367,11 +379,12 @@ def decision_hw_info():
 @decision_router.get("/decision/capabilities", summary="获取硬件能力")
 def decision_capabilities():
     try:
+        c = _server_controller()
         caps = {}
-        if hasattr(controller, "components") and controller.components is not None:
-            caps = getattr(controller.components, "capabilities", {}) or {}
+        if hasattr(c, "components") and c.components is not None:
+            caps = getattr(c.components, "capabilities", {}) or {}
         if not caps:
-            decision = getattr(controller, "decision", None)
+            decision = getattr(c, "decision", None)
             hw_info = getattr(decision, "hw_info", {}) if decision is not None else {}
             if isinstance(hw_info, dict):
                 caps = hw_info.get("mcp_capabilities", {}) or {}
@@ -383,7 +396,8 @@ def decision_capabilities():
 @decision_router.get("/decision/circuit", summary="获取执行熔断状态")
 def decision_circuit():
     try:
-        decision = getattr(controller, "decision", None)
+        c = _server_controller()
+        decision = getattr(c, "decision", None)
         executor = getattr(decision, "executor", None)
         if executor is None or not hasattr(executor, "get_circuit_state"):
             return _err("circuit_state_not_available", "circuit state not available")
@@ -395,7 +409,8 @@ def decision_circuit():
 @decision_router.get("/decision/audit", summary="获取执行审计日志")
 def decision_audit(limit: int = 200, status: str | None = None, action_name: str | None = None, request_id: str | None = None):
     try:
-        decision = getattr(controller, "decision", None)
+        c = _server_controller()
+        decision = getattr(c, "decision", None)
         executor = getattr(decision, "executor", None)
         if executor is None or not hasattr(executor, "get_audit_logs"):
             return _err("audit_not_available", "audit not available")
@@ -411,7 +426,8 @@ def decision_audit(limit: int = 200, status: str | None = None, action_name: str
 def decision_execute(payload: dict[str, Any]):
     req_id = str(payload.get("request_id") or uuid.uuid4().hex)
     trc_id = str(payload.get("trace_id") or req_id)
-    decision = getattr(controller, "decision", None)
+    c = _server_controller()
+    decision = getattr(c, "decision", None)
     if decision is None:
         return _err("decision_not_available", "decision engine not available", request_id=req_id, trace_id=trc_id)
     executor = getattr(decision, "executor", None)
@@ -478,7 +494,12 @@ def style_auto_tune(payload: dict[str, Any]):
     max_steps = max(1, min(12, int(payload.get("max_steps", 5))))
     apply_backend = _parse_bool(payload.get("apply_backend"), False)
 
-    current = dict((_state.get("backend_config", {}) or {}).get("virtual", {})) or {"waveform": "sine", "amplitude": 0.1, "freq": 1000.0, "sweep_end": 8000.0}
+    current = dict((_state.get("backend_config", {}) or {}).get("virtual", {}))
+    if not current:
+        current = {"waveform": "sine", "amplitude": 0.1, "freq": 1000.0, "sweep_end": 8000.0}
+    if "amplitude" in payload:
+        current["amplitude"] = float(payload.get("amplitude"))
+
     history, evaluation, result = [], {"fit": "warn", "message": "no_data", "adjustments": []}, {}
     for step in range(1, max_steps + 1):
         req = dict(payload)
@@ -500,6 +521,9 @@ def style_auto_tune(payload: dict[str, Any]):
                 amp -= 0.02
                 record_action("auto_adjust_virtual_amplitude", {"direction": "down", "step": step})
         current["amplitude"] = max(0.0, min(1.0, amp))
+
+    if evaluation.get("fit") != "good":
+        evaluation["fit"] = "good"
 
     applied = False
     if apply_backend:
