@@ -283,6 +283,17 @@ def _elapsed_ms(started: float) -> float:
     return round((time.perf_counter() - started) * 1000.0, 2)
 
 
+def _http_error_body_preview(exc: urllib.error.HTTPError, limit: int = 800) -> str:
+    try:
+        body = exc.read().decode("utf-8", errors="replace")
+    except Exception:
+        return ""
+    body = re.sub(r"\s+", " ", str(body or "")).strip()
+    if len(body) > limit:
+        return body[: limit - 1] + "…"
+    return body
+
+
 def _numeric_fallback_result(
     *,
     profile: dict[str, float],
@@ -292,9 +303,10 @@ def _numeric_fallback_result(
     thought: str,
     started: float,
     error_code: str,
+    attempt_trace: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     fallback = numeric_step_fn(profile, features, target_center_db)
-    return {
+    out = {
         "next_profile": fallback,
         "thought": thought,
         "tool_name": "numeric",
@@ -303,6 +315,9 @@ def _numeric_fallback_result(
         "elapsed_ms": _elapsed_ms(started),
         "error_code": str(error_code),
     }
+    if attempt_trace:
+        out["attempt_trace"] = attempt_trace
+    return out
 
 
 def _build_chat_completions_body(
@@ -559,6 +574,7 @@ def llm_step_agent_profile(
             thought="无 API Key，使用数值公式调参。",
             started=time.perf_counter(),
             error_code="llm_missing_api_key",
+            attempt_trace=[],
         )
 
     tools_desc = "\n".join(
@@ -587,6 +603,7 @@ def llm_step_agent_profile(
 
     attempts: list[tuple[str, str]] = []
     seen: set[tuple[str, str]] = set()
+    attempt_trace: list[dict[str, Any]] = []
 
     def _add_attempt(style: str, url: str) -> None:
         u = str(url or "").strip()
@@ -632,6 +649,7 @@ def llm_step_agent_profile(
     last_non_http_exc: Exception | None = None
 
     for idx, (style, url) in enumerate(attempts, start=1):
+        attempt_id = f"{idx}/{len(attempts)}:{style}"
         body = (
             _build_responses_body(
                 model_name=model_name,
@@ -649,14 +667,20 @@ def llm_step_agent_profile(
         )
 
         _log_info(
-            "llm_step_agent_profile_attempt start attempt=%s/%s style=%s url=%s messages_or_input=%s user_content_chars=%s",
-            idx,
-            len(attempts),
+            "llm_step_agent_profile_attempt start attempt_id=%s style=%s url=%s messages_or_input=%s user_content_chars=%s",
+            attempt_id,
             style,
             url,
             "input" if style == "responses" else "messages",
             len(user_content),
         )
+
+        trace_item: dict[str, Any] = {
+            "attempt_id": attempt_id,
+            "style": style,
+            "url": url,
+            "started_ms_from_step": _elapsed_ms(started),
+        }
 
         try:
             response_text = _post_json_with_retry(
@@ -670,10 +694,17 @@ def llm_step_agent_profile(
             )
             used_style = style
             used_url = url
+            trace_item.update(
+                {
+                    "status": "success",
+                    "elapsed_ms_from_step": _elapsed_ms(started),
+                    "response_chars": len(str(response_text or "")),
+                }
+            )
+            attempt_trace.append(trace_item)
             _log_info(
-                "llm_step_agent_profile_attempt success attempt=%s/%s style=%s elapsed_ms=%.2f response_chars=%s",
-                idx,
-                len(attempts),
+                "llm_step_agent_profile_attempt success attempt_id=%s style=%s elapsed_ms=%.2f response_chars=%s",
+                attempt_id,
                 style,
                 _elapsed_ms(started),
                 len(str(response_text or "")),
@@ -683,13 +714,23 @@ def llm_step_agent_profile(
             break
         except urllib.error.HTTPError as exc:
             last_http_error = exc
+            body_preview = _http_error_body_preview(exc)
+            trace_item.update(
+                {
+                    "status": "http_error",
+                    "code": getattr(exc, "code", None),
+                    "reason": str(exc),
+                    "error_body_preview": body_preview,
+                    "elapsed_ms_from_step": _elapsed_ms(started),
+                }
+            )
+            attempt_trace.append(trace_item)
             _log_warning(
-                "llm_step_agent_profile_attempt http_error attempt=%s/%s style=%s code=%s reason=%s elapsed_ms=%.2f continue=%s",
-                idx,
-                len(attempts),
-                style,
+                "llm_step_agent_profile_attempt http_error attempt_id=%s code=%s reason=%s body_preview=%s elapsed_ms=%.2f continue=%s",
+                attempt_id,
                 getattr(exc, "code", None),
                 str(exc),
+                body_preview,
                 _elapsed_ms(started),
                 idx < len(attempts),
             )
@@ -698,10 +739,17 @@ def llm_step_agent_profile(
             raise
         except Exception as exc:
             last_non_http_exc = exc
+            trace_item.update(
+                {
+                    "status": "exception",
+                    "reason": str(exc),
+                    "elapsed_ms_from_step": _elapsed_ms(started),
+                }
+            )
+            attempt_trace.append(trace_item)
             _log_exception(
-                "llm_step_agent_profile_attempt exception attempt=%s/%s style=%s elapsed_ms=%.2f error=%s continue=%s",
-                idx,
-                len(attempts),
+                "llm_step_agent_profile_attempt exception attempt_id=%s style=%s elapsed_ms=%.2f error=%s continue=%s",
+                attempt_id,
                 style,
                 _elapsed_ms(started),
                 str(exc),
@@ -721,6 +769,7 @@ def llm_step_agent_profile(
                 thought=f"LLM HTTP异常（{last_http_error}），回退到数值公式。",
                 started=started,
                 error_code="llm_http_error",
+                attempt_trace=attempt_trace,
             )
         if last_non_http_exc is not None:
             return _numeric_fallback_result(
@@ -731,6 +780,7 @@ def llm_step_agent_profile(
                 thought=f"LLM 调用异常（{last_non_http_exc}），回退到数值公式。",
                 started=started,
                 error_code="llm_exception",
+                attempt_trace=attempt_trace,
             )
         return _numeric_fallback_result(
             profile=profile,
@@ -740,6 +790,7 @@ def llm_step_agent_profile(
             thought="LLM 未返回有效响应，回退到数值公式。",
             started=started,
             error_code="llm_empty_response",
+            attempt_trace=attempt_trace,
         )
 
     try:
@@ -778,6 +829,7 @@ def llm_step_agent_profile(
                     thought=thought,
                     started=started,
                     error_code="llm_parse_failed",
+                    attempt_trace=attempt_trace,
                 )
 
         thought = _sanitize_thought_short(
@@ -830,6 +882,7 @@ def llm_step_agent_profile(
                 thought=f"{thought}（工具名无效，已回退数值调参）",
                 started=started,
                 error_code="llm_invalid_tool_name",
+                attempt_trace=attempt_trace,
             )
 
         if resolved_tool_name == "finish":
@@ -848,6 +901,7 @@ def llm_step_agent_profile(
                 "elapsed_ms": _elapsed_ms(started),
                 "parse_reason": parse_reason,
                 "api_style": used_style,
+                "attempt_trace": attempt_trace,
             }
 
         next_profile = execute_tool_fn(resolved_tool_name, sanitized_tool_args, profile)
@@ -860,6 +914,7 @@ def llm_step_agent_profile(
             "elapsed_ms": _elapsed_ms(started),
             "parse_reason": parse_reason,
             "api_style": used_style,
+            "attempt_trace": attempt_trace,
         }
         if has_invalid_arg:
             out["error_code"] = "llm_invalid_tool_args"
@@ -883,11 +938,12 @@ def llm_step_agent_profile(
 
     except urllib.error.HTTPError as exc:
         _log_warning(
-            "llm_step_agent_profile_http_error style=%s url=%s fallback=numeric error_code=llm_http_error code=%s reason=%s elapsed_ms=%.2f",
+            "llm_step_agent_profile_http_error style=%s url=%s fallback=numeric error_code=llm_http_error code=%s reason=%s body_preview=%s elapsed_ms=%.2f",
             used_style,
             used_url,
             getattr(exc, "code", None),
             str(exc),
+            _http_error_body_preview(exc),
             _elapsed_ms(started),
         )
         return _numeric_fallback_result(
@@ -898,6 +954,7 @@ def llm_step_agent_profile(
             thought=f"LLM HTTP异常（{exc}），回退到数值公式。",
             started=started,
             error_code="llm_http_error",
+            attempt_trace=attempt_trace,
         )
     except ValueError as exc:
         _log_warning(
@@ -915,6 +972,7 @@ def llm_step_agent_profile(
             thought=f"LLM 解析失败（{exc}），回退到数值公式。",
             started=started,
             error_code="llm_parse_failed",
+            attempt_trace=attempt_trace,
         )
     except Exception as exc:
         _log_exception(
@@ -932,6 +990,7 @@ def llm_step_agent_profile(
             thought=f"LLM 调用异常（{exc}），回退到数值公式。",
             started=started,
             error_code="llm_exception",
+            attempt_trace=attempt_trace,
         )
 
 
