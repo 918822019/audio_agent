@@ -23,20 +23,47 @@ def _normalize_auto_judge(auto_judge: dict[str, Any] | None, *, prompt_text: str
         raw_code = str(out.get("error_code") or "").strip()
         if not raw_code:
             out["error_code"] = "ab_judge_unknown"
-        elif raw_code.startswith("E_"):
+        else:
             low = raw_code.lower()
-            if "parse_failed" in low:
-                out["error_code"] = "ab_judge_parse_failed"
-            elif "http_error" in low:
-                out["error_code"] = "ab_judge_http_error"
-            elif "missing_api_key" in low:
-                out["error_code"] = "ab_judge_missing_api_key"
-            elif "gateway_error" in low:
-                out["error_code"] = "ab_judge_gateway_error"
-            elif "network_error" in low:
-                out["error_code"] = "ab_judge_network_error"
+            # 兼容旧返回：已是 legacy code 时直接保留
+            if low.startswith("ab_judge_"):
+                out["error_code"] = low
+            # 兼容新返回：E_* 映射回 legacy 码
+            elif raw_code.startswith("E_"):
+                if "parse_failed" in low:
+                    out["error_code"] = "ab_judge_parse_failed"
+                elif "http_error" in low:
+                    out["error_code"] = "ab_judge_http_error"
+                elif "missing_api_key" in low:
+                    out["error_code"] = "ab_judge_missing_api_key"
+                elif "gateway_error" in low:
+                    out["error_code"] = "ab_judge_gateway_error"
+                elif "network_error" in low:
+                    out["error_code"] = "ab_judge_network_error"
+                elif "invalid_request" in low:
+                    out["error_code"] = "ab_judge_invalid_request"
+                elif "failed" in low:
+                    out["error_code"] = "ab_judge_failed"
+                else:
+                    out["error_code"] = "ab_judge_unknown"
+            # 兼容 message-like 文本中包含 legacy 关键字
             else:
-                out["error_code"] = "ab_judge_unknown"
+                if "ab_judge_parse_failed" in low:
+                    out["error_code"] = "ab_judge_parse_failed"
+                elif "ab_judge_http_error" in low:
+                    out["error_code"] = "ab_judge_http_error"
+                elif "ab_judge_missing_api_key" in low:
+                    out["error_code"] = "ab_judge_missing_api_key"
+                elif "ab_judge_gateway_error" in low:
+                    out["error_code"] = "ab_judge_gateway_error"
+                elif "ab_judge_network_error" in low:
+                    out["error_code"] = "ab_judge_network_error"
+                elif "ab_judge_invalid_request" in low:
+                    out["error_code"] = "ab_judge_invalid_request"
+                elif "ab_judge_failed" in low:
+                    out["error_code"] = "ab_judge_failed"
+                else:
+                    out["error_code"] = "ab_judge_unknown"
         out.setdefault("reason", "ab_judge_missing_result")
 
     return out
