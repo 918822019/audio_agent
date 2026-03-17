@@ -6,7 +6,6 @@ from typing import Any
 from fastapi import APIRouter, Body
 
 from audio_agent.api.state import _err, _record_action
-from audio_agent.api import server as server_mod
 from audio_agent.api.tune.prompt_parser import style_from_prompt as parse_style_from_prompt
 
 # =========================================================
@@ -21,6 +20,15 @@ from audio_agent.api.tune.prompt_parser import style_from_prompt as parse_style_
 # - compat 只做必要映射、降级和输出字段补齐；
 # - 避免在 compat 引入复杂业务状态机。
 router = APIRouter(tags=["compat"])
+
+
+def _server_mod():
+    """
+    延迟导入 server 模块，避免 routes <-> server 的循环导入。
+    """
+    from audio_agent.api import server as server_mod
+
+    return server_mod
 
 
 def _now_ts() -> float:
@@ -103,6 +111,7 @@ def _executor():
     - compat 层依赖 server 暴露的兼容引用；
     - 这里不抛异常，统一由调用方处理“不可用”分支。
     """
+    server_mod = _server_mod()
     ctrl = getattr(server_mod, "controller", None)
     return getattr(getattr(ctrl, "decision", None), "executor", None)
 
@@ -388,6 +397,7 @@ async def auto_tune(payload: dict[str, Any] = Body(default={})):
     - history/final_config/evaluation 等字段保留历史形状；
     - 主要目的是让旧前端“可继续展示”，不是完整调优算法。
     """
+    server_mod = _server_mod()
     style_id = str(payload.get("style_id") or "natural_chat")
     if style_id not in {"natural_chat", "clear_bright", "warm_close", "radio_host"}:
         style_id = "natural_chat"
@@ -464,6 +474,7 @@ async def mic_auto_tune(payload: dict[str, Any] = Body(default={})):
     - 这是兼容层的轻量策略，不是主链路优化器；
     - 重点是“返回结构可用 + 行为可预测”。
     """
+    server_mod = _server_mod()
     style_id = str(payload.get("style_id") or "natural_chat")
     loops = int(payload.get("loops") or 1)
     frames_per_block = int(payload.get("frames_per_block") or 256)
@@ -531,6 +542,7 @@ async def mic_auto_tune_from_wav(payload: dict[str, Any] = Body(default={})):
     - 调用 server_mod._run_wav_mic_test 获取 summary；
     - 返回兼容结构字段（history/tuning_profile/evaluation）。
     """
+    server_mod = _server_mod()
     style_id = str(payload.get("style_id") or "natural_chat")
     run = server_mod._run_wav_mic_test(dict(payload))
     summary = run.get("summary") if isinstance(run, dict) and isinstance(run.get("summary"), dict) else {}
