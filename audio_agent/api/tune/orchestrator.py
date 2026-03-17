@@ -113,6 +113,14 @@ def _profile_changed_significantly(
 ) -> bool:
     """
     判断前后 profile 是否发生“显著变化”。
+
+    判定用途：
+    - 防止 LLM 或数值步进给出“视觉上有改动但实际接近 0”的参数更新；
+    - 为“首步无变化时强制 numeric fallback”与“收敛停止”提供依据。
+
+    规则：
+    - gain_db、compressor_ratio、compressor_threshold_db、eq_low_db、eq_presence_db
+      任一参数超过对应阈值即视为显著变化。
     """
 
     def _f(d: dict[str, Any], k: str, default: float) -> float:
@@ -167,6 +175,15 @@ def _call_numeric_step_compat(
 ) -> dict[str, float]:
     """
     兼容 numeric_step_fn 的新旧函数签名。
+
+    背景：
+    - 新签名支持 history=...，便于策略利用上下文；
+    - 旧签名不接受 history，会抛出 unexpected keyword 参数错误。
+
+    行为：
+    - 先按新签名调用；
+    - 若检测到“history 参数不支持”的 TypeError，则自动降级旧签名；
+    - 其他 TypeError 继续抛出，避免误吞真实错误。
     """
     try:
         return numeric_step_fn(profile, features, target_center, history=history)
@@ -180,6 +197,10 @@ def _call_numeric_step_compat(
 def _ensure_thought(thought: Any, *, llm_used: bool, llm_tool_name: str) -> str:
     """
     统一保障“每一步都有可展示 thought 文本”。
+
+    目的：
+    - 前端/日志需要稳定展示解释字段；
+    - 即使 LLM 未返回 thought，也给出可读兜底文案，便于排障。
     """
     t = ""
     if thought is not None:
@@ -192,6 +213,12 @@ def _ensure_thought(thought: Any, *, llm_used: bool, llm_tool_name: str) -> str:
 
 
 def _compute_step_elapsed_ms(step_started_at: float, step_min_ms: int) -> float:
+    """
+    计算单步耗时，并保证最小时长下限。
+
+    - 若本步执行过快且 step_min_ms > 0，则 sleep 补足；
+    - 返回保留两位小数的毫秒值。
+    """
     step_elapsed_ms = (time.perf_counter() - step_started_at) * 1000.0
     if step_min_ms > 0 and step_elapsed_ms < step_min_ms:
         time.sleep((step_min_ms - step_elapsed_ms) / 1000.0)
@@ -216,6 +243,13 @@ def _emit_upload_tune_step(
     include_llm_used: bool = False,
     include_error_code: bool = False,
 ) -> None:
+    """
+    发送单步事件 upload_tune_step。
+
+    说明：
+    - include_llm_used / include_error_code 用于控制字段是否出现在 payload，
+      以兼容不同消费方对事件 schema 的约束。
+    """
     payload: dict[str, Any] = {
         "step": step,
         "action": action,
@@ -256,6 +290,15 @@ def _finalize_step_and_emit(
     include_llm_used: bool = False,
     include_error_code: bool = False,
 ) -> float:
+    """
+    统一收尾单步：
+    1) 计算并写入 step_elapsed_ms；
+    2) 回填 history 的 thought / llm_used；
+    3) 发出 upload_tune_step 事件。
+
+    返回：
+    - 本步耗时（毫秒）
+    """
     step_elapsed_ms = _compute_step_elapsed_ms(step_started_at, step_min_ms)
     history[-1]["step_elapsed_ms"] = step_elapsed_ms
     history[-1]["thought"] = thought
@@ -301,6 +344,14 @@ def _stop_iteration(
     include_error_code: bool = False,
     extra_action_fields: dict[str, Any] | None = None,
 ) -> str:
+    """
+    统一执行“停止当前迭代循环”的动作。
+
+    包含：
+    - 记录 action（含原因和分数）；
+    - 结束并上报当前 step；
+    - 返回 reason，供外层写入 stop_reason。
+    """
     action_item: dict[str, Any] = {
         "step": step,
         "action": action_name,
@@ -336,6 +387,13 @@ def _early_stop_decision(
     good_small_fluct_count: int,
     no_improve_count: int,
 ) -> tuple[str, str, str] | None:
+    """
+    给出早停决策（若不早停返回 None）。
+
+    规则：
+    - fit=good：立即可停；若已连续小波动则使用更明确的 stable 理由；
+    - 连续 no_improve>=3：触发 no_improve 早停，后续可回滚最佳步。
+    """
     if evaluation.get("fit") == "good":
         if good_small_fluct_count >= 1:
             return (
@@ -380,6 +438,20 @@ def run_agent_tuning(
     default_profile_fn: Callable[[], dict[str, float]],
     emit_event_fn: Callable[..., None],
 ) -> dict[str, Any]:
+    """
+    Agent 调音主流程（支持 LLM 与 numeric 混合决策）。
+
+    主流程概览：
+    1) 初始化 profile、状态计数器、最佳 checkpoint；
+    2) 每步执行 apply -> feature -> evaluate -> score；
+    3) 先判定早停，再决定用 LLM 还是 numeric 产生 next_profile；
+    4) 处理 LLM 异常链路（invalid/error_code/cooldown/fallback）；
+    5) 记录 history/actions 并发送 step 事件；
+    6) 循环结束后按 best_step 回滚并发送 completed 事件。
+
+    返回：
+    - 包含最终音频、最终参数、历史轨迹、动作轨迹和调试字段。
+    """
     steps = max(1, min(12, int(max_steps)))
     step_min_ms = max(0, min(2000, int(min_step_ms)))
 
