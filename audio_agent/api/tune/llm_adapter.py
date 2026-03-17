@@ -588,28 +588,32 @@ def _build_llm_attempt_plan(api_url: str, response_api_url: str) -> list[tuple[s
         seen.add(key)
         attempts.append(key)
 
-    api_url_lower = api_url.lower()
-    if "/chat/completions" in api_url_lower:
-        _add_attempt("chat_completions", api_url)
-    elif "/responses" in api_url_lower:
-        _add_attempt("responses", api_url)
-    else:
-        _add_attempt("chat_completions", api_url)
-        _add_attempt("responses", api_url)
-
-    if response_api_url:
-        _add_attempt("responses", response_api_url)
-        if "/chat/completions" in response_api_url.lower():
-            _add_attempt("chat_completions", response_api_url)
-
-    for raw_url in [api_url, response_api_url]:
-        if not raw_url:
-            continue
-        base = re.sub(r"/chat/completions/?$", "", raw_url, flags=re.IGNORECASE)
+    def _to_base(url: str) -> str:
+        base = re.sub(r"/chat/completions/?$", "", url, flags=re.IGNORECASE)
+        base = re.sub(r"/messages/?$", "", base, flags=re.IGNORECASE)
         base = re.sub(r"/responses/?$", "", base, flags=re.IGNORECASE).rstrip("/")
-        if base:
-            _add_attempt("chat_completions", base + "/chat/completions")
-            _add_attempt("responses", base + "/responses")
+        return base
+
+    # 新顺序要求：
+    # 1) /v1/chat/completions
+    # 2) /v1/messages
+    # 3) /v1/responses
+    base_candidates: list[str] = []
+    for raw in [api_url, response_api_url]:
+        u = str(raw or "").strip()
+        if not u:
+            continue
+        b = _to_base(u)
+        if b:
+            base_candidates.append(b)
+
+    if not base_candidates:
+        base_candidates.append("https://api.openai.com/v1")
+
+    for base in base_candidates:
+        _add_attempt("chat_completions", base + "/chat/completions")
+        _add_attempt("responses", base + "/messages")
+        _add_attempt("responses", base + "/responses")
 
     return attempts
 
