@@ -495,7 +495,7 @@ def llm_step_agent_profile(
     2) 对 LLM 输出进行严格解析与参数清洗（工具名/参数合法性）；
     3) 任何失败场景都可回退到 numeric_step_fn，保证流程连续性；
     4) 通过详细日志记录“为什么失败 + 请求关键参数”，用于错误链路追踪；
-    5) 支持 API 风格回退：chat/completions -> responses（HTTP 400 时自动尝试）。
+    5) 支持 API 风格与 URL 双回退：chat/completions <-> responses，且两个环境变量 URL 都会尝试。
 
     返回约定：
     - 成功走 LLM：`llm_used=True`，并返回 tool_name/tool_args/next_profile；
@@ -513,7 +513,7 @@ def llm_step_agent_profile(
     )
     api_url = os.environ.get(
         "LLM_API_URL", "https://api.openai.com/v1/chat/completions"
-    )
+    ).strip()
     response_api_url = os.environ.get("LLM_API_Response", "").strip()
     timeout = int(os.environ.get("LLM_TIMEOUT", "120"))
     temperature = float(os.environ.get("LLM_TEMPERATURE", "0.2"))
@@ -585,52 +585,49 @@ def llm_step_agent_profile(
     }
     started = time.perf_counter()
 
-    base_url = str(api_url or "").strip()
-    is_responses_url = "/responses" in base_url
-    primary_style = "responses" if is_responses_url else "chat_completions"
-    fallback_style = "chat_completions" if primary_style == "responses" else "responses"
+    attempts: list[tuple[str, str]] = []
+    seen: set[tuple[str, str]] = set()
 
-    primary_url = base_url
-    if primary_style == "responses":
-        if not primary_url:
-            primary_url = response_api_url
-        elif "/responses" not in primary_url:
-            primary_url = re.sub(r"/chat/completions/?$", "", primary_url).rstrip("/")
-            if not primary_url:
-                primary_url = response_api_url
-            else:
-                primary_url = primary_url + "/responses"
+    def _add_attempt(style: str, url: str) -> None:
+        u = str(url or "").strip()
+        if not u:
+            return
+        key = (style, u)
+        if key in seen:
+            return
+        seen.add(key)
+        attempts.append(key)
 
-    secondary_url = response_api_url
-    if not secondary_url:
-        if fallback_style == "responses":
-            secondary_url = re.sub(r"/chat/completions/?$", "", primary_url).rstrip("/")
-            secondary_url = (secondary_url + "/responses") if secondary_url else ""
-        else:
-            secondary_url = re.sub(r"/responses/?$", "", primary_url).rstrip("/")
-            secondary_url = (
-                (secondary_url + "/chat/completions") if secondary_url else ""
-            )
+    # 先按当前 LLM_API_URL 推断风格作为第一尝试
+    primary_style = "responses" if "/responses" in api_url else "chat_completions"
+    _add_attempt(primary_style, api_url)
 
-    attempts: list[tuple[str, str]] = [(primary_style, primary_url)]
-    if fallback_style == "responses":
-        if secondary_url:
-            attempts.append((fallback_style, secondary_url))
-    else:
-        if secondary_url:
-            attempts.append((fallback_style, secondary_url))
+    # 再尝试另一个环境变量 URL（固定按 responses 风格）
+    _add_attempt("responses", response_api_url)
+
+    # 最后尝试由两个 URL 自动推导出的补全路径（覆盖极端 URL 不规范场景）
+    if api_url:
+        base_from_api = re.sub(r"/chat/completions/?$", "", api_url)
+        base_from_api = re.sub(r"/responses/?$", "", base_from_api).rstrip("/")
+        if base_from_api:
+            _add_attempt("chat_completions", base_from_api + "/chat/completions")
+            _add_attempt("responses", base_from_api + "/responses")
+
+    if response_api_url:
+        base_from_resp = re.sub(r"/chat/completions/?$", "", response_api_url)
+        base_from_resp = re.sub(r"/responses/?$", "", base_from_resp).rstrip("/")
+        if base_from_resp:
+            _add_attempt("chat_completions", base_from_resp + "/chat/completions")
+            _add_attempt("responses", base_from_resp + "/responses")
 
     _log_debug(
-        "llm_step_agent_profile_request_plan primary_style=%s primary_url=%s fallback_style=%s fallback_url=%s",
-        primary_style,
-        primary_url,
-        fallback_style,
-        secondary_url,
+        "llm_step_agent_profile_request_plan attempts=%s",
+        attempts,
     )
 
     response_text = ""
     used_style = primary_style
-    used_url = primary_url
+    used_url = api_url
     last_http_error: urllib.error.HTTPError | None = None
     last_non_http_exc: Exception | None = None
 
@@ -652,8 +649,9 @@ def llm_step_agent_profile(
         )
 
         _log_info(
-            "llm_step_agent_profile_attempt start attempt=%s style=%s url=%s messages_or_input=%s user_content_chars=%s",
+            "llm_step_agent_profile_attempt start attempt=%s/%s style=%s url=%s messages_or_input=%s user_content_chars=%s",
             idx,
+            len(attempts),
             style,
             url,
             "input" if style == "responses" else "messages",
@@ -673,8 +671,9 @@ def llm_step_agent_profile(
             used_style = style
             used_url = url
             _log_info(
-                "llm_step_agent_profile_attempt success attempt=%s style=%s elapsed_ms=%.2f response_chars=%s",
+                "llm_step_agent_profile_attempt success attempt=%s/%s style=%s elapsed_ms=%.2f response_chars=%s",
                 idx,
+                len(attempts),
                 style,
                 _elapsed_ms(started),
                 len(str(response_text or "")),
@@ -685,30 +684,31 @@ def llm_step_agent_profile(
         except urllib.error.HTTPError as exc:
             last_http_error = exc
             _log_warning(
-                "llm_step_agent_profile_attempt http_error attempt=%s style=%s code=%s reason=%s elapsed_ms=%.2f",
+                "llm_step_agent_profile_attempt http_error attempt=%s/%s style=%s code=%s reason=%s elapsed_ms=%.2f continue=%s",
                 idx,
+                len(attempts),
                 style,
                 getattr(exc, "code", None),
                 str(exc),
                 _elapsed_ms(started),
+                idx < len(attempts),
             )
-            if getattr(exc, "code", None) == 400 and idx == 1 and len(attempts) > 1:
-                _log_warning(
-                    "llm_step_agent_profile_attempt switch_api_style reason=http_400_from_%s next_style=%s",
-                    style,
-                    attempts[1][0],
-                )
+            if idx < len(attempts):
                 continue
             raise
         except Exception as exc:
             last_non_http_exc = exc
             _log_exception(
-                "llm_step_agent_profile_attempt exception attempt=%s style=%s elapsed_ms=%.2f error=%s",
+                "llm_step_agent_profile_attempt exception attempt=%s/%s style=%s elapsed_ms=%.2f error=%s continue=%s",
                 idx,
+                len(attempts),
                 style,
                 _elapsed_ms(started),
                 str(exc),
+                idx < len(attempts),
             )
+            if idx < len(attempts):
+                continue
             raise
 
     if not response_text:
