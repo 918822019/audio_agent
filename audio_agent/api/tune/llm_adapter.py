@@ -47,6 +47,16 @@ def _log_warning(msg: str, *args: Any) -> None:
     logger.warning(msg, *args, extra={"request_id": req_id, "trace_id": trc_id})
 
 
+def _log_debug(msg: str, *args: Any) -> None:
+    req_id, trc_id = _current_trace_ids()
+    logger.debug(msg, *args, extra={"request_id": req_id, "trace_id": trc_id})
+
+
+def _log_exception(msg: str, *args: Any) -> None:
+    req_id, trc_id = _current_trace_ids()
+    logger.exception(msg, *args, extra={"request_id": req_id, "trace_id": trc_id})
+
+
 def maybe_load_env_file() -> None:
     if os.environ.get("LLM_API_KEY") or os.environ.get("OPENAI_API_KEY"):
         return
@@ -295,6 +305,48 @@ def _numeric_fallback_result(
     }
 
 
+def _build_chat_completions_body(
+    *,
+    model_name: str,
+    user_content: str,
+    temperature: float,
+    max_tokens: int,
+) -> dict[str, Any]:
+    return {
+        "model": model_name,
+        "messages": [
+            {"role": "system", "content": "你是专业音频调音师，只输出 JSON。"},
+            {"role": "user", "content": user_content},
+        ],
+        "temperature": temperature,
+        "max_tokens": max_tokens,
+    }
+
+
+def _build_responses_body(
+    *,
+    model_name: str,
+    user_content: str,
+    temperature: float,
+    max_output_tokens: int,
+) -> dict[str, Any]:
+    return {
+        "model": model_name,
+        "input": [
+            {
+                "role": "system",
+                "content": [{"type": "text", "text": "你是专业音频调音师，只输出 JSON。"}],
+            },
+            {
+                "role": "user",
+                "content": [{"type": "text", "text": user_content}],
+            },
+        ],
+        "temperature": temperature,
+        "max_output_tokens": max_output_tokens,
+    }
+
+
 def _post_json_with_retry(
     *,
     api_url: str,
@@ -323,14 +375,29 @@ def _post_json_with_retry(
                 wait = min(
                     backoff_base * (2 ** (attempt - 1)), max_backoff
                 ) + random.uniform(0, 0.5)
+                _log_warning(
+                    "llm_retry_on_429 attempt=%s max_retries=%s wait_s=%.2f code=%s reason=%s",
+                    attempt,
+                    max_retries,
+                    wait,
+                    getattr(exc, "code", None),
+                    str(exc),
+                )
                 time.sleep(wait)
                 continue
             raise
-        except (urllib.error.URLError, socket.timeout):
+        except (urllib.error.URLError, socket.timeout) as exc:
             if attempt < max_retries:
                 wait = min(
                     backoff_base * (2 ** (attempt - 1)), max_backoff
                 ) + random.uniform(0, 0.5)
+                _log_warning(
+                    "llm_retry_on_network_error attempt=%s max_retries=%s wait_s=%.2f error=%s",
+                    attempt,
+                    max_retries,
+                    wait,
+                    str(exc),
+                )
                 time.sleep(wait)
                 continue
             raise
@@ -345,7 +412,7 @@ def llm_parse_prompt(
     style_target_center_db = style_target_center_db or {}
     fallback_fn = style_fallback_fn or (lambda _p: {"style_id": "natural_chat", "confidence": 0.0, "reason": "keyword_fallback", "matched": [], "scores": {}, "llm_trace": []})
 
-    model_name = os.environ.get("LLM_MODEL", "Gemini-2.5-pro")
+    model_name = os.environ.get("LLM_MODEL", "gpt-4o-mini")
     api_key = str(api_key_override or "").strip()
     api_url = os.environ.get("LLM_API_URL", "https://api.openai.com/v1/chat/completions")
 
@@ -420,8 +487,22 @@ def llm_step_agent_profile(
     request_api_key: str | None = None,
     llm_api_key: str | None = None,
 ) -> dict[str, Any]:
+    """
+    使用大模型为当前调音步骤生成下一步 profile 决策（工具调用式）。
+
+    设计目标：
+    1) 让 LLM 根据当前 profile + features + 最近 history 选择工具与参数；
+    2) 对 LLM 输出进行严格解析与参数清洗（工具名/参数合法性）；
+    3) 任何失败场景都可回退到 numeric_step_fn，保证流程连续性；
+    4) 通过详细日志记录“为什么失败 + 请求关键参数”，用于错误链路追踪；
+    5) 支持 API 风格回退：chat/completions -> responses（HTTP 400 时自动尝试）。
+
+    返回约定：
+    - 成功走 LLM：`llm_used=True`，并返回 tool_name/tool_args/next_profile；
+    - 失败回退 numeric：`llm_used=False`，并携带 `error_code`。
+    """
     maybe_load_env_file()
-    model_name = os.environ.get("LLM_MODEL", "Gemini-2.5-pro")
+    model_name = os.environ.get("LLM_MODEL", "gpt-4o-mini")
     api_key_resolved = (
         str(api_key_override or "").strip()
         or str(api_key or "").strip()
@@ -436,8 +517,38 @@ def llm_step_agent_profile(
     timeout = int(os.environ.get("LLM_TIMEOUT", "120"))
     temperature = float(os.environ.get("LLM_TEMPERATURE", "0.2"))
     max_tokens = int(os.environ.get("LLM_MAX_TOKENS", "10240"))
+    max_retries = int(os.environ.get("LLM_MAX_RETRIES", "3"))
+    backoff_base = float(os.environ.get("LLM_RETRY_BACKOFF_BASE", "0.8"))
+    max_backoff = float(os.environ.get("LLM_RETRY_MAX_BACKOFF", "10.0"))
+
+    history_tail = history[-3:] if len(history) > 3 else history
+    tools_count = len(agent_tools or {})
+    has_api_key = bool(str(api_key_resolved or "").strip())
+
+    _log_info(
+        "llm_step_agent_profile_start model=%s api_url=%s timeout=%s temperature=%s max_tokens=%s max_retries=%s backoff_base=%.2f max_backoff=%.2f style_id=%s target_center_db=%s tools_count=%s history_len=%s history_tail_len=%s features_keys=%s profile_keys=%s has_api_key=%s",
+        model_name,
+        api_url,
+        timeout,
+        temperature,
+        max_tokens,
+        max_retries,
+        backoff_base,
+        max_backoff,
+        str(style_id),
+        float(target_center_db),
+        tools_count,
+        len(history),
+        len(history_tail),
+        sorted(list(features.keys())),
+        sorted(list(profile.keys())),
+        has_api_key,
+    )
 
     if not api_key_resolved:
+        _log_warning(
+            "llm_step_agent_profile_missing_api_key fallback=numeric error_code=llm_missing_api_key"
+        )
         return _numeric_fallback_result(
             profile=profile,
             features=features,
@@ -461,42 +572,199 @@ def llm_step_agent_profile(
         f"目标响度: {target_center_db} dBFS\n"
         f"当前音频特征: {json.dumps(features, ensure_ascii=False)}\n"
         f"当前 profile: {json.dumps(profile, ensure_ascii=False)}\n"
-        f"历史记录: {json.dumps(history[-3:] if len(history) > 3 else history, ensure_ascii=False)}\n"
+        f"历史记录: {json.dumps(history_tail, ensure_ascii=False)}\n"
         f"可用工具:\n{tools_desc}\n"
         '输出 JSON: {"thought":"...","tool":"...","args":{...}}'
     )
 
-    body = {
-        "model": model_name,
-        "messages": [
-            {"role": "system", "content": "你是专业音频调音师，只输出 JSON。"},
-            {"role": "user", "content": user_content},
-        ],
-        "temperature": temperature,
-        "max_tokens": max_tokens,
+    headers = {
+        "Content-Type": "application/json",
+        "Authorization": f"Bearer {api_key_resolved}",
     }
-
-    headers = {"Content-Type": "application/json", "Authorization": f"Bearer {api_key_resolved}"}
     started = time.perf_counter()
 
-    try:
-        response_text = _post_json_with_retry(
-            api_url=api_url,
-            body=body,
-            headers=headers,
-            timeout=timeout,
-            max_retries=int(os.environ.get("LLM_MAX_RETRIES", "3")),
-            backoff_base=float(os.environ.get("LLM_RETRY_BACKOFF_BASE", "0.8")),
-            max_backoff=float(os.environ.get("LLM_RETRY_MAX_BACKOFF", "10.0")),
+    base_url = str(api_url or "").strip()
+    is_responses_url = "/responses" in base_url
+    is_chat_url = "/chat/completions" in base_url
+
+    primary_style = "responses" if is_responses_url else "chat_completions"
+    fallback_style = "chat_completions" if primary_style == "responses" else "responses"
+
+    primary_url = base_url
+    if primary_style == "responses" and not is_responses_url:
+        primary_url = re.sub(r"/chat/completions/?$", "/responses", base_url)
+        if primary_url == base_url:
+            primary_url = base_url.rstrip("/") + "/responses"
+    if primary_style == "chat_completions" and not is_chat_url:
+        primary_url = re.sub(r"/responses/?$", "/chat/completions", base_url)
+        if primary_url == base_url:
+            primary_url = base_url.rstrip("/") + "/chat/completions"
+
+    secondary_url = primary_url
+    if fallback_style == "responses":
+        secondary_url = re.sub(r"/chat/completions/?$", "/responses", primary_url)
+        if secondary_url == primary_url:
+            secondary_url = primary_url.rstrip("/") + "/responses"
+    else:
+        secondary_url = re.sub(r"/responses/?$", "/chat/completions", primary_url)
+        if secondary_url == primary_url:
+            secondary_url = primary_url.rstrip("/") + "/chat/completions"
+
+    attempts: list[tuple[str, str]] = [
+        (primary_style, primary_url),
+        (fallback_style, secondary_url),
+    ]
+
+    _log_debug(
+        "llm_step_agent_profile_request_plan primary_style=%s primary_url=%s fallback_style=%s fallback_url=%s",
+        primary_style,
+        primary_url,
+        fallback_style,
+        secondary_url,
+    )
+
+    response_text = ""
+    used_style = primary_style
+    used_url = primary_url
+    last_http_error: urllib.error.HTTPError | None = None
+    last_non_http_exc: Exception | None = None
+
+    for idx, (style, url) in enumerate(attempts, start=1):
+        body = (
+            _build_responses_body(
+                model_name=model_name,
+                user_content=user_content,
+                temperature=temperature,
+                max_output_tokens=max_tokens,
+            )
+            if style == "responses"
+            else _build_chat_completions_body(
+                model_name=model_name,
+                user_content=user_content,
+                temperature=temperature,
+                max_tokens=max_tokens,
+            )
         )
+
+        _log_info(
+            "llm_step_agent_profile_attempt start attempt=%s style=%s url=%s messages_or_input=%s user_content_chars=%s",
+            idx,
+            style,
+            url,
+            "input" if style == "responses" else "messages",
+            len(user_content),
+        )
+
+        try:
+            response_text = _post_json_with_retry(
+                api_url=url,
+                body=body,
+                headers=headers,
+                timeout=timeout,
+                max_retries=max_retries,
+                backoff_base=backoff_base,
+                max_backoff=max_backoff,
+            )
+            used_style = style
+            used_url = url
+            _log_info(
+                "llm_step_agent_profile_attempt success attempt=%s style=%s elapsed_ms=%.2f response_chars=%s",
+                idx,
+                style,
+                _elapsed_ms(started),
+                len(str(response_text or "")),
+            )
+            last_http_error = None
+            last_non_http_exc = None
+            break
+        except urllib.error.HTTPError as exc:
+            last_http_error = exc
+            _log_warning(
+                "llm_step_agent_profile_attempt http_error attempt=%s style=%s code=%s reason=%s elapsed_ms=%.2f",
+                idx,
+                style,
+                getattr(exc, "code", None),
+                str(exc),
+                _elapsed_ms(started),
+            )
+            if getattr(exc, "code", None) == 400 and idx == 1:
+                _log_warning(
+                    "llm_step_agent_profile_attempt switch_api_style reason=http_400_from_%s next_style=%s",
+                    style,
+                    attempts[1][0],
+                )
+                continue
+            raise
+        except Exception as exc:
+            last_non_http_exc = exc
+            _log_exception(
+                "llm_step_agent_profile_attempt exception attempt=%s style=%s elapsed_ms=%.2f error=%s",
+                idx,
+                style,
+                _elapsed_ms(started),
+                str(exc),
+            )
+            raise
+
+    if not response_text:
+        if last_http_error is not None:
+            return _numeric_fallback_result(
+                profile=profile,
+                features=features,
+                target_center_db=target_center_db,
+                numeric_step_fn=numeric_step_fn,
+                thought=f"LLM HTTP异常（{last_http_error}），回退到数值公式。",
+                started=started,
+                error_code="llm_http_error",
+            )
+        if last_non_http_exc is not None:
+            return _numeric_fallback_result(
+                profile=profile,
+                features=features,
+                target_center_db=target_center_db,
+                numeric_step_fn=numeric_step_fn,
+                thought=f"LLM 调用异常（{last_non_http_exc}），回退到数值公式。",
+                started=started,
+                error_code="llm_exception",
+            )
+        return _numeric_fallback_result(
+            profile=profile,
+            features=features,
+            target_center_db=target_center_db,
+            numeric_step_fn=numeric_step_fn,
+            thought="LLM 未返回有效响应，回退到数值公式。",
+            started=started,
+            error_code="llm_empty_response",
+        )
+
+    try:
         content = extract_llm_message_content(response_text)
+        _log_debug(
+            "llm_step_agent_profile_content_extracted style=%s url=%s content_preview=%s",
+            used_style,
+            used_url,
+            str(content).strip().replace("\n", " ")[:240],
+        )
+
         try:
             parsed = parse_llm_json_object(content)
-        except ValueError:
+            parse_reason = "json_object"
+        except ValueError as parse_exc:
+            _log_warning(
+                "llm_step_agent_profile_json_parse_failed style=%s reason=%s fallback_parser=plain_text",
+                used_style,
+                str(parse_exc),
+            )
             parsed = parse_llm_profile_from_text(content)
+            parse_reason = "plain_text_profile"
             if not isinstance(parsed, dict) or not parsed.get("args"):
-                preview = str(content).strip().replace("\n", " ")[:80]
+                preview = str(content).strip().replace("\n", " ")[:160]
                 thought = f"LLM 解析失败（llm_content_not_json_object），回退到数值公式。原始返回预览：{preview}"
+                _log_warning(
+                    "llm_step_agent_profile_parse_unrecoverable style=%s fallback=numeric error_code=llm_parse_failed content_preview=%s",
+                    used_style,
+                    preview,
+                )
                 return _numeric_fallback_result(
                     profile=profile,
                     features=features,
@@ -506,19 +774,49 @@ def llm_step_agent_profile(
                     started=started,
                     error_code="llm_parse_failed",
                 )
-        thought = _sanitize_thought_short(str(parsed.get("thought") or "LLM 未返回推理过程"), max_len=120)
+
+        thought = _sanitize_thought_short(
+            str(parsed.get("thought") or "LLM 未返回推理过程"), max_len=120
+        )
         tool_name = str(parsed.get("tool") or "").strip()
         tool_args = parsed.get("args") if isinstance(parsed.get("args"), dict) else {}
 
         if not tool_name and parsed.get("args"):
             tool_name = "adjust_all"
 
+        _log_debug(
+            "llm_step_agent_profile_parsed style=%s parse_reason=%s raw_tool=%s raw_args_keys=%s thought_preview=%s",
+            used_style,
+            parse_reason,
+            tool_name,
+            sorted(list(tool_args.keys())) if isinstance(tool_args, dict) else [],
+            thought[:120],
+        )
+
         from .tools import sanitize_tool_name, sanitize_tool_args
 
         resolved_tool_name, tool_valid = sanitize_tool_name(tool_name)
-        sanitized_tool_args, has_invalid_arg = sanitize_tool_args(resolved_tool_name, tool_args)
+        sanitized_tool_args, has_invalid_arg = sanitize_tool_args(
+            resolved_tool_name, tool_args
+        )
+
+        _log_info(
+            "llm_step_agent_profile_tool_sanitized style=%s raw_tool=%s resolved_tool=%s tool_valid=%s has_invalid_arg=%s sanitized_args=%s",
+            used_style,
+            tool_name,
+            resolved_tool_name,
+            tool_valid,
+            has_invalid_arg,
+            sanitized_tool_args,
+        )
 
         if not tool_valid:
+            _log_warning(
+                "llm_step_agent_profile_invalid_tool_name style=%s fallback=numeric error_code=llm_invalid_tool_name raw_tool=%s resolved_tool=%s",
+                used_style,
+                tool_name,
+                resolved_tool_name,
+            )
             return _numeric_fallback_result(
                 profile=profile,
                 features=features,
@@ -530,6 +828,12 @@ def llm_step_agent_profile(
             )
 
         if resolved_tool_name == "finish":
+            _log_info(
+                "llm_step_agent_profile_finish_tool_selected style=%s elapsed_ms=%.2f reason=%s",
+                used_style,
+                _elapsed_ms(started),
+                str(sanitized_tool_args.get("reason", "")),
+            )
             return {
                 "next_profile": profile,
                 "thought": thought,
@@ -537,7 +841,8 @@ def llm_step_agent_profile(
                 "tool_args": sanitized_tool_args,
                 "llm_used": True,
                 "elapsed_ms": _elapsed_ms(started),
-                "parse_reason": "json",
+                "parse_reason": parse_reason,
+                "api_style": used_style,
             }
 
         next_profile = execute_tool_fn(resolved_tool_name, sanitized_tool_args, profile)
@@ -548,13 +853,38 @@ def llm_step_agent_profile(
             "tool_args": sanitized_tool_args,
             "llm_used": True,
             "elapsed_ms": _elapsed_ms(started),
-            "parse_reason": "json",
+            "parse_reason": parse_reason,
+            "api_style": used_style,
         }
         if has_invalid_arg:
             out["error_code"] = "llm_invalid_tool_args"
+            _log_warning(
+                "llm_step_agent_profile_invalid_tool_args_adjusted style=%s error_code=llm_invalid_tool_args resolved_tool=%s sanitized_args=%s",
+                used_style,
+                resolved_tool_name,
+                sanitized_tool_args,
+            )
+
+        _log_info(
+            "llm_step_agent_profile_success style=%s url=%s elapsed_ms=%.2f resolved_tool=%s llm_used=%s error_code=%s",
+            used_style,
+            used_url,
+            out["elapsed_ms"],
+            resolved_tool_name,
+            out.get("llm_used"),
+            out.get("error_code"),
+        )
         return out
 
     except urllib.error.HTTPError as exc:
+        _log_warning(
+            "llm_step_agent_profile_http_error style=%s url=%s fallback=numeric error_code=llm_http_error code=%s reason=%s elapsed_ms=%.2f",
+            used_style,
+            used_url,
+            getattr(exc, "code", None),
+            str(exc),
+            _elapsed_ms(started),
+        )
         return _numeric_fallback_result(
             profile=profile,
             features=features,
@@ -565,6 +895,13 @@ def llm_step_agent_profile(
             error_code="llm_http_error",
         )
     except ValueError as exc:
+        _log_warning(
+            "llm_step_agent_profile_value_error style=%s url=%s fallback=numeric error_code=llm_parse_failed reason=%s elapsed_ms=%.2f",
+            used_style,
+            used_url,
+            str(exc),
+            _elapsed_ms(started),
+        )
         return _numeric_fallback_result(
             profile=profile,
             features=features,
@@ -575,6 +912,13 @@ def llm_step_agent_profile(
             error_code="llm_parse_failed",
         )
     except Exception as exc:
+        _log_exception(
+            "llm_step_agent_profile_exception style=%s url=%s fallback=numeric error_code=llm_exception elapsed_ms=%.2f error=%s",
+            used_style,
+            used_url,
+            _elapsed_ms(started),
+            str(exc),
+        )
         return _numeric_fallback_result(
             profile=profile,
             features=features,
@@ -595,7 +939,7 @@ def llm_ab_judge_audio_pair(
     api_key_override: str | None = None,
 ) -> dict[str, Any]:
     maybe_load_env_file()
-    model_name = os.environ.get("AB_JUDGE_MODEL") or os.environ.get("LLM_MODEL") or "Gemini-2.5-pro"
+    model_name = os.environ.get("AB_JUDGE_MODEL") or os.environ.get("LLM_MODEL") or "gpt-4o-mini"
     api_key = (
         str(api_key_override or "").strip()
         or os.environ.get("AB_JUDGE_API_KEY")
