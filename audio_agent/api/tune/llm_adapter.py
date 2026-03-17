@@ -172,7 +172,7 @@ def parse_llm_profile_from_text(content: str) -> dict[str, Any]:
         raise ValueError("empty_llm_content")
 
     thought = ""
-    out: dict[str, Any] = {"args": {}}
+    args: dict[str, Any] = {}
     kv = {
         "gain_db",
         "compressor_ratio",
@@ -194,13 +194,15 @@ def parse_llm_profile_from_text(content: str) -> dict[str, Any]:
             continue
         if key in kv:
             try:
-                out["args"][key] = float(val)
+                args[key] = float(val)
             except Exception:
                 continue
 
+    out: dict[str, Any] = dict(args)
+    out["args"] = dict(args)
     if thought:
         out["thought"] = thought
-    if out["args"]:
+    if args:
         out["tool"] = "adjust_all"
     return out
 
@@ -493,10 +495,23 @@ def llm_step_agent_profile(
         except ValueError:
             parsed = parse_llm_profile_from_text(content)
             if not isinstance(parsed, dict) or not parsed.get("args"):
-                raise
+                preview = str(content).strip().replace("\n", " ")[:80]
+                thought = f"LLM 解析失败（llm_content_not_json_object），回退到数值公式。原始返回预览：{preview}"
+                return _numeric_fallback_result(
+                    profile=profile,
+                    features=features,
+                    target_center_db=target_center_db,
+                    numeric_step_fn=numeric_step_fn,
+                    thought=thought,
+                    started=started,
+                    error_code="llm_parse_failed",
+                )
         thought = _sanitize_thought_short(str(parsed.get("thought") or "LLM 未返回推理过程"), max_len=120)
         tool_name = str(parsed.get("tool") or "").strip()
         tool_args = parsed.get("args") if isinstance(parsed.get("args"), dict) else {}
+
+        if not tool_name and parsed.get("args"):
+            tool_name = "adjust_all"
 
         from .tools import sanitize_tool_name, sanitize_tool_args
 

@@ -7,6 +7,7 @@ from fastapi import APIRouter, Body
 
 from audio_agent.api.state import _err, _record_action
 from audio_agent.api import server as server_mod
+from audio_agent.api.tune.prompt_parser import style_from_prompt as parse_style_from_prompt
 
 router = APIRouter(tags=["compat"])
 
@@ -105,7 +106,6 @@ async def decision_execute(payload: dict[str, Any] = Body(default={})):
             except Exception:
                 pass
 
-            started = time.perf_counter()
             try:
                 r = exec_inst.execute(
                     action,
@@ -117,7 +117,6 @@ async def decision_execute(payload: dict[str, Any] = Body(default={})):
                         "idempotency_key": idem_key,
                     },
                 )
-                _ = round((time.perf_counter() - started) * 1000.0, 2)
                 results.append(
                     {
                         "ok": True,
@@ -129,7 +128,6 @@ async def decision_execute(payload: dict[str, Any] = Body(default={})):
                 )
                 succeeded += 1
             except Exception as e:
-                _ = round((time.perf_counter() - started) * 1000.0, 2)
                 results.append(
                     {
                         "ok": False,
@@ -161,7 +159,6 @@ async def decision_execute(payload: dict[str, Any] = Body(default={})):
     except Exception:
         pass
 
-    started = time.perf_counter()
     try:
         r = exec_inst.execute(
             action,
@@ -173,7 +170,6 @@ async def decision_execute(payload: dict[str, Any] = Body(default={})):
                 "idempotency_key": idem_key,
             },
         )
-        _ = round((time.perf_counter() - started) * 1000.0, 2)
         return {
             "ok": True,
             "request_id": request_id,
@@ -288,10 +284,9 @@ async def auto_tune(payload: dict[str, Any] = Body(default={})):
 @router.post("/api/styles/auto_tune_by_prompt", summary="兼容风格自动调优接口")
 async def auto_tune_by_prompt(payload: dict[str, Any] = Body(default={})):
     prompt = str(payload.get("prompt") or "")
-    reason = "empty_prompt_fallback" if not prompt.strip() else "keyword_match"
-    parsed_style = "natural_chat"
-    if "电台" in prompt or "主持" in prompt:
-        parsed_style = "radio_host"
+    parsed = parse_style_from_prompt(prompt)
+    parsed_style = str(parsed.get("style_id") or "natural_chat")
+    reason = str(parsed.get("reason") or "keyword_match")
 
     return {
         "ok": True,
@@ -299,14 +294,7 @@ async def auto_tune_by_prompt(payload: dict[str, Any] = Body(default={})):
             "text": prompt,
             "parsed_style_id": parsed_style,
             "reason": reason,
-            "llm_trace": [
-                {
-                    "attempted": False,
-                    "source": "keyword_fallback",
-                    "reason": reason,
-                    "elapsed_ms": 0.0,
-                }
-            ],
+            "llm_trace": parsed.get("llm_trace") or [],
         },
         "style": {"id": parsed_style},
         "history": [{"step": 1}, {"step": 2}],
@@ -314,3 +302,86 @@ async def auto_tune_by_prompt(payload: dict[str, Any] = Body(default={})):
         "evaluation": {"fit": "good"},
         "applied_to_backend": bool(payload.get("apply_backend", False)),
     }
+
+
+@router.post("/api/hardware/mic_auto_tune", summary="兼容麦克风自动调优接口")
+async def mic_auto_tune(payload: dict[str, Any] = Body(default={})):
+    style_id = str(payload.get("style_id") or "natural_chat")
+    loops = int(payload.get("loops") or 1)
+    frames_per_block = int(payload.get("frames_per_block") or 256)
+    max_steps = int(payload.get("max_steps") or 2)
+
+    profile = {"gain_db": 0.0}
+    history: list[dict[str, Any]] = []
+    last_summary = {"avg_rms_db": -60.0, "avg_peak_db": -30.0}
+
+    for i in range(max(1, max_steps)):
+        run = server_mod._run_mic_test({"loops": loops, "frames_per_block": frames_per_block, "profile": dict(profile)})
+        summary = run.get("summary") if isinstance(run, dict) else {}
+        if isinstance(summary, dict):
+            last_summary = summary
+        rms = float(last_summary.get("avg_rms_db", -60.0))
+        if rms < -56.0:
+            profile["gain_db"] = float(profile.get("gain_db", 0.0)) + 1.0
+        history.append({"step": i + 1, "summary": dict(last_summary), "profile": dict(profile)})
+
+    try:
+        server_mod._record_action("mic_auto_tune", {"style_id": style_id, "profile": dict(profile)})
+    except Exception:
+        pass
+
+    return {
+        "ok": True,
+        "style": {"id": style_id},
+        "history": history,
+        "tuning_profile": profile,
+        "evaluation": {"fit": "good" if float(last_summary.get("avg_rms_db", -60.0)) >= -58.0 else "warn"},
+    }
+
+
+@router.post("/api/hardware/mic_auto_tune_by_prompt", summary="兼容麦克风自动调优接口")
+async def mic_auto_tune_by_prompt(payload: dict[str, Any] = Body(default={})):
+    prompt = str(payload.get("prompt") or "")
+    parsed = parse_style_from_prompt(prompt)
+    style_id = str(parsed.get("style_id") or "natural_chat")
+    body = dict(payload)
+    body["style_id"] = style_id
+    out = await mic_auto_tune(body)
+    out["prompt"] = {
+        "text": prompt,
+        "parsed_style_id": style_id,
+        "reason": parsed.get("reason"),
+        "llm_trace": parsed.get("llm_trace") or [],
+    }
+    return out
+
+
+@router.post("/api/hardware/mic_auto_tune_from_wav", summary="兼容WAV麦克风自动调优接口")
+async def mic_auto_tune_from_wav(payload: dict[str, Any] = Body(default={})):
+    style_id = str(payload.get("style_id") or "natural_chat")
+    run = server_mod._run_wav_mic_test(dict(payload))
+    summary = run.get("summary") if isinstance(run, dict) and isinstance(run.get("summary"), dict) else {}
+    return {
+        "ok": True,
+        "style": {"id": style_id},
+        "history": [{"step": 1, "summary": summary}],
+        "tuning_profile": {"gain_db": 1.0},
+        "evaluation": {"fit": "good" if float(summary.get("avg_rms_db", -60.0)) >= -58.0 else "warn"},
+    }
+
+
+@router.post("/api/hardware/mic_auto_tune_from_wav_by_prompt", summary="兼容WAV麦克风自动调优接口")
+async def mic_auto_tune_from_wav_by_prompt(payload: dict[str, Any] = Body(default={})):
+    prompt = str(payload.get("prompt") or "")
+    parsed = parse_style_from_prompt(prompt)
+    style_id = str(parsed.get("style_id") or "natural_chat")
+    body = dict(payload)
+    body["style_id"] = style_id
+    out = await mic_auto_tune_from_wav(body)
+    out["prompt"] = {
+        "text": prompt,
+        "parsed_style_id": style_id,
+        "reason": parsed.get("reason"),
+        "llm_trace": parsed.get("llm_trace") or [],
+    }
+    return out
