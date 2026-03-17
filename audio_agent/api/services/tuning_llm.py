@@ -243,7 +243,6 @@ def _decode_audio_bytes(raw: bytes) -> tuple[np.ndarray, int]:
             audio_i16 = audio_i16.reshape(-1, ch)
         return _to_mono_float64(audio_i16), sr
     except Exception:
-        # Fall through to soundfile-based decoding
         pass
 
     try:
@@ -252,7 +251,6 @@ def _decode_audio_bytes(raw: bytes) -> tuple[np.ndarray, int]:
         data, sr = sf.read(io.BytesIO(raw), always_2d=False)
         return _to_mono_float64(np.asarray(data)), int(sr)
     except Exception as e:
-        # Normalize exceptions to a clear RuntimeError used by callers
         raise RuntimeError(f"audio_decode_failed:{e}")
 
 
@@ -290,7 +288,6 @@ def _trace_emit(
             },
         )
     )
-
 
 
 @contextmanager
@@ -383,11 +380,6 @@ def _run_orchestrator(
     trace_id: str,
     filename: str,
 ) -> dict[str, Any]:
-    """适配器：调用 orchestrator 的 agent 调优循环。
-
-    通过注入具体的回调函数（特征提取、步骤评估、参数步进、以及 LLM
-    驱动的步进器），使 orchestrator 保持与服务具体策略的解耦。
-    """
     return orchestrator.run_agent_tuning(
         audio_data=audio,
         samplerate=sr,
@@ -438,11 +430,6 @@ def _build_agent_tune_success_out(
     min_step_ms: int,
     total_elapsed: float,
 ) -> JsonDict:
-    """构造 agent 调优成功时的外层 JSON 响应。
-
-    将最终应用的音频编码为 WAV 字节，并委托 response_builder 构建
-    完整的返回对象。
-    """
     applied_audio = np.asarray(result.get("applied_audio"), dtype=np.float64)
     out_wav = _wav_bytes_from_float64(applied_audio, sr)
 
@@ -479,37 +466,22 @@ def _build_agent_tune_success_out(
 
 def run_audio_tune(
         *,
-        upload_file,  # 上传的文件对象（通常是 MultiDict 中的文件流）
-        mode: str,  # 运行模式，例如 "agent" 或 "manual"
-        max_steps: int,  # 最大迭代步数
-        min_step_ms: int,  # 每步处理的最小毫秒数（可能用于控制计算粒度）
-        prompt: str,  # 用户输入的调优提示词（如 "让声音更清脆"）
-        use_llm: str,  # 是否启用 LLM 的开关字符串 ("true"/"false")
-        llm_api_key: str,  # LLM 调用的 API 密钥
-        request_id: str,  # 请求唯一标识，用于链路追踪
-        trace_id: str,  # 追踪 ID，用于跨服务日志关联
-        logger,  # 日志记录器实例
+        upload_file,
+        mode: str,
+        max_steps: int,
+        min_step_ms: int,
+        prompt: str,
+        use_llm: str,
+        llm_api_key: str,
+        request_id: str,
+        trace_id: str,
+        logger,
 ) -> JsonDict:
-    """
-    音频调优请求的入口函数。
-
-    工作流程：
-    1. 读取上传音频并解码为波形数据。
-    2. 使用 LLM（或关键字回退方案）解析用户的 prompt，提取风格 ID 和目标电平。
-    3. 调用 orchestrator（编排器）执行核心调优循环。
-    4. 包装处理结果，返回包含调优后音频、处理历史和元数据的结构化 JSON。
-    """
-    # 记录函数开始执行的 CPU 时间，用于后续计算总耗时
     started = time.perf_counter()
-
-    # 初始化模式，默认为 "agent" 智能体模式
     requested_mode = str(mode or "agent")
     resolved_mode = "agent"
-
-    # 定义根追踪跨度（Span）的名称
     root_span = SPAN_RUN_AUDIO_TUNE_ROOT
 
-    # --- 开启根链路追踪 ---
     with _trace_span(
             request_id=request_id,
             trace_id=trace_id,
@@ -526,7 +498,6 @@ def run_audio_tune(
                 "llm_api_key_present": bool(str(llm_api_key or "").strip()),
             },
     ):
-        # --- 步骤 1: 读取上传文件的原始字节 ---
         try:
             with _trace_span(
                     request_id=request_id,
@@ -538,7 +509,6 @@ def run_audio_tune(
             ):
                 raw = _read_upload_bytes(upload_file)
         except Exception as e:
-            # 读取失败：记录异常并返回标准的错误响应
             logger.exception("run_audio_tune.upload_read_failed")
             return _build_error_out(
                 request_id=request_id,
@@ -547,7 +517,6 @@ def run_audio_tune(
                 message=str(e),
             )
 
-        # 检查文件是否为空
         if not raw:
             logger.error("run_audio_tune.empty_upload")
             return _build_error_out(
@@ -557,7 +526,6 @@ def run_audio_tune(
                 message="uploaded file is empty",
             )
 
-        # --- 步骤 2: 音频解码 ---
         try:
             with _trace_span(
                     request_id=request_id,
@@ -568,10 +536,8 @@ def run_audio_tune(
                     kind="io",
                     io_in={"raw_bytes_len": len(raw)},
             ):
-                # 将字节流转换为浮点数数组(audio)和采样率(sr)
                 audio, sr = _decode_audio_bytes(raw)
         except Exception as e:
-            # 解码失败：通常是音频格式不支持或文件损坏
             logger.exception("run_audio_tune.audio_decode_failed")
             return _build_error_out(
                 request_id=request_id,
@@ -580,7 +546,6 @@ def run_audio_tune(
                 message=str(e),
             )
 
-        # --- 步骤 3: 提示词解析 ---
         prompt_text = str(prompt or "").strip()
         with _trace_span(
                 request_id=request_id,
@@ -591,17 +556,14 @@ def run_audio_tune(
                 kind="compute",
                 io_in={"prompt_len": len(prompt_text)},
         ):
-            # 解析意图：得到格式化后的 Prompt、风格标识符和目标参考电平
             parsed_prompt, style_id, target_center = _resolve_style_and_target(
                 prompt_text=prompt_text,
                 llm_api_key=llm_api_key,
             )
 
-        # 确定 LLM 是否可用：解析布尔开关并获取 API Key（优先使用请求参数，其次使用环境变量）
         llm_enabled = str(use_llm or "true").strip().lower() in {"1", "true", "yes", "on"}
         api_key_for_step = str(llm_api_key or "").strip() or os.environ.get("LLM_API_KEY", "")
 
-        # --- 步骤 4: 执行编排器（核心调优逻辑） ---
         try:
             with _trace_span(
                     request_id=request_id,
@@ -618,7 +580,6 @@ def run_audio_tune(
                         "llm_enabled": llm_enabled,
                     },
             ):
-                # 运行调优循环，这通常包含多次尝试、评估和参数调整
                 result = _run_orchestrator(
                     audio=audio,
                     sr=sr,
@@ -633,7 +594,6 @@ def run_audio_tune(
                     filename=getattr(upload_file, "filename", "upload.wav"),
                 )
         except Exception as e:
-            # 编排执行失败
             logger.exception("run_audio_tune.orchestrator_failed")
             return _build_error_out(
                 request_id=request_id,
@@ -642,8 +602,7 @@ def run_audio_tune(
                 message=str(e),
             )
 
-        # --- 步骤 5: 构建成功的响应结果 ---
-        total_elapsed = (time.perf_counter() - started) * 1000.0  # 计算总耗时（毫秒）
+        total_elapsed = (time.perf_counter() - started) * 1000.0
         with _trace_span(
                 request_id=request_id,
                 trace_id=trace_id,
@@ -670,7 +629,6 @@ def run_audio_tune(
                 total_elapsed=float(total_elapsed),
             )
 
-        # --- 步骤 6: 发送链路摘要日志 ---
         _trace_emit(
             request_id=request_id,
             trace_id=trace_id,
@@ -877,17 +835,54 @@ def _mask_api_key_for_log(api_key: str) -> str:
     return f"{key[:4]}...{key[-4:]}"
 
 
+def _http_error_body_preview(exc: urllib.error.HTTPError, limit: int = 1200) -> str:
+    try:
+        raw = exc.read().decode("utf-8", errors="replace")
+    except Exception:
+        return ""
+    s = " ".join(str(raw).split())
+    if len(s) > limit:
+        return s[: limit - 1] + "…"
+    return s
+
+
+def _infer_api_style_from_url(url: str) -> str:
+    u = str(url or "").lower()
+    if "/chat/completions" in u:
+        return "chat_completions"
+    if "/responses" in u or "/v1/messages" in u:
+        return "responses"
+    return "chat_completions"
+
+
+def _build_prompt_parse_payload(
+    *, style: str, model_name: str, system_msg: str, user_msg: str
+) -> JsonDict:
+    if style == "responses":
+        return {
+            "model": model_name,
+            "input": [
+                {"role": "system", "content": [{"type": "text", "text": system_msg}]},
+                {"role": "user", "content": [{"type": "text", "text": user_msg}]},
+            ],
+            "temperature": 0.2,
+            "max_output_tokens": 10240,
+        }
+    return {
+        "model": model_name,
+        "messages": [
+            {"role": "system", "content": system_msg},
+            {"role": "user", "content": user_msg},
+        ],
+        "temperature": 0.2,
+        "max_tokens": 10240,
+    }
+
+
 def llm_parse_prompt(
     prompt: str,
     api_key_override: str | None = None,
 ) -> JsonDict:
-    """使用外部 LLM 解析自由文本的风格提示。
-
-    尝试调用一个与 OpenAI 兼容的端点（通过环境变量配置）。在调用失败
-    或者没有 API key 时，使用关键字回退（keyword fallback）将提示映射到
-    预定义的 style ID。返回值中始终包含 `llm_trace`，用于记录是否尝试
-    调用 LLM 及在何种情况下回退。
-    """
     model_name = os.environ.get("LLM_MODEL", "Gemini-2.5-pro")
     api_key = (
         str(api_key_override or "").strip()
@@ -896,7 +891,8 @@ def llm_parse_prompt(
     )
     api_url = os.environ.get(
         "LLM_API_URL", "https://api.openai.com/v1/chat/completions"
-    )
+    ).strip()
+    response_api_url = os.environ.get("LLM_API_Response", "").strip()
 
     req_id, trc_id = _current_trace_ids()
     root_span = SPAN_LLM_PARSE_ROOT
@@ -939,83 +935,129 @@ def llm_parse_prompt(
             " optional suggested_tuning (gain_db, eq_low_db, eq_presence_db, compressor_ratio, compressor_threshold_db, noise_reduction, gate_db)."
         )
         user_msg = f"Prompt: {prompt}\n\nReturn the JSON object only."
-
-        if "/v1/messages" in api_url:
-            payload: JsonDict = {
-                "model": model_name,
-                "input": [
-                    {"role": "system", "content": [{"type": "text", "text": system_msg}]},
-                    {"role": "user", "content": [{"type": "text", "text": user_msg}]},
-                ],
-                "temperature": 0.2,
-                "max_output_tokens": 10240,
-            }
-        else:
-            payload = {
-                "model": model_name,
-                "messages": [
-                    {"role": "system", "content": system_msg},
-                    {"role": "user", "content": user_msg},
-                ],
-                "temperature": 0.2,
-                "max_tokens": 10240,
-            }
-
         headers = {"Content-Type": "application/json", "Authorization": f"Bearer {api_key}"}
+
+        attempts: list[tuple[str, str]] = []
+        seen: set[tuple[str, str]] = set()
+
+        def _add_attempt(style: str, url: str) -> None:
+            u = str(url or "").strip()
+            if not u:
+                return
+            key = (style, u)
+            if key in seen:
+                return
+            seen.add(key)
+            attempts.append(key)
+
+        primary_style = _infer_api_style_from_url(api_url)
+        _add_attempt(primary_style, api_url)
+        if response_api_url:
+            _add_attempt("responses", response_api_url)
+        if "/chat/completions" not in api_url.lower():
+            _add_attempt("chat_completions", "https://modelservice.jdcloud.com/v1/chat/completions")
+
         _log_info(
-            "llm_parse_prompt_request api_url=%s model=%s api_key=%s payload=%s",
-            api_url,
+            "llm_parse_prompt_request_plan model=%s api_key=%s attempts=%s",
             model_name,
             _mask_api_key_for_log(api_key),
-            json.dumps(payload, ensure_ascii=False),
+            attempts,
         )
 
         started = time.perf_counter()
-        raw = ""
-        try:
-            with _trace_span(
-                request_id=req_id,
-                trace_id=trc_id,
-                root_span=root_span,
-                span=SPAN_LLM_PARSE_HTTP,
-                parent_span=root_span,
-                kind="external_call",
-                io_in={"api_url": api_url, "model": model_name},
-            ):
-                req = urllib.request.Request(
-                    api_url,
-                    data=json.dumps(payload).encode("utf-8"),
-                    headers=headers,
-                    method="POST",
-                )
-                with urllib.request.urlopen(req, timeout=15) as resp:
-                    raw = resp.read().decode("utf-8")
+        last_error: str | None = None
+        last_error_code = "llm_http_error"
 
+        for idx, (style, url) in enumerate(attempts, start=1):
+            payload = _build_prompt_parse_payload(
+                style=style,
+                model_name=model_name,
+                system_msg=system_msg,
+                user_msg=user_msg,
+            )
+            attempt_id = f"{idx}/{len(attempts)}:{style}"
             _log_info(
-                "llm_parse_prompt_response api_url=%s model=%s raw=%s",
-                api_url,
-                model_name,
-                raw,
+                "llm_parse_prompt_attempt_start attempt_id=%s url=%s payload=%s",
+                attempt_id,
+                url,
+                json.dumps(payload, ensure_ascii=False),
             )
 
-            with _trace_span(
-                request_id=req_id,
-                trace_id=trc_id,
-                root_span=root_span,
-                span=SPAN_LLM_PARSE_PARSE_RESPONSE,
-                parent_span=root_span,
-                kind="compute",
-            ):
-                parsed = _parse_openai_style_response(raw)
+            raw = ""
+            try:
+                with _trace_span(
+                    request_id=req_id,
+                    trace_id=trc_id,
+                    root_span=root_span,
+                    span=SPAN_LLM_PARSE_HTTP,
+                    parent_span=root_span,
+                    kind="external_call",
+                    io_in={"api_url": url, "model": model_name, "style": style, "attempt_id": attempt_id},
+                ):
+                    req = urllib.request.Request(
+                        url,
+                        data=json.dumps(payload).encode("utf-8"),
+                        headers=headers,
+                        method="POST",
+                    )
+                    with urllib.request.urlopen(req, timeout=15) as resp:
+                        raw = resp.read().decode("utf-8", errors="replace")
 
-            elapsed_ms = round((time.perf_counter() - started) * 1000.0, 2)
-            if not isinstance(parsed, dict):
-                out = _style_fallback_with_trace(
+                _log_info(
+                    "llm_parse_prompt_attempt_success attempt_id=%s url=%s raw=%s",
+                    attempt_id,
+                    url,
+                    raw,
+                )
+
+                with _trace_span(
+                    request_id=req_id,
+                    trace_id=trc_id,
+                    root_span=root_span,
+                    span=SPAN_LLM_PARSE_PARSE_RESPONSE,
+                    parent_span=root_span,
+                    kind="compute",
+                ):
+                    parsed = _parse_openai_style_response(raw)
+
+                elapsed_ms = round((time.perf_counter() - started) * 1000.0, 2)
+                if not isinstance(parsed, dict):
+                    last_error = "llm_content_not_json"
+                    last_error_code = "llm_content_not_json"
+                    _log_warning(
+                        "llm_parse_prompt_attempt_parse_failed attempt_id=%s url=%s reason=llm_content_not_json continue=%s",
+                        attempt_id,
+                        url,
+                        idx < len(attempts),
+                    )
+                    if idx < len(attempts):
+                        continue
+                    out = _style_fallback_with_trace(
+                        prompt=prompt,
+                        reason="llm_content_not_json",
+                        model_name=model_name,
+                        api_url=url,
+                        attempted=True,
+                        elapsed_ms=elapsed_ms,
+                    )
+                    _trace_emit(
+                        request_id=req_id,
+                        trace_id=trc_id,
+                        root_span=root_span,
+                        span=root_span,
+                        stage="summary",
+                        status="ok",
+                        kind="summary",
+                        fields={"fallback_reason": "llm_content_not_json"},
+                        io={"out": {"style_id": out.get("style_id"), "confidence": out.get("confidence")}},
+                    )
+                    return out
+
+                out = _build_llm_parse_success(
                     prompt=prompt,
-                    reason="llm_content_not_json",
+                    parsed=parsed,
                     model_name=model_name,
-                    api_url=api_url,
-                    attempted=True,
+                    api_url=url,
                     elapsed_ms=elapsed_ms,
                 )
                 _trace_emit(
@@ -1026,92 +1068,58 @@ def llm_parse_prompt(
                     stage="summary",
                     status="ok",
                     kind="summary",
-                    fields={"fallback_reason": "llm_content_not_json"},
                     io={"out": {"style_id": out.get("style_id"), "confidence": out.get("confidence")}},
                 )
                 return out
 
-            out = _build_llm_parse_success(
-                prompt=prompt,
-                parsed=parsed,
-                model_name=model_name,
-                api_url=api_url,
-                elapsed_ms=elapsed_ms,
-            )
-            _trace_emit(
-                request_id=req_id,
-                trace_id=trc_id,
-                root_span=root_span,
-                span=root_span,
-                stage="summary",
-                status="ok",
-                kind="summary",
-                io={"out": {"style_id": out.get("style_id"), "confidence": out.get("confidence")}},
-            )
-            return out
+            except urllib.error.HTTPError as exc:
+                err_body = _http_error_body_preview(exc)
+                last_error = str(exc)
+                last_error_code = "llm_http_error"
+                _log_warning(
+                    "llm_parse_prompt_attempt_http_error attempt_id=%s url=%s status=%s body=%s continue=%s",
+                    attempt_id,
+                    url,
+                    getattr(exc, "code", None),
+                    err_body,
+                    idx < len(attempts),
+                )
+                if idx < len(attempts):
+                    continue
+            except Exception as exc:
+                last_error = str(exc)
+                last_error_code = "llm_exception"
+                _log_warning(
+                    "llm_parse_prompt_attempt_exception attempt_id=%s url=%s error=%s continue=%s",
+                    attempt_id,
+                    url,
+                    str(exc),
+                    idx < len(attempts),
+                )
+                if idx < len(attempts):
+                    continue
 
-        except urllib.error.HTTPError as exc:
-            err_body = ""
-            try:
-                err_body = exc.read().decode("utf-8", errors="replace")
-            except Exception:
-                err_body = ""
-            _log_warning(
-                "llm_parse_prompt_http_error api_url=%s model=%s status=%s body=%s",
-                api_url,
-                model_name,
-                getattr(exc, "code", None),
-                err_body,
-            )
-            out = _style_fallback_with_trace(
-                prompt=prompt,
-                reason="llm_http_error",
-                model_name=model_name,
-                api_url=api_url,
-                attempted=True,
-                elapsed_ms=round((time.perf_counter() - started) * 1000.0, 2),
-                error=str(exc),
-            )
-            _trace_emit(
-                request_id=req_id,
-                trace_id=trc_id,
-                root_span=root_span,
-                span=root_span,
-                stage="summary",
-                status="error",
-                kind="summary",
-                fields={"error": str(exc), "fallback_reason": "llm_http_error"},
-                io={"out": {"style_id": out.get("style_id"), "confidence": out.get("confidence")}},
-            )
-            return out
-        except Exception as exc:
-            _log_warning(
-                "llm_parse_prompt_exception api_url=%s model=%s error=%s",
-                api_url,
-                model_name,
-                str(exc),
-            )
-            out = _style_fallback_with_trace(
-                prompt=prompt,
-                reason="llm_exception",
-                model_name=model_name,
-                api_url=api_url,
-                attempted=True,
-                elapsed_ms=round((time.perf_counter() - started) * 1000.0, 2),
-                error=str(exc),
-            )
-            _trace_emit(
-                request_id=req_id,
-                trace_id=trc_id,
-                root_span=root_span,
-                span=root_span,
-                stage="summary",
-                status="error",
-                kind="summary",
-                fields={"error": str(exc), "fallback_reason": "llm_exception"},
-                io={"out": {"style_id": out.get("style_id"), "confidence": out.get("confidence")}},
-            )
-            return out
+        out = _style_fallback_with_trace(
+            prompt=prompt,
+            reason=last_error_code,
+            model_name=model_name,
+            api_url=api_url,
+            attempted=True,
+            elapsed_ms=round((time.perf_counter() - started) * 1000.0, 2),
+            error=last_error or last_error_code,
+        )
+        _trace_emit(
+            request_id=req_id,
+            trace_id=trc_id,
+            root_span=root_span,
+            span=root_span,
+            stage="summary",
+            status="error",
+            kind="summary",
+            fields={"error": last_error or last_error_code, "fallback_reason": last_error_code},
+            io={"out": {"style_id": out.get("style_id"), "confidence": out.get("confidence")}},
+        )
+        return out
 
 
 def _emit_ab_judge_started(
@@ -1206,13 +1214,6 @@ def make_ab_judge_result(
     err_builder: ErrBuilderFn,
 ) -> JsonDict:
     import base64
-
-    """调用基于 LLM 的评判器生成 A/B 比较结果。
-
-    将 before/after 两段音频编码为 base64，调用 `llm_adapter.llm_ab_judge_audio_pair`
-    获取评判结果。成功时返回本地构建的成功响应，失败时使用传入的
-    `err_builder` 返回统一错误格式。
-    """
 
     if not str(prompt or "").strip() or not before_bytes or not after_bytes:
         return err_builder(
