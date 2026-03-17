@@ -1091,7 +1091,10 @@ def llm_ab_judge_audio_pair(
     api_key_override: str | None = None,
 ) -> dict[str, Any]:
     maybe_load_env_file()
-    model_name = os.environ.get("AB_JUDGE_MODEL") or os.environ.get("LLM_MODEL") or "gpt-4o-mini"
+    # 与 Agent 模型彻底区分：
+    # - AB Judge 只使用 AB_JUDGE_MODEL（若未配置则使用独立默认值）
+    # - 不再回退到 LLM_MODEL，避免两个链路共用同一模型配置
+    model_name = os.environ.get("AB_JUDGE_MODEL") or "gpt-4o-mini"
     api_key = (
         str(api_key_override or "").strip()
         or os.environ.get("AB_JUDGE_API_KEY")
