@@ -18,6 +18,7 @@ from audio_agent.api.state import (
 )
 from audio_agent.api.services import tuning_service
 from audio_agent.api.tune import llm_adapter
+from audio_agent.api import audio_tune as audio_tune
 
 
 def _configure_logging() -> None:
@@ -108,6 +109,7 @@ _record_action = _record_action
 _rebuild_controller = _rebuild_controller
 _err = _err
 llm_adapter = llm_adapter
+audio_tune = audio_tune
 
 include_all_routers(app)
 
