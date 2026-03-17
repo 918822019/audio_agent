@@ -1,9 +1,11 @@
 from fastapi import APIRouter, UploadFile, File, Form
+import urllib.request
 
 from audio_agent.api.audio_tune_handlers import (
     handle_audio_ab_judge_endpoint,
     handle_audio_tune_endpoint,
 )
+from audio_agent.api.tune import llm_adapter
 
 # =========================================================
 # 路由对象定义
