@@ -514,6 +514,7 @@ def llm_step_agent_profile(
     api_url = os.environ.get(
         "LLM_API_URL", "https://api.openai.com/v1/chat/completions"
     )
+    response_api_url = os.environ.get("LLM_API_Response", "").strip()
     timeout = int(os.environ.get("LLM_TIMEOUT", "120"))
     temperature = float(os.environ.get("LLM_TEMPERATURE", "0.2"))
     max_tokens = int(os.environ.get("LLM_MAX_TOKENS", "10240"))
@@ -526,9 +527,10 @@ def llm_step_agent_profile(
     has_api_key = bool(str(api_key_resolved or "").strip())
 
     _log_info(
-        "llm_step_agent_profile_start model=%s api_url=%s timeout=%s temperature=%s max_tokens=%s max_retries=%s backoff_base=%.2f max_backoff=%.2f style_id=%s target_center_db=%s tools_count=%s history_len=%s history_tail_len=%s features_keys=%s profile_keys=%s has_api_key=%s",
+        "llm_step_agent_profile_start model=%s api_url=%s response_api_url=%s timeout=%s temperature=%s max_tokens=%s max_retries=%s backoff_base=%.2f max_backoff=%.2f style_id=%s target_center_db=%s tools_count=%s history_len=%s history_tail_len=%s features_keys=%s profile_keys=%s has_api_key=%s",
         model_name,
         api_url,
+        response_api_url,
         timeout,
         temperature,
         max_tokens,
@@ -585,35 +587,38 @@ def llm_step_agent_profile(
 
     base_url = str(api_url or "").strip()
     is_responses_url = "/responses" in base_url
-    is_chat_url = "/chat/completions" in base_url
-
     primary_style = "responses" if is_responses_url else "chat_completions"
     fallback_style = "chat_completions" if primary_style == "responses" else "responses"
 
     primary_url = base_url
-    if primary_style == "responses" and not is_responses_url:
-        primary_url = re.sub(r"/chat/completions/?$", "/responses", base_url)
-        if primary_url == base_url:
-            primary_url = base_url.rstrip("/") + "/responses"
-    if primary_style == "chat_completions" and not is_chat_url:
-        primary_url = re.sub(r"/responses/?$", "/chat/completions", base_url)
-        if primary_url == base_url:
-            primary_url = base_url.rstrip("/") + "/chat/completions"
+    if primary_style == "responses":
+        if not primary_url:
+            primary_url = response_api_url
+        elif "/responses" not in primary_url:
+            primary_url = re.sub(r"/chat/completions/?$", "", primary_url).rstrip("/")
+            if not primary_url:
+                primary_url = response_api_url
+            else:
+                primary_url = primary_url + "/responses"
 
-    secondary_url = primary_url
+    secondary_url = response_api_url
+    if not secondary_url:
+        if fallback_style == "responses":
+            secondary_url = re.sub(r"/chat/completions/?$", "", primary_url).rstrip("/")
+            secondary_url = (secondary_url + "/responses") if secondary_url else ""
+        else:
+            secondary_url = re.sub(r"/responses/?$", "", primary_url).rstrip("/")
+            secondary_url = (
+                (secondary_url + "/chat/completions") if secondary_url else ""
+            )
+
+    attempts: list[tuple[str, str]] = [(primary_style, primary_url)]
     if fallback_style == "responses":
-        secondary_url = re.sub(r"/chat/completions/?$", "/responses", primary_url)
-        if secondary_url == primary_url:
-            secondary_url = primary_url.rstrip("/") + "/responses"
+        if secondary_url:
+            attempts.append((fallback_style, secondary_url))
     else:
-        secondary_url = re.sub(r"/responses/?$", "/chat/completions", primary_url)
-        if secondary_url == primary_url:
-            secondary_url = primary_url.rstrip("/") + "/chat/completions"
-
-    attempts: list[tuple[str, str]] = [
-        (primary_style, primary_url),
-        (fallback_style, secondary_url),
-    ]
+        if secondary_url:
+            attempts.append((fallback_style, secondary_url))
 
     _log_debug(
         "llm_step_agent_profile_request_plan primary_style=%s primary_url=%s fallback_style=%s fallback_url=%s",
@@ -687,7 +692,7 @@ def llm_step_agent_profile(
                 str(exc),
                 _elapsed_ms(started),
             )
-            if getattr(exc, "code", None) == 400 and idx == 1:
+            if getattr(exc, "code", None) == 400 and idx == 1 and len(attempts) > 1:
                 _log_warning(
                     "llm_step_agent_profile_attempt switch_api_style reason=http_400_from_%s next_style=%s",
                     style,
