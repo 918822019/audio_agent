@@ -441,30 +441,76 @@ def run_agent_tuning(
     """
     Agent 调音主流程（支持 LLM 与 numeric 混合决策）。
 
-    主流程概览：
-    1) 初始化 profile、状态计数器、最佳 checkpoint；
-    2) 每步执行 apply -> feature -> evaluate -> score；
-    3) 先判定早停，再决定用 LLM 还是 numeric 产生 next_profile；
-    4) 处理 LLM 异常链路（invalid/error_code/cooldown/fallback）；
-    5) 记录 history/actions 并发送 step 事件；
-    6) 循环结束后按 best_step 回滚并发送 completed 事件。
+    参数说明（核心）：
+    - audio_data / samplerate:
+      输入音频与采样率。每一步都会基于当前 profile 对原始音频重新 apply。
+    - style_id / target_center:
+      风格提示与目标中心响度（dB），用于指导 LLM 与评估函数。
+    - max_steps / min_step_ms:
+      最大步数与单步最小耗时（用于节流 UI 刷新和观察性）。
+      函数内部会进行安全夹取：steps∈[1,12]，step_min_ms∈[0,2000]。
+    - use_llm / request_api_key:
+      是否启用 LLM 及其密钥。二者都满足才会真正开启 LLM 分支。
+    - *_fn 回调：
+      - apply_profile_fn: 应用参数到音频
+      - extract_features_fn: 提取特征
+      - evaluate_step_fn: 评估拟合状态
+      - numeric_step_fn: 数值策略给下一步参数
+      - llm_step_fn: LLM 策略给下一步参数/工具信息
+      - default_profile_fn: 生成初始参数
+      - emit_event_fn: 对外发送事件
 
-    返回：
-    - 包含最终音频、最终参数、历史轨迹、动作轨迹和调试字段。
+    流程阶段：
+    1) 初始化：
+       建立 profile、history/actions、最佳 checkpoint、LLM 异常计数器等。
+    2) 逐步迭代（for step）：
+       a. apply -> feature -> evaluate -> combined_score
+       b. 更新 best_* 与 no_improve/good_small_fluct 计数
+       c. 先做 early stop 判定（达标稳定 / 连续无改进）
+       d. 再选择 LLM 或 numeric 产生 next_profile
+       e. 处理 LLM 错误链路（异常、invalid error_code、cooldown）
+       f. 若无显著参数变化：首步尝试强制 numeric；否则按收敛停止
+       g. 落地 action、更新 profile、上报 step 事件
+    3) 结束后处理：
+       若最后停在非最佳步，执行 rollback_to_best。
+       发送 completed 事件并返回完整调试信息。
+
+    LLM 错误链路机制：
+    - llm_invalid_error_codes:
+      {"llm_invalid_tool_name","llm_invalid_tool_args","llm_parse_failed"}
+      命中会累计 llm_invalid_count。
+    - llm_step 异常：
+      记录 error_code="llm_step_exception"，并 fallback 到 numeric。
+    - 冷却策略：
+      invalid/exception 达阈值（>=2）后进入 2 步 cooldown，期间强制 numeric。
+    - 恢复策略：
+      若后续 LLM 正常输出（step_llm_used=True 且无 invalid），重置 invalid_count。
+
+    返回字段：
+    - applied_audio/profile: 最终音频与最终参数（可能是回滚后的最佳参数）
+    - history/actions: 每一步观测与决策轨迹（用于审计和排障）
+    - final_features/final_evaluation: 最终（或回滚后最佳）评估结果
+    - best_score/best_step/stop_reason/total_elapsed_ms: 汇总指标
+    - agent_debug: LLM 链路调试计数器
     """
+    # 约束运行参数，避免外部输入导致超长循环或不合理延时
     steps = max(1, min(12, int(max_steps)))
     step_min_ms = max(0, min(2000, int(min_step_ms)))
 
+    # 初始 profile（所有后续迭代都从该 profile 不断更新）
     profile = default_profile_fn()
 
+    # history: 面向“每步状态快照”；actions: 面向“每步决策记录”
     history: list[dict[str, Any]] = []
     actions: list[dict[str, Any]] = []
 
+    # 先计算一次基线特征/评估，确保返回结构在异常早停时也完整
     applied = np.asarray(audio_data, dtype=np.float64)
     final_features = extract_features_fn(applied, samplerate)
     final_evaluation = evaluate_step_fn(final_features, target_center)
     started_at = time.perf_counter()
 
+    # best checkpoint：用于“停止后回滚到历史最优”
     best_score = float("inf")
     best_step = 0
     best_profile = dict(profile)
@@ -472,10 +518,12 @@ def run_agent_tuning(
     best_evaluation: dict[str, Any] | None = None
     best_applied = applied.copy()
 
+    # 早停相关状态
     no_improve_count = 0
     good_small_fluct_count = 0
     stop_reason = "max_steps_reached"
 
+    # LLM 错误链路相关状态
     llm_invalid_count = 0
     forced_numeric_count = 0
     llm_cooldown_left = 0
@@ -485,6 +533,7 @@ def run_agent_tuning(
         "llm_parse_failed",
     }
 
+    # 仅当显式 use_llm 且 api_key 非空时，才真正启用 LLM
     llm_enabled = bool(use_llm and str(request_api_key or "").strip())
 
     logger.info(
@@ -500,6 +549,7 @@ def run_agent_tuning(
         bool(str(request_api_key or "").strip()),
     )
 
+    # 对外广播任务开始事件
     emit_event_fn(
         event_type="upload_tune_started",
         request_id=request_id,
@@ -513,6 +563,7 @@ def run_agent_tuning(
         },
     )
 
+    # 主迭代循环：每一轮代表一次“评估 + 决策 + 应用”
     for step in range(1, steps + 1):
         step_started_at = time.perf_counter()
         logger.debug(
@@ -524,20 +575,24 @@ def run_agent_tuning(
             llm_cooldown_left,
         )
 
+        # 1) 按当前 profile 处理音频并提取指标
         applied = apply_profile_fn(audio_data, profile)
         features = extract_features_fn(applied, samplerate)
         evaluation = evaluate_step_fn(features, target_center)
 
+        # 2) 转成可比较的单一优化目标
         combined_score = _compute_combined_score(
             features=features,
             evaluation=evaluation,
             target_center=target_center,
         )
 
+        # 本步默认值（后续可能被 LLM 或早停逻辑覆盖）
         action_name = "evaluate"
         step_thought = ""
         step_llm_used = False
 
+        # 3) 更新 best checkpoint 与无改进计数
         prev_best = best_score
         improved = combined_score < best_score
         improve_ratio = _relative_improve(prev_best, combined_score)
@@ -566,6 +621,7 @@ def run_agent_tuning(
             no_improve_count,
         )
 
+        # good 且波动很小，累积稳定计数用于更温和/更解释性的早停理由
         if evaluation.get("fit") == "good":
             if abs(improve_ratio) < 0.01:
                 good_small_fluct_count += 1
@@ -574,6 +630,7 @@ def run_agent_tuning(
         else:
             good_small_fluct_count = 0
 
+        # 记录本步基础快照（后续会回填 thought/耗时/llm_used）
         history.append(
             {
                 "step": step,
@@ -589,9 +646,11 @@ def run_agent_tuning(
             }
         )
 
+        # 更新“当前最终态”，若后续 break 则直接作为输出
         final_features = features
         final_evaluation = evaluation
 
+        # 4) 优先早停判定（达标或无改进），避免不必要的下一步决策开销
         early_stop = _early_stop_decision(
             evaluation=evaluation,
             good_small_fluct_count=good_small_fluct_count,
@@ -630,10 +689,12 @@ def run_agent_tuning(
             )
             break
 
+        # 默认按 numeric 分支初始化（若进入 LLM 成功则覆盖）
         llm_tool_name = "numeric"
         llm_tool_args = {}
         llm_error_code = None
 
+        # 5) 决策下一步 profile：LLM（可用且未冷却）优先，否则 numeric
         if llm_enabled and llm_cooldown_left <= 0:
             logger.debug("step=%s try llm_step", step)
             try:
@@ -661,6 +722,7 @@ def run_agent_tuning(
                     llm_tool_args,
                 )
             except Exception:
+                # LLM 异常：立即降级 numeric，并记录 exception 型错误码
                 logger.exception(
                     "step=%s llm_step exception; fallback to numeric", step
                 )
@@ -675,6 +737,7 @@ def run_agent_tuning(
                 llm_tool_args = {}
                 llm_error_code = "llm_step_exception"
                 llm_invalid_count += 1
+                # 异常累计到阈值，进入冷却窗口
                 if llm_invalid_count >= 2:
                     llm_cooldown_left = 2
                     logger.warning(
@@ -683,6 +746,7 @@ def run_agent_tuning(
                         llm_cooldown_left,
                     )
         else:
+            # LLM 不可用/冷却中：直接 numeric
             next_profile = _call_numeric_step_compat(
                 numeric_step_fn, profile, features, target_center, history
             )
@@ -702,12 +766,14 @@ def run_agent_tuning(
             llm_tool_args = {}
             llm_error_code = None
 
+        # thought 兜底，保证 UI/日志总有解释文本
         step_thought = _ensure_thought(
             step_thought, llm_used=step_llm_used, llm_tool_name=llm_tool_name
         )
         history[-1]["thought"] = step_thought
         history[-1]["llm_used"] = step_llm_used
 
+        # 6) LLM invalid 错误码处理：累计 -> 冷却；恢复成功则清零
         if llm_error_code in llm_invalid_error_codes:
             llm_invalid_count += 1
             logger.warning(
@@ -732,6 +798,7 @@ def run_agent_tuning(
                 )
             llm_invalid_count = 0
 
+        # 7) LLM 主动 finish 工具：尊重其终止意图
         if llm_enabled and llm_tool_name == "finish":
             action_name = "stop_llm_finish"
             stop_reason = "llm_finish"
@@ -768,6 +835,7 @@ def run_agent_tuning(
             )
             break
 
+        # 8) 检测本步是否产生了“足够显著”的参数变化
         changed = _profile_changed_significantly(profile, next_profile)
 
         if not changed:
@@ -778,6 +846,7 @@ def run_agent_tuning(
                 llm_tool_name,
                 llm_error_code,
             )
+            # 特判：首步若 LLM 没改动，强制尝试 numeric，避免“一上来就停”
             if step == 1:
                 forced_numeric = _call_numeric_step_compat(
                     numeric_step_fn, profile, features, target_center, history
@@ -824,6 +893,7 @@ def run_agent_tuning(
                     )
                     continue
 
+            # 非首步或强制 numeric 仍无变化：按收敛/能力边界停止
             action_name = "stop_no_profile_change"
             stop_reason = "profile_converged"
 
@@ -864,6 +934,7 @@ def run_agent_tuning(
             )
             break
 
+        # 9) 有变化：记录 action 并推进到下一 profile
         action_name = (
             llm_tool_name if llm_enabled and step_llm_used else "numeric_update"
         )
@@ -891,6 +962,7 @@ def run_agent_tuning(
         )
         profile = next_profile
 
+        # 统一收尾本步并发出 step 事件
         _finalize_step_and_emit(
             history=history,
             step_started_at=step_started_at,
@@ -909,6 +981,7 @@ def run_agent_tuning(
             include_error_code=True,
         )
 
+    # 10) 循环结束后：若停在非最优步，回滚到 best checkpoint
     if best_step > 0 and best_step != len(history):
         logger.info(
             "rollback to best checkpoint best_step=%s current_steps=%s best_score=%.4f",
@@ -950,6 +1023,7 @@ def run_agent_tuning(
         float(total_elapsed_ms),
     )
 
+    # 广播完成事件，供调用侧展示最终状态
     emit_event_fn(
         event_type="upload_tune_completed",
         request_id=request_id,
@@ -968,6 +1042,7 @@ def run_agent_tuning(
         },
     )
 
+    # 返回完整结果与调试上下文，便于上层 API/测试断言
     return {
         "applied_audio": applied,
         "profile": profile,
