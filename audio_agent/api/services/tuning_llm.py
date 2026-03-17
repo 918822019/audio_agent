@@ -604,10 +604,20 @@ def run_audio_tune(
 
         auto_judge = out.get("auto_judge") if isinstance(out, dict) else None
         if isinstance(auto_judge, dict) and auto_judge.get("enabled") and not auto_judge.get("ok"):
-            error_code = str(auto_judge.get("error_code") or "ab_judge_failed")
-            reason = str(auto_judge.get("reason") or "ab_judge_failed")
-            error_detail = str(auto_judge.get("error_detail") or "")
-            provider_error = str(auto_judge.get("provider_error") or "")
+            raw_error_code = str(auto_judge.get("error_code") or "ab_judge_failed").strip()
+            reason = str(auto_judge.get("reason") or "ab_judge_failed").strip()
+
+            # 关键修复：避免把“缺结果”统一成 unknown，改成可行动的失败码
+            if raw_error_code == "ab_judge_unknown" and reason == "ab_judge_missing_result":
+                error_code = "ab_judge_failed"
+            else:
+                error_code = raw_error_code or "ab_judge_failed"
+
+            error_detail = str(auto_judge.get("error_detail") or "").strip()
+            provider_error = str(auto_judge.get("provider_error") or "").strip()
+            if not error_detail and reason == "ab_judge_missing_result":
+                error_detail = "auto_judge result missing from response"
+
             message = f"ab_judge_failed: reason={reason}"
             if error_detail:
                 message += f" | detail={error_detail}"
