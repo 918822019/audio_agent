@@ -1262,10 +1262,22 @@ def make_ab_judge_result(
     except Exception as exc:
         message = str(exc)
         code = _ab_judge_error_code(message)
+        detail_preview = message[:800]
         _emit_ab_judge_completed(
             notify_fn=notify_fn,
             request_id=request_id,
             trace_id=trace_id,
-            payload={"ok": False, "error_code": code, "error": message},
+            payload={
+                "ok": False,
+                "error_code": code,
+                "error": message,
+                "error_detail": detail_preview,
+            },
         )
-        return err_builder(code=code, message=message, request_id=request_id, trace_id=trace_id)
+        # 调试增强：在 error.message 中保留可读细节，供上层透传为 auto_judge.error_detail
+        return err_builder(
+            code=code,
+            message=f"{message} | detail={detail_preview}",
+            request_id=request_id,
+            trace_id=trace_id,
+        )

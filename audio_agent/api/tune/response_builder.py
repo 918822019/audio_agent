@@ -208,10 +208,26 @@ def postprocess_tune_service_output(
     if isinstance(prompt_obj, dict):
         prompt_text = str(prompt_obj.get("text") or "")
 
-    out["auto_judge"] = _normalize_auto_judge(
-        out.get("auto_judge") if isinstance(out.get("auto_judge"), dict) else None,
-        prompt_text=prompt_text,
-    )
+    # 调试增强：若 auto_judge 缺失，保留可诊断 detail，避免被 unknown 吞掉上下文
+    raw_auto_judge = out.get("auto_judge")
+    if isinstance(raw_auto_judge, dict):
+        normalized_auto_judge = _normalize_auto_judge(raw_auto_judge, prompt_text=prompt_text)
+        if "error_detail" in raw_auto_judge and "error_detail" not in normalized_auto_judge:
+            normalized_auto_judge["error_detail"] = raw_auto_judge.get("error_detail")
+        if "provider_error" in raw_auto_judge and "provider_error" not in normalized_auto_judge:
+            normalized_auto_judge["provider_error"] = raw_auto_judge.get("provider_error")
+        out["auto_judge"] = normalized_auto_judge
+    else:
+        out["auto_judge"] = _normalize_auto_judge(
+            {
+                "enabled": bool(prompt_text.strip()),
+                "ok": False,
+                "error_code": "ab_judge_unknown",
+                "reason": "ab_judge_missing_result",
+                "error_detail": "auto_judge result missing from service output",
+            },
+            prompt_text=prompt_text,
+        )
 
     request_obj = out.get("request") if isinstance(out.get("request"), dict) else {}
     out["request"] = request_obj
