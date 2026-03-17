@@ -58,7 +58,7 @@ def analyze_yujie_voice(audio1_path, audio2_path):
         ],
         "temperature": 0.5,
         # 增加超时和最大token设置，防止音频分析被截断
-        "max_tokens": 2000,
+        "max_tokens": 10240,
     }
 
     try:

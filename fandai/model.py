@@ -74,7 +74,7 @@ def handle_messages():
             "model": REAL_MODEL,
             "messages": messages,
             "temperature": raw_data.get("temperature", 0.7),
-            "max_tokens": raw_data.get("max_tokens", 4096),
+            "max_tokens": raw_data.get("max_tokens", 10240),
             "stream": False,
         }
 

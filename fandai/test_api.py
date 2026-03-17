@@ -27,7 +27,7 @@ def main():
     }
     data_a = {
         "model": MODEL,
-        "max_tokens": 100,
+        "max_tokens": 10240,
         "messages": [{"role": "user", "content": "你好"}],
     }
     run_request_case("Claude 原生格式 (带 anthropic-version)", headers_a, data_a)

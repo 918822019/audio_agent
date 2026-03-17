@@ -53,7 +53,7 @@ def test_build_upstream_request_maps_claude_tools_and_history():
         ],
         "tool_choice": {"type": "tool", "name": "get_weather"},
         "stream": True,
-        "max_tokens": 512,
+        "max_tokens": 10240,
     }
 
     path, payload, stream = build_upstream_request(
