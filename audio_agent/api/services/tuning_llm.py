@@ -25,6 +25,20 @@ from audio_agent.api.tune import response_builder
 
 
 JsonDict = dict[str, Any]
+"""
+audio_agent.api.services.tuning_llm
+
+用于音频调优的高阶服务辅助模块，负责：
+- 请求解析与追踪
+- 读取并解码上传的音频
+- 调用 orchestrator/agent 执行调优循环
+- 使用 LLM 解析风格提示
+- 构建响应负载与 A/B 评判结果
+
+本模块主要是薄包装层和适配器；实际的调优逻辑由 orchestrator
+和 profile_optimizer 等模块完成。此处的文档字符串用于说明
+主要函数的目的并帮助后续维护者理解模块间的数据流。
+"""
 NotifyFn = Callable[[JsonDict], None]
 ErrBuilderFn = Callable[..., JsonDict]
 
@@ -61,6 +75,11 @@ def _log_warning(msg: str, *args: Any) -> None:
 
 
 def _to_mono_float64(audio: np.ndarray) -> np.ndarray:
+    """将音频数组转换为归一化的单声道 float64 数组。
+
+    处理多通道音频（通过在通道维度上取平均），并将整数 PCM
+    范围归一化到 [-1.0, 1.0]。确保返回数据的峰值振幅不超过 1.0。
+    """
     arr = np.asarray(audio)
     if arr.ndim == 1:
         mono = arr
@@ -81,6 +100,11 @@ def _to_mono_float64(audio: np.ndarray) -> np.ndarray:
 
 
 def _wav_bytes_from_float64(audio: np.ndarray, samplerate: int) -> bytes:
+    """将 float64 单声道 PCM 数组编码为 WAV 字节（16-bit PCM）。
+
+    输入会被裁剪到 [-1, 1]，缩放到 int16 并使用 wave 模块打包为标准
+    的 WAV 容器格式后返回字节内容。
+    """
     arr = np.asarray(audio, dtype=np.float64).reshape(-1)
     arr = np.clip(arr, -1.0, 1.0)
     pcm = (arr * 32767.0).astype(np.int16)
@@ -95,6 +119,11 @@ def _wav_bytes_from_float64(audio: np.ndarray, samplerate: int) -> bytes:
 
 
 def _extract_features(audio: np.ndarray, samplerate: int) -> dict[str, Any]:
+    """从单声道 float 数组提取简单的响度/动态特征。
+
+    返回包含 RMS（dB）、峰值（dB）以及动态范围（peak - rms）的字典，
+    这些特征用于调优与评估逻辑判断与目标电平的匹配程度。
+    """
     arr = np.asarray(audio, dtype=np.float64).reshape(-1)
     if arr.size == 0:
         return {
@@ -123,6 +152,11 @@ def _extract_features(audio: np.ndarray, samplerate: int) -> dict[str, Any]:
 
 
 def _evaluate_step(features: dict[str, Any], target_center: float) -> dict[str, Any]:
+    """基于提取的特征评估单次调优步骤。
+
+    将平均 RMS(dB) 与给定的 target_center 比较，返回包含匹配等级
+    (fit)、误差（error_db）及目标值的评估字典。
+    """
     rms_db = features.get("avg_rms_db")
     if not isinstance(rms_db, (int, float)):
         return {"fit": "warn", "error_db": None, "message": "missing_rms"}
@@ -160,6 +194,12 @@ def _emit_event_compat(event_type: str, request_id: str, trace_id: str, payload:
 
 
 def _read_upload_bytes(upload_file) -> bytes:
+    """在同步处理场景下读取上传内容并返回原始字节。
+
+    支持直接传入 bytes/bytearray，支持具有 .file 属性的文件包装器（如
+    Starlette/FastAPI 的 UploadFile），也支持实现 .read() 方法的类。
+    如果遇到不支持的类型或 .read() 返回一个 awaitable，则抛出 RuntimeError。
+    """
     if isinstance(upload_file, (bytes, bytearray)):
         return bytes(upload_file)
 
@@ -183,6 +223,12 @@ def _read_upload_bytes(upload_file) -> bytes:
 
 
 def _decode_audio_bytes(raw: bytes) -> tuple[np.ndarray, int]:
+    """将原始音频字节解码为单声道 float64 numpy 数组与采样率。
+
+    优先使用标准库的 wave 模块解码 16-bit WAV/PCM 数据；若失败且安装了
+    soundfile，则回退使用 soundfile 支持更多格式。异常会被封装为
+    明确的 RuntimeError，携带诊断信息。
+    """
     try:
         with wave.open(io.BytesIO(raw), "rb") as wf:
             sr = int(wf.getframerate())
@@ -197,6 +243,7 @@ def _decode_audio_bytes(raw: bytes) -> tuple[np.ndarray, int]:
             audio_i16 = audio_i16.reshape(-1, ch)
         return _to_mono_float64(audio_i16), sr
     except Exception:
+        # Fall through to soundfile-based decoding
         pass
 
     try:
@@ -205,6 +252,7 @@ def _decode_audio_bytes(raw: bytes) -> tuple[np.ndarray, int]:
         data, sr = sf.read(io.BytesIO(raw), always_2d=False)
         return _to_mono_float64(np.asarray(data)), int(sr)
     except Exception as e:
+        # Normalize exceptions to a clear RuntimeError used by callers
         raise RuntimeError(f"audio_decode_failed:{e}")
 
 
@@ -242,6 +290,7 @@ def _trace_emit(
             },
         )
     )
+
 
 
 @contextmanager
@@ -334,6 +383,11 @@ def _run_orchestrator(
     trace_id: str,
     filename: str,
 ) -> dict[str, Any]:
+    """适配器：调用 orchestrator 的 agent 调优循环。
+
+    通过注入具体的回调函数（特征提取、步骤评估、参数步进、以及 LLM
+    驱动的步进器），使 orchestrator 保持与服务具体策略的解耦。
+    """
     return orchestrator.run_agent_tuning(
         audio_data=audio,
         samplerate=sr,
@@ -384,6 +438,11 @@ def _build_agent_tune_success_out(
     min_step_ms: int,
     total_elapsed: float,
 ) -> JsonDict:
+    """构造 agent 调优成功时的外层 JSON 响应。
+
+    将最终应用的音频编码为 WAV 字节，并委托 response_builder 构建
+    完整的返回对象。
+    """
     applied_audio = np.asarray(result.get("applied_audio"), dtype=np.float64)
     out_wav = _wav_bytes_from_float64(applied_audio, sr)
 
@@ -419,50 +478,67 @@ def _build_agent_tune_success_out(
 
 
 def run_audio_tune(
-    *,
-    upload_file,
-    mode: str,
-    max_steps: int,
-    min_step_ms: int,
-    prompt: str,
-    use_llm: str,
-    llm_api_key: str,
-    request_id: str,
-    trace_id: str,
-    logger,
+        *,
+        upload_file,  # 上传的文件对象（通常是 MultiDict 中的文件流）
+        mode: str,  # 运行模式，例如 "agent" 或 "manual"
+        max_steps: int,  # 最大迭代步数
+        min_step_ms: int,  # 每步处理的最小毫秒数（可能用于控制计算粒度）
+        prompt: str,  # 用户输入的调优提示词（如 "让声音更清脆"）
+        use_llm: str,  # 是否启用 LLM 的开关字符串 ("true"/"false")
+        llm_api_key: str,  # LLM 调用的 API 密钥
+        request_id: str,  # 请求唯一标识，用于链路追踪
+        trace_id: str,  # 追踪 ID，用于跨服务日志关联
+        logger,  # 日志记录器实例
 ) -> JsonDict:
+    """
+    音频调优请求的入口函数。
+
+    工作流程：
+    1. 读取上传音频并解码为波形数据。
+    2. 使用 LLM（或关键字回退方案）解析用户的 prompt，提取风格 ID 和目标电平。
+    3. 调用 orchestrator（编排器）执行核心调优循环。
+    4. 包装处理结果，返回包含调优后音频、处理历史和元数据的结构化 JSON。
+    """
+    # 记录函数开始执行的 CPU 时间，用于后续计算总耗时
     started = time.perf_counter()
+
+    # 初始化模式，默认为 "agent" 智能体模式
     requested_mode = str(mode or "agent")
     resolved_mode = "agent"
+
+    # 定义根追踪跨度（Span）的名称
     root_span = SPAN_RUN_AUDIO_TUNE_ROOT
 
+    # --- 开启根链路追踪 ---
     with _trace_span(
-        request_id=request_id,
-        trace_id=trace_id,
-        root_span=root_span,
-        span=root_span,
-        kind="service",
-        io_in={
-            "filename": getattr(upload_file, "filename", "upload.wav"),
-            "requested_mode": requested_mode,
-            "max_steps": max_steps,
-            "min_step_ms": min_step_ms,
-            "prompt_len": len(str(prompt or "").strip()),
-            "use_llm": use_llm,
-            "llm_api_key_present": bool(str(llm_api_key or "").strip()),
-        },
+            request_id=request_id,
+            trace_id=trace_id,
+            root_span=root_span,
+            span=root_span,
+            kind="service",
+            io_in={
+                "filename": getattr(upload_file, "filename", "upload.wav"),
+                "requested_mode": requested_mode,
+                "max_steps": max_steps,
+                "min_step_ms": min_step_ms,
+                "prompt_len": len(str(prompt or "").strip()),
+                "use_llm": use_llm,
+                "llm_api_key_present": bool(str(llm_api_key or "").strip()),
+            },
     ):
+        # --- 步骤 1: 读取上传文件的原始字节 ---
         try:
             with _trace_span(
-                request_id=request_id,
-                trace_id=trace_id,
-                root_span=root_span,
-                span=SPAN_UPLOAD_READ,
-                parent_span=root_span,
-                kind="io",
+                    request_id=request_id,
+                    trace_id=trace_id,
+                    root_span=root_span,
+                    span=SPAN_UPLOAD_READ,
+                    parent_span=root_span,
+                    kind="io",
             ):
                 raw = _read_upload_bytes(upload_file)
         except Exception as e:
+            # 读取失败：记录异常并返回标准的错误响应
             logger.exception("run_audio_tune.upload_read_failed")
             return _build_error_out(
                 request_id=request_id,
@@ -471,6 +547,7 @@ def run_audio_tune(
                 message=str(e),
             )
 
+        # 检查文件是否为空
         if not raw:
             logger.error("run_audio_tune.empty_upload")
             return _build_error_out(
@@ -480,18 +557,21 @@ def run_audio_tune(
                 message="uploaded file is empty",
             )
 
+        # --- 步骤 2: 音频解码 ---
         try:
             with _trace_span(
-                request_id=request_id,
-                trace_id=trace_id,
-                root_span=root_span,
-                span=SPAN_AUDIO_DECODE,
-                parent_span=root_span,
-                kind="io",
-                io_in={"raw_bytes_len": len(raw)},
+                    request_id=request_id,
+                    trace_id=trace_id,
+                    root_span=root_span,
+                    span=SPAN_AUDIO_DECODE,
+                    parent_span=root_span,
+                    kind="io",
+                    io_in={"raw_bytes_len": len(raw)},
             ):
+                # 将字节流转换为浮点数数组(audio)和采样率(sr)
                 audio, sr = _decode_audio_bytes(raw)
         except Exception as e:
+            # 解码失败：通常是音频格式不支持或文件损坏
             logger.exception("run_audio_tune.audio_decode_failed")
             return _build_error_out(
                 request_id=request_id,
@@ -500,40 +580,45 @@ def run_audio_tune(
                 message=str(e),
             )
 
+        # --- 步骤 3: 提示词解析 ---
         prompt_text = str(prompt or "").strip()
         with _trace_span(
-            request_id=request_id,
-            trace_id=trace_id,
-            root_span=root_span,
-            span=SPAN_PROMPT_RESOLVE_STYLE,
-            parent_span=root_span,
-            kind="compute",
-            io_in={"prompt_len": len(prompt_text)},
+                request_id=request_id,
+                trace_id=trace_id,
+                root_span=root_span,
+                span=SPAN_PROMPT_RESOLVE_STYLE,
+                parent_span=root_span,
+                kind="compute",
+                io_in={"prompt_len": len(prompt_text)},
         ):
+            # 解析意图：得到格式化后的 Prompt、风格标识符和目标参考电平
             parsed_prompt, style_id, target_center = _resolve_style_and_target(
                 prompt_text=prompt_text,
                 llm_api_key=llm_api_key,
             )
 
+        # 确定 LLM 是否可用：解析布尔开关并获取 API Key（优先使用请求参数，其次使用环境变量）
         llm_enabled = str(use_llm or "true").strip().lower() in {"1", "true", "yes", "on"}
         api_key_for_step = str(llm_api_key or "").strip() or os.environ.get("LLM_API_KEY", "")
 
+        # --- 步骤 4: 执行编排器（核心调优逻辑） ---
         try:
             with _trace_span(
-                request_id=request_id,
-                trace_id=trace_id,
-                root_span=root_span,
-                span=SPAN_ORCHESTRATOR_RUN,
-                parent_span=root_span,
-                kind="compute",
-                io_in={
-                    "style_id": style_id,
-                    "target_center_db": target_center,
-                    "samplerate": sr,
-                    "samples": int(np.asarray(audio).size),
-                    "llm_enabled": llm_enabled,
-                },
+                    request_id=request_id,
+                    trace_id=trace_id,
+                    root_span=root_span,
+                    span=SPAN_ORCHESTRATOR_RUN,
+                    parent_span=root_span,
+                    kind="compute",
+                    io_in={
+                        "style_id": style_id,
+                        "target_center_db": target_center,
+                        "samplerate": sr,
+                        "samples": int(np.asarray(audio).size),
+                        "llm_enabled": llm_enabled,
+                    },
             ):
+                # 运行调优循环，这通常包含多次尝试、评估和参数调整
                 result = _run_orchestrator(
                     audio=audio,
                     sr=sr,
@@ -548,6 +633,7 @@ def run_audio_tune(
                     filename=getattr(upload_file, "filename", "upload.wav"),
                 )
         except Exception as e:
+            # 编排执行失败
             logger.exception("run_audio_tune.orchestrator_failed")
             return _build_error_out(
                 request_id=request_id,
@@ -556,14 +642,15 @@ def run_audio_tune(
                 message=str(e),
             )
 
-        total_elapsed = (time.perf_counter() - started) * 1000.0
+        # --- 步骤 5: 构建成功的响应结果 ---
+        total_elapsed = (time.perf_counter() - started) * 1000.0  # 计算总耗时（毫秒）
         with _trace_span(
-            request_id=request_id,
-            trace_id=trace_id,
-            root_span=root_span,
-            span=SPAN_RESPONSE_BUILD,
-            parent_span=root_span,
-            kind="compute",
+                request_id=request_id,
+                trace_id=trace_id,
+                root_span=root_span,
+                span=SPAN_RESPONSE_BUILD,
+                parent_span=root_span,
+                kind="compute",
         ):
             out = _build_agent_tune_success_out(
                 result=result,
@@ -583,6 +670,7 @@ def run_audio_tune(
                 total_elapsed=float(total_elapsed),
             )
 
+        # --- 步骤 6: 发送链路摘要日志 ---
         _trace_emit(
             request_id=request_id,
             trace_id=trace_id,
@@ -604,6 +692,7 @@ def run_audio_tune(
                 }
             },
         )
+
         return out
 
 
@@ -792,7 +881,14 @@ def llm_parse_prompt(
     prompt: str,
     api_key_override: str | None = None,
 ) -> JsonDict:
-    model_name = os.environ.get("LLM_MODEL", "gpt-4o-mini")
+    """使用外部 LLM 解析自由文本的风格提示。
+
+    尝试调用一个与 OpenAI 兼容的端点（通过环境变量配置）。在调用失败
+    或者没有 API key 时，使用关键字回退（keyword fallback）将提示映射到
+    预定义的 style ID。返回值中始终包含 `llm_trace`，用于记录是否尝试
+    调用 LLM 及在何种情况下回退。
+    """
+    model_name = os.environ.get("LLM_MODEL", "Gemini-2.5-pro")
     api_key = (
         str(api_key_override or "").strip()
         or os.environ.get("OPENAI_API_KEY")
@@ -1110,6 +1206,13 @@ def make_ab_judge_result(
     err_builder: ErrBuilderFn,
 ) -> JsonDict:
     import base64
+
+    """调用基于 LLM 的评判器生成 A/B 比较结果。
+
+    将 before/after 两段音频编码为 base64，调用 `llm_adapter.llm_ab_judge_audio_pair`
+    获取评判结果。成功时返回本地构建的成功响应，失败时使用传入的
+    `err_builder` 返回统一错误格式。
+    """
 
     if not str(prompt or "").strip() or not before_bytes or not after_bytes:
         return err_builder(
