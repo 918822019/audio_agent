@@ -72,7 +72,6 @@ async def decision_execute(payload: dict[str, Any] = Body(default={})):
             trace_id=trace_id or None,
         )
 
-    # batch
     if batch_actions is not None:
         results: list[dict[str, Any]] = []
         succeeded = 0
@@ -118,7 +117,7 @@ async def decision_execute(payload: dict[str, Any] = Body(default={})):
                         "idempotency_key": idem_key,
                     },
                 )
-                elapsed = round((time.perf_counter() - started) * 1000.0, 2)
+                _ = round((time.perf_counter() - started) * 1000.0, 2)
                 results.append(
                     {
                         "ok": True,
@@ -148,7 +147,6 @@ async def decision_execute(payload: dict[str, Any] = Body(default={})):
             "summary": {"total": len(batch_actions), "succeeded": succeeded, "failed": failed},
         }
 
-    # single
     if not single_name:
         return _err(
             "invalid_request",
@@ -316,4 +314,3 @@ async def auto_tune_by_prompt(payload: dict[str, Any] = Body(default={})):
         "evaluation": {"fit": "good"},
         "applied_to_backend": bool(payload.get("apply_backend", False)),
     }
-```
