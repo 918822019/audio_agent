@@ -23,7 +23,10 @@ from audio_agent.api import audio_tune as audio_tune
 
 def _configure_logging() -> None:
     """
-    配置全局日志系统（控制台 + 按天滚动文件）。
+    配置全局日志系统（控制台 + 分层文件）：
+    - 控制台：所有日志；
+    - backend 文件：非 LLM 相关日志；
+    - llm 文件：LLM 相关日志（api.services.tuning_llm / api.tune.llm_adapter）。
     """
     level_name = str(os.environ.get("AUDIO_AGENT_LOG_LEVEL", "INFO")).upper()
     level = getattr(logging, level_name, logging.INFO)
@@ -47,33 +50,74 @@ def _configure_logging() -> None:
                 record.trace_id = "-"
             return True
 
+    class _LLMOnlyFilter(logging.Filter):
+        _LLM_PREFIXES = (
+            "audio_agent.api.services.tuning_llm",
+            "audio_agent.api.tune.llm_adapter",
+        )
+
+        def filter(self, record: logging.LogRecord) -> bool:
+            name = str(getattr(record, "name", "") or "")
+            return any(name.startswith(prefix) for prefix in self._LLM_PREFIXES)
+
+    class _BackendExcludeLLMFilter(logging.Filter):
+        _LLM_PREFIXES = (
+            "audio_agent.api.services.tuning_llm",
+            "audio_agent.api.tune.llm_adapter",
+        )
+
+        def filter(self, record: logging.LogRecord) -> bool:
+            name = str(getattr(record, "name", "") or "")
+            return not any(name.startswith(prefix) for prefix in self._LLM_PREFIXES)
+
     formatter = logging.Formatter(log_format)
+    trace_filter = _TraceContextFilter()
 
     stream_handler = logging.StreamHandler()
     stream_handler.setLevel(level)
     stream_handler.setFormatter(formatter)
-    stream_handler.addFilter(_TraceContextFilter())
+    stream_handler.addFilter(trace_filter)
     root.addHandler(stream_handler)
 
     log_dir = Path(os.environ.get("AUDIO_AGENT_LOG_DIR", "logs")).resolve()
     log_dir.mkdir(parents=True, exist_ok=True)
-    log_file = log_dir / os.environ.get("AUDIO_AGENT_LOG_FILE", "audio_agent.log")
 
-    file_handler = TimedRotatingFileHandler(
-        filename=str(log_file),
+    backend_log_file = log_dir / os.environ.get("AUDIO_AGENT_BACKEND_LOG_FILE", "backend.log")
+    llm_log_file = log_dir / os.environ.get("AUDIO_AGENT_LLM_LOG_FILE", "llm.log")
+    backup_days = int(os.environ.get("AUDIO_AGENT_LOG_BACKUP_DAYS", "14"))
+
+    backend_handler = TimedRotatingFileHandler(
+        filename=str(backend_log_file),
         when="midnight",
         interval=1,
-        backupCount=int(os.environ.get("AUDIO_AGENT_LOG_BACKUP_DAYS", "14")),
+        backupCount=backup_days,
         encoding="utf-8",
     )
-    file_handler.setLevel(level)
-    file_handler.setFormatter(formatter)
-    file_handler.addFilter(_TraceContextFilter())
-    root.addHandler(file_handler)
+    backend_handler.setLevel(level)
+    backend_handler.setFormatter(formatter)
+    backend_handler.addFilter(trace_filter)
+    backend_handler.addFilter(_BackendExcludeLLMFilter())
+    root.addHandler(backend_handler)
+
+    llm_handler = TimedRotatingFileHandler(
+        filename=str(llm_log_file),
+        when="midnight",
+        interval=1,
+        backupCount=backup_days,
+        encoding="utf-8",
+    )
+    llm_handler.setLevel(level)
+    llm_handler.setFormatter(formatter)
+    llm_handler.addFilter(trace_filter)
+    llm_handler.addFilter(_LLMOnlyFilter())
+    root.addHandler(llm_handler)
 
     root._audio_agent_logging_configured = True  # type: ignore[attr-defined]
     logging.getLogger("audio_agent.api.server").info(
-        "logging_configured level=%s log_file=%s", level_name, str(log_file)
+        "logging_configured level=%s backend_log_file=%s llm_log_file=%s",
+        level_name,
+        str(backend_log_file),
+        str(llm_log_file),
     )
 
 
