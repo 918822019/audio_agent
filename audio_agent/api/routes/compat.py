@@ -9,10 +9,28 @@ from audio_agent.api.state import _err, _record_action
 from audio_agent.api import server as server_mod
 from audio_agent.api.tune.prompt_parser import style_from_prompt as parse_style_from_prompt
 
+# =========================================================
+# 兼容路由（compat）
+# =========================================================
+# 这个文件的定位不是“最新业务主链路”，而是“历史协议适配层”：
+# - 旧前端/旧测试可能仍调用这些路径；
+# - 为避免一次性破坏兼容性，这里提供“协议形状一致”的接口。
+#
+# 维护建议：
+# - 新功能尽量放到主路由（非 compat）；
+# - compat 只做必要映射、降级和输出字段补齐；
+# - 避免在 compat 引入复杂业务状态机。
 router = APIRouter(tags=["compat"])
 
 
 def _now_ts() -> float:
+    """
+    返回当前时间戳（秒，保留 6 位小数）。
+
+    为什么保留 6 位：
+    - 与历史审计日志粒度一致；
+    - 人类可读且足够区分同秒内事件顺序。
+    """
     return round(time.time(), 6)
 
 
@@ -30,6 +48,30 @@ def _build_audit_item(
     reason: str = "",
     error: str = "",
 ) -> dict[str, Any]:
+    """
+    构建统一审计项结构。
+
+    字段策略：
+    - 兼容接口输出字段尽量固定，便于前端直接渲染；
+    - 即使底层执行器日志字段缺失，也由这里补默认值；
+    - 所有数值字段都在这里做强制类型转换，减少上层分支。
+
+    参数说明：
+    - request_id / trace_id:
+      追踪请求与链路的核心字段。
+    - status:
+      succeeded/failed 等动作状态字符串。
+    - action:
+      动作对象（通常形如 {"name": "...", "params": {...}}）。
+    - attempts / timeout_ms / max_retries:
+      执行策略元信息。
+    - duration_ms:
+      动作耗时，单位毫秒。
+    - idempotency_key:
+      幂等键（如果调用方传了）。
+    - reason / error:
+      可选解释字段。
+    """
     return {
         "ts": _now_ts(),
         "request_id": request_id,
@@ -47,12 +89,50 @@ def _build_audit_item(
 
 
 def _executor():
+    """
+    获取决策执行器实例（兼容读取路径）。
+
+    读取链路：
+    server_mod.controller -> decision -> executor
+
+    返回：
+    - executor 实例
+    - 或 None（当 controller/decision/executor 任一缺失）
+
+    设计说明：
+    - compat 层依赖 server 暴露的兼容引用；
+    - 这里不抛异常，统一由调用方处理“不可用”分支。
+    """
     ctrl = getattr(server_mod, "controller", None)
     return getattr(getattr(ctrl, "decision", None), "executor", None)
 
 
 @router.post("/api/decision/execute", summary="兼容决策执行接口")
 async def decision_execute(payload: dict[str, Any] = Body(default={})):
+    """
+    兼容决策执行接口。
+
+    支持两种输入模式：
+    1) 单动作：
+       {
+         "name": "...",
+         "params": {...},
+         "request_id": "...",
+         "trace_id": "...",
+         ...
+       }
+    2) 批量动作：
+       {
+         "actions": [{"name":"...","params":{...}}, ...],
+         "request_id": "...",
+         ...
+       }
+
+    行为目标：
+    - 尽量保持旧调用方可用；
+    - 对坏输入给出结构化错误，不抛未捕获异常；
+    - 尝试记录 _record_action，但不让记录失败影响主流程。
+    """
     request_id = str(payload.get("request_id") or "")
     trace_id = str(payload.get("trace_id") or request_id or "")
     timeout_ms = int(payload.get("timeout_ms") or 1000)
@@ -73,11 +153,16 @@ async def decision_execute(payload: dict[str, Any] = Body(default={})):
             trace_id=trace_id or None,
         )
 
+    # -----------------------------------------------------
+    # 分支 A：批量动作执行
+    # -----------------------------------------------------
     if batch_actions is not None:
         results: list[dict[str, Any]] = []
         succeeded = 0
         failed = 0
+
         for item in batch_actions:
+            # 每个 item 必须是 dict
             if not isinstance(item, dict):
                 results.append(
                     {
@@ -101,6 +186,8 @@ async def decision_execute(payload: dict[str, Any] = Body(default={})):
                 continue
 
             action = {"name": name, "params": params}
+
+            # 审计/动作记录失败不影响执行主流程
             try:
                 _record_action(name, params)
             except Exception:
@@ -145,6 +232,9 @@ async def decision_execute(payload: dict[str, Any] = Body(default={})):
             "summary": {"total": len(batch_actions), "succeeded": succeeded, "failed": failed},
         }
 
+    # -----------------------------------------------------
+    # 分支 B：单动作执行
+    # -----------------------------------------------------
     if not single_name:
         return _err(
             "invalid_request",
@@ -193,6 +283,22 @@ async def decision_execute(payload: dict[str, Any] = Body(default={})):
 
 @router.get("/api/decision/audit", summary="兼容决策审计接口")
 async def decision_audit(request_id: str = "", limit: int = 20):
+    """
+    兼容决策审计读取接口。
+
+    参数：
+    - request_id:
+      可选过滤条件。非空时只返回匹配该 request_id 的日志。
+    - limit:
+      返回条数上限。最终会钳制在 [1, 200]。
+
+    返回：
+    - {"ok": True, "logs": [...]}
+
+    注意：
+    - 若 executor 不可用，返回空 logs；
+    - 若底层读取抛错，也回退为空 logs（兼容层“尽量不炸”）。
+    """
     exec_inst = _executor()
     if exec_inst is None:
         return {"ok": True, "logs": []}
@@ -231,6 +337,13 @@ async def decision_audit(request_id: str = "", limit: int = 20):
 
 @router.get("/api/decision/actions", summary="兼容决策动作列表接口")
 async def decision_actions():
+    """
+    兼容动作列表接口。
+
+    当前实现：
+    - 若 executor 不可用，返回结构化错误；
+    - 若可用，返回空 actions（占位，保持协议稳定）。
+    """
     exec_inst = _executor()
     if exec_inst is None:
         return _err("decision_actions_unavailable", "decision/actions unavailable")
@@ -239,6 +352,15 @@ async def decision_actions():
 
 @router.get("/api/decision/circuit", summary="兼容熔断状态接口")
 async def decision_circuit():
+    """
+    兼容熔断状态读取接口。
+
+    返回：
+    - {"ok": True, "circuit": {...}}
+
+    容错：
+    - executor.get_circuit_state() 抛错时，回退到默认关闭状态。
+    """
     exec_inst = _executor()
     if exec_inst is None:
         return _err("decision_circuit_unavailable", "decision circuit unavailable")
@@ -251,6 +373,21 @@ async def decision_circuit():
 
 @router.post("/api/styles/auto_tune", summary="兼容风格自动调优接口")
 async def auto_tune(payload: dict[str, Any] = Body(default={})):
+    """
+    兼容风格自动调优接口（简化实现）。
+
+    输入关键字段：
+    - style_id:
+      风格 ID（非法值会回退 natural_chat）。
+    - amplitude:
+      输入幅度（最终会做简单放大策略）。
+    - apply_backend:
+      是否把结果应用到后端 virtual 配置。
+
+    输出特点：
+    - history/final_config/evaluation 等字段保留历史形状；
+    - 主要目的是让旧前端“可继续展示”，不是完整调优算法。
+    """
     style_id = str(payload.get("style_id") or "natural_chat")
     if style_id not in {"natural_chat", "clear_bright", "warm_close", "radio_host"}:
         style_id = "natural_chat"
@@ -283,6 +420,14 @@ async def auto_tune(payload: dict[str, Any] = Body(default={})):
 
 @router.post("/api/styles/auto_tune_by_prompt", summary="兼容风格自动调优接口")
 async def auto_tune_by_prompt(payload: dict[str, Any] = Body(default={})):
+    """
+    兼容“按 prompt 自动调优”接口。
+
+    行为：
+    - 使用统一关键词解析器 parse_style_from_prompt；
+    - 输出 prompt 解析信息（含 reason/llm_trace）；
+    - 返回兼容结构（history/final_config/evaluation）。
+    """
     prompt = str(payload.get("prompt") or "")
     parsed = parse_style_from_prompt(prompt)
     parsed_style = str(parsed.get("style_id") or "natural_chat")
@@ -306,6 +451,19 @@ async def auto_tune_by_prompt(payload: dict[str, Any] = Body(default={})):
 
 @router.post("/api/hardware/mic_auto_tune", summary="兼容麦克风自动调优接口")
 async def mic_auto_tune(payload: dict[str, Any] = Body(default={})):
+    """
+    兼容麦克风自动调优接口（基于 server 暴露的测试能力）。
+
+    核心流程（简化版）：
+    1) 根据 payload 读取 style_id/loops/frames_per_block/max_steps；
+    2) 循环调用 _run_mic_test 获取 summary；
+    3) 当 avg_rms_db 偏低时逐步增加 gain_db；
+    4) 输出 history + tuning_profile + evaluation。
+
+    注意：
+    - 这是兼容层的轻量策略，不是主链路优化器；
+    - 重点是“返回结构可用 + 行为可预测”。
+    """
     style_id = str(payload.get("style_id") or "natural_chat")
     loops = int(payload.get("loops") or 1)
     frames_per_block = int(payload.get("frames_per_block") or 256)
@@ -341,6 +499,14 @@ async def mic_auto_tune(payload: dict[str, Any] = Body(default={})):
 
 @router.post("/api/hardware/mic_auto_tune_by_prompt", summary="兼容麦克风自动调优接口")
 async def mic_auto_tune_by_prompt(payload: dict[str, Any] = Body(default={})):
+    """
+    兼容“按 prompt 的麦克风自动调优”。
+
+    流程：
+    1) parse_style_from_prompt 解析 style_id；
+    2) 复用 mic_auto_tune 主逻辑；
+    3) 在返回中附加 prompt 解析信息。
+    """
     prompt = str(payload.get("prompt") or "")
     parsed = parse_style_from_prompt(prompt)
     style_id = str(parsed.get("style_id") or "natural_chat")
@@ -358,6 +524,13 @@ async def mic_auto_tune_by_prompt(payload: dict[str, Any] = Body(default={})):
 
 @router.post("/api/hardware/mic_auto_tune_from_wav", summary="兼容WAV麦克风自动调优接口")
 async def mic_auto_tune_from_wav(payload: dict[str, Any] = Body(default={})):
+    """
+    兼容“从 WAV 文件模拟麦克风自动调优”接口。
+
+    行为：
+    - 调用 server_mod._run_wav_mic_test 获取 summary；
+    - 返回兼容结构字段（history/tuning_profile/evaluation）。
+    """
     style_id = str(payload.get("style_id") or "natural_chat")
     run = server_mod._run_wav_mic_test(dict(payload))
     summary = run.get("summary") if isinstance(run, dict) and isinstance(run.get("summary"), dict) else {}
@@ -372,6 +545,14 @@ async def mic_auto_tune_from_wav(payload: dict[str, Any] = Body(default={})):
 
 @router.post("/api/hardware/mic_auto_tune_from_wav_by_prompt", summary="兼容WAV麦克风自动调优接口")
 async def mic_auto_tune_from_wav_by_prompt(payload: dict[str, Any] = Body(default={})):
+    """
+    兼容“按 prompt 的 WAV 麦克风自动调优”。
+
+    流程：
+    1) prompt -> style_id；
+    2) 复用 mic_auto_tune_from_wav；
+    3) 注入 prompt 解析信息。
+    """
     prompt = str(payload.get("prompt") or "")
     parsed = parse_style_from_prompt(prompt)
     style_id = str(parsed.get("style_id") or "natural_chat")
