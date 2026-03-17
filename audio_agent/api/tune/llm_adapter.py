@@ -502,20 +502,6 @@ def llm_step_agent_profile(
     request_api_key: str | None = None,
     llm_api_key: str | None = None,
 ) -> dict[str, Any]:
-    """
-    使用大模型为当前调音步骤生成下一步 profile 决策（工具调用式）。
-
-    设计目标：
-    1) 让 LLM 根据当前 profile + features + 最近 history 选择工具与参数；
-    2) 对 LLM 输出进行严格解析与参数清洗（工具名/参数合法性）；
-    3) 任何失败场景都可回退到 numeric_step_fn，保证流程连续性；
-    4) 通过详细日志记录“为什么失败 + 请求关键参数”，用于错误链路追踪；
-    5) 支持 API 风格与 URL 双回退：chat/completions <-> responses，且两个环境变量 URL 都会尝试。
-
-    返回约定：
-    - 成功走 LLM：`llm_used=True`，并返回 tool_name/tool_args/next_profile；
-    - 失败回退 numeric：`llm_used=False`，并携带 `error_code`。
-    """
     maybe_load_env_file()
     model_name = os.environ.get("LLM_MODEL", "gpt-4o-mini")
     api_key_resolved = (
@@ -615,35 +601,38 @@ def llm_step_agent_profile(
         seen.add(key)
         attempts.append(key)
 
-    # 先按当前 LLM_API_URL 推断风格作为第一尝试
-    primary_style = "responses" if "/responses" in api_url else "chat_completions"
-    _add_attempt(primary_style, api_url)
+    # 严格按 URL 特征确定优先风格，避免 chat URL 误用 responses body
+    api_url_lower = api_url.lower()
+    if "/chat/completions" in api_url_lower:
+        _add_attempt("chat_completions", api_url)
+    elif "/responses" in api_url_lower:
+        _add_attempt("responses", api_url)
+    else:
+        # 兜底 URL（如 /v1/messages）：优先 chat，再尝试 responses
+        _add_attempt("chat_completions", api_url)
+        _add_attempt("responses", api_url)
 
-    # 再尝试另一个环境变量 URL（固定按 responses 风格）
-    _add_attempt("responses", response_api_url)
-
-    # 最后尝试由两个 URL 自动推导出的补全路径（覆盖极端 URL 不规范场景）
-    if api_url:
-        base_from_api = re.sub(r"/chat/completions/?$", "", api_url)
-        base_from_api = re.sub(r"/responses/?$", "", base_from_api).rstrip("/")
-        if base_from_api:
-            _add_attempt("chat_completions", base_from_api + "/chat/completions")
-            _add_attempt("responses", base_from_api + "/responses")
-
+    # 显式 responses URL
     if response_api_url:
-        base_from_resp = re.sub(r"/chat/completions/?$", "", response_api_url)
-        base_from_resp = re.sub(r"/responses/?$", "", base_from_resp).rstrip("/")
-        if base_from_resp:
-            _add_attempt("chat_completions", base_from_resp + "/chat/completions")
-            _add_attempt("responses", base_from_resp + "/responses")
+        _add_attempt("responses", response_api_url)
+        # 如果用户把 chat/completions 填在这个变量里，也兼容
+        if "/chat/completions" in response_api_url.lower():
+            _add_attempt("chat_completions", response_api_url)
 
-    _log_debug(
-        "llm_step_agent_profile_request_plan attempts=%s",
-        attempts,
-    )
+    # 从两个 URL 推导标准端点（跨域/网关差异场景）
+    for raw_url in [api_url, response_api_url]:
+        if not raw_url:
+            continue
+        base = re.sub(r"/chat/completions/?$", "", raw_url, flags=re.IGNORECASE)
+        base = re.sub(r"/responses/?$", "", base, flags=re.IGNORECASE).rstrip("/")
+        if base:
+            _add_attempt("chat_completions", base + "/chat/completions")
+            _add_attempt("responses", base + "/responses")
+
+    _log_debug("llm_step_agent_profile_request_plan attempts=%s", attempts)
 
     response_text = ""
-    used_style = primary_style
+    used_style = "chat_completions"
     used_url = api_url
     last_http_error: urllib.error.HTTPError | None = None
     last_non_http_exc: Exception | None = None
@@ -901,6 +890,7 @@ def llm_step_agent_profile(
                 "elapsed_ms": _elapsed_ms(started),
                 "parse_reason": parse_reason,
                 "api_style": used_style,
+                "api_url_used": used_url,
                 "attempt_trace": attempt_trace,
             }
 
@@ -914,6 +904,7 @@ def llm_step_agent_profile(
             "elapsed_ms": _elapsed_ms(started),
             "parse_reason": parse_reason,
             "api_style": used_style,
+            "api_url_used": used_url,
             "attempt_trace": attempt_trace,
         }
         if has_invalid_arg:
