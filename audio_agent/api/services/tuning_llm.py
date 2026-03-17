@@ -604,12 +604,49 @@ def run_audio_tune(
 
         auto_judge = out.get("auto_judge") if isinstance(out, dict) else None
         if isinstance(auto_judge, dict) and auto_judge.get("enabled") and not auto_judge.get("ok"):
+            error_code = str(auto_judge.get("error_code") or "ab_judge_failed")
+            reason = str(auto_judge.get("reason") or "ab_judge_failed")
+            error_detail = str(auto_judge.get("error_detail") or "")
+            provider_error = str(auto_judge.get("provider_error") or "")
+            message = f"ab_judge_failed: reason={reason}"
+            if error_detail:
+                message += f" | detail={error_detail}"
+            if provider_error:
+                message += f" | provider_error={provider_error}"
+
             _log_error(
-                "auto_judge_failed error_code=%s reason=%s error_detail=%s provider_error=%s",
-                auto_judge.get("error_code"),
-                auto_judge.get("reason"),
-                auto_judge.get("error_detail"),
-                auto_judge.get("provider_error"),
+                "auto_judge_failed_raised error_code=%s reason=%s error_detail=%s provider_error=%s",
+                error_code,
+                reason,
+                error_detail,
+                provider_error,
+            )
+
+            _trace_emit(
+                request_id=request_id,
+                trace_id=trace_id,
+                root_span=root_span,
+                span=root_span,
+                stage="summary",
+                status="error",
+                kind="summary",
+                fields={
+                    "error_code": error_code,
+                    "reason": reason,
+                },
+                io={
+                    "out": {
+                        "ok": False,
+                        "error_code": error_code,
+                    }
+                },
+            )
+
+            return _build_error_out(
+                request_id=request_id,
+                trace_id=trace_id,
+                code=error_code,
+                message=message,
             )
 
         _trace_emit(
@@ -629,9 +666,6 @@ def run_audio_tune(
                     "best_step": out.get("best_step"),
                     "best_score": out.get("best_score"),
                     "stop_reason": out.get("stop_reason"),
-                    "auto_judge_error_code": (
-                        auto_judge.get("error_code") if isinstance(auto_judge, dict) else None
-                    ),
                     "total_elapsed_ms": round(float(total_elapsed), 2),
                 }
             },
