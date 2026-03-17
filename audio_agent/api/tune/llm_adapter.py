@@ -418,6 +418,43 @@ def _post_json_with_retry(
             raise
 
 
+def _build_prompt_fallback_result(
+    prompt: str,
+    fallback_fn: Callable[[str], dict[str, Any]],
+    reason: str,
+    model_name: str,
+    api_url: str,
+    attempted: bool,
+    source: str,
+    trace_reason: str,
+    started: float | None = None,
+    error: Exception | None = None,
+) -> dict[str, Any]:
+    out = dict(fallback_fn(prompt))
+    out["reason"] = reason
+    trace = {
+        "attempted": attempted,
+        "source": source,
+        "reason": trace_reason,
+        "elapsed_ms": _elapsed_ms(started) if started is not None else 0.0,
+        "model": model_name,
+        "api_url": api_url,
+    }
+    if error is not None:
+        trace["error"] = str(error)
+    out["llm_trace"] = [trace]
+    return out
+
+
+def _resolve_prompt_style_id(
+    parsed: dict[str, Any], style_target_center_db: dict[str, float] | None
+) -> str:
+    style_id = str(parsed.get("style_id") or parsed.get("parsed_style_id") or "natural_chat")
+    if style_target_center_db and style_id not in style_target_center_db:
+        return "natural_chat"
+    return style_id
+
+
 def llm_parse_prompt(
     prompt: str,
     style_target_center_db: dict[str, float] | None = None,
@@ -432,10 +469,16 @@ def llm_parse_prompt(
     api_url = os.environ.get("LLM_API_URL", "https://api.openai.com/v1/chat/completions")
 
     if not api_key or not str(prompt or "").strip():
-        out = dict(fallback_fn(prompt))
-        out["reason"] = "missing_api_key_or_empty_prompt"
-        out["llm_trace"] = [{"attempted": False, "source": "keyword_fallback", "reason": "missing_api_key_or_empty_prompt", "elapsed_ms": 0.0, "model": model_name, "api_url": api_url}]
-        return out
+        return _build_prompt_fallback_result(
+            prompt=prompt,
+            fallback_fn=fallback_fn,
+            reason="missing_api_key_or_empty_prompt",
+            model_name=model_name,
+            api_url=api_url,
+            attempted=False,
+            source="keyword_fallback",
+            trace_reason="missing_api_key_or_empty_prompt",
+        )
 
     system_msg = (
         "Map prompt to one style_id from: natural_chat, clear_bright, warm_close, radio_host. "
@@ -464,9 +507,7 @@ def llm_parse_prompt(
             raw = resp.read().decode("utf-8", errors="replace")
         content = extract_llm_message_content(raw)
         parsed = parse_llm_json_object(content)
-        style_id = str(parsed.get("style_id") or parsed.get("parsed_style_id") or "natural_chat")
-        if style_target_center_db and style_id not in style_target_center_db:
-            style_id = "natural_chat"
+        style_id = _resolve_prompt_style_id(parsed, style_target_center_db)
         return {
             "style_id": style_id,
             "confidence": float(parsed.get("confidence") or 0.0),
@@ -476,15 +517,129 @@ def llm_parse_prompt(
             "llm_trace": [{"attempted": True, "source": "llm", "reason": "llm_success", "elapsed_ms": _elapsed_ms(started), "model": model_name, "api_url": api_url}],
         }
     except urllib.error.HTTPError as exc:
-        out = dict(fallback_fn(prompt))
-        out["reason"] = "llm_http_error_fallback"
-        out["llm_trace"] = [{"attempted": True, "source": "keyword_fallback", "reason": "llm_http_error", "elapsed_ms": _elapsed_ms(started), "model": model_name, "api_url": api_url, "error": str(exc)}]
-        return out
+        return _build_prompt_fallback_result(
+            prompt=prompt,
+            fallback_fn=fallback_fn,
+            reason="llm_http_error_fallback",
+            model_name=model_name,
+            api_url=api_url,
+            attempted=True,
+            source="keyword_fallback",
+            trace_reason="llm_http_error",
+            started=started,
+            error=exc,
+        )
     except Exception as exc:
-        out = dict(fallback_fn(prompt))
-        out["reason"] = "llm_exception_fallback"
-        out["llm_trace"] = [{"attempted": True, "source": "keyword_fallback", "reason": "llm_exception", "elapsed_ms": _elapsed_ms(started), "model": model_name, "api_url": api_url, "error": str(exc)}]
-        return out
+        return _build_prompt_fallback_result(
+            prompt=prompt,
+            fallback_fn=fallback_fn,
+            reason="llm_exception_fallback",
+            model_name=model_name,
+            api_url=api_url,
+            attempted=True,
+            source="keyword_fallback",
+            trace_reason="llm_exception",
+            started=started,
+            error=exc,
+        )
+
+
+def _resolve_llm_step_config(
+    *,
+    api_key_override: str | None,
+    api_key: str | None,
+    request_api_key: str | None,
+    llm_api_key: str | None,
+) -> dict[str, Any]:
+    return {
+        "model_name": os.environ.get("LLM_MODEL", "gpt-4o-mini"),
+        "api_key_resolved": (
+            str(api_key_override or "").strip()
+            or str(api_key or "").strip()
+            or str(request_api_key or "").strip()
+            or str(llm_api_key or "").strip()
+            or os.environ.get("OPENAI_API_KEY")
+            or os.environ.get("LLM_API_KEY")
+        ),
+        "api_url": os.environ.get(
+            "LLM_API_URL", "https://api.openai.com/v1/chat/completions"
+        ).strip(),
+        "response_api_url": os.environ.get("LLM_API_Response", "").strip(),
+        "timeout": int(os.environ.get("LLM_TIMEOUT", "120")),
+        "temperature": float(os.environ.get("LLM_TEMPERATURE", "0.2")),
+        "max_tokens": int(os.environ.get("LLM_MAX_TOKENS", "10240")),
+        "max_retries": int(os.environ.get("LLM_MAX_RETRIES", "3")),
+        "backoff_base": float(os.environ.get("LLM_RETRY_BACKOFF_BASE", "0.8")),
+        "max_backoff": float(os.environ.get("LLM_RETRY_MAX_BACKOFF", "10.0")),
+    }
+
+
+def _build_llm_attempt_plan(api_url: str, response_api_url: str) -> list[tuple[str, str]]:
+    attempts: list[tuple[str, str]] = []
+    seen: set[tuple[str, str]] = set()
+
+    def _add_attempt(style: str, url: str) -> None:
+        u = str(url or "").strip()
+        if not u:
+            return
+        key = (style, u)
+        if key in seen:
+            return
+        seen.add(key)
+        attempts.append(key)
+
+    api_url_lower = api_url.lower()
+    if "/chat/completions" in api_url_lower:
+        _add_attempt("chat_completions", api_url)
+    elif "/responses" in api_url_lower:
+        _add_attempt("responses", api_url)
+    else:
+        _add_attempt("chat_completions", api_url)
+        _add_attempt("responses", api_url)
+
+    if response_api_url:
+        _add_attempt("responses", response_api_url)
+        if "/chat/completions" in response_api_url.lower():
+            _add_attempt("chat_completions", response_api_url)
+
+    for raw_url in [api_url, response_api_url]:
+        if not raw_url:
+            continue
+        base = re.sub(r"/chat/completions/?$", "", raw_url, flags=re.IGNORECASE)
+        base = re.sub(r"/responses/?$", "", base, flags=re.IGNORECASE).rstrip("/")
+        if base:
+            _add_attempt("chat_completions", base + "/chat/completions")
+            _add_attempt("responses", base + "/responses")
+
+    return attempts
+
+
+def _build_llm_step_user_content(
+    *,
+    style_id: str,
+    target_center_db: float,
+    features: dict[str, Any],
+    profile: dict[str, float],
+    history: list[dict[str, Any]],
+    agent_tools: dict[str, dict[str, Any]],
+) -> str:
+    history_tail = history[-3:] if len(history) > 3 else history
+    tools_desc = "\n".join(
+        (
+            f'- {name}: {info.get("description", "")}  参数: '
+            f'{json.dumps(info.get("params", {}), ensure_ascii=False)}'
+        )
+        for name, info in (agent_tools or {}).items()
+    )
+    return (
+        f"目标风格: {style_id}\n"
+        f"目标响度: {target_center_db} dBFS\n"
+        f"当前音频特征: {json.dumps(features, ensure_ascii=False)}\n"
+        f"当前 profile: {json.dumps(profile, ensure_ascii=False)}\n"
+        f"历史记录: {json.dumps(history_tail, ensure_ascii=False)}\n"
+        f"可用工具:\n{tools_desc}\n"
+        '输出 JSON: {"thought":"...","tool":"...","args":{...}}'
+    )
 
 
 def llm_step_agent_profile(
@@ -503,41 +658,28 @@ def llm_step_agent_profile(
     llm_api_key: str | None = None,
 ) -> dict[str, Any]:
     maybe_load_env_file()
-    model_name = os.environ.get("LLM_MODEL", "gpt-4o-mini")
-    api_key_resolved = (
-        str(api_key_override or "").strip()
-        or str(api_key or "").strip()
-        or str(request_api_key or "").strip()
-        or str(llm_api_key or "").strip()
-        or os.environ.get("OPENAI_API_KEY")
-        or os.environ.get("LLM_API_KEY")
+    cfg = _resolve_llm_step_config(
+        api_key_override=api_key_override,
+        api_key=api_key,
+        request_api_key=request_api_key,
+        llm_api_key=llm_api_key,
     )
-    api_url = os.environ.get(
-        "LLM_API_URL", "https://api.openai.com/v1/chat/completions"
-    ).strip()
-    response_api_url = os.environ.get("LLM_API_Response", "").strip()
-    timeout = int(os.environ.get("LLM_TIMEOUT", "120"))
-    temperature = float(os.environ.get("LLM_TEMPERATURE", "0.2"))
-    max_tokens = int(os.environ.get("LLM_MAX_TOKENS", "10240"))
-    max_retries = int(os.environ.get("LLM_MAX_RETRIES", "3"))
-    backoff_base = float(os.environ.get("LLM_RETRY_BACKOFF_BASE", "0.8"))
-    max_backoff = float(os.environ.get("LLM_RETRY_MAX_BACKOFF", "10.0"))
 
     history_tail = history[-3:] if len(history) > 3 else history
     tools_count = len(agent_tools or {})
-    has_api_key = bool(str(api_key_resolved or "").strip())
+    has_api_key = bool(str(cfg["api_key_resolved"] or "").strip())
 
     _log_info(
         "llm_step_agent_profile_start model=%s api_url=%s response_api_url=%s timeout=%s temperature=%s max_tokens=%s max_retries=%s backoff_base=%.2f max_backoff=%.2f style_id=%s target_center_db=%s tools_count=%s history_len=%s history_tail_len=%s features_keys=%s profile_keys=%s has_api_key=%s",
-        model_name,
-        api_url,
-        response_api_url,
-        timeout,
-        temperature,
-        max_tokens,
-        max_retries,
-        backoff_base,
-        max_backoff,
+        cfg["model_name"],
+        cfg["api_url"],
+        cfg["response_api_url"],
+        cfg["timeout"],
+        cfg["temperature"],
+        cfg["max_tokens"],
+        cfg["max_retries"],
+        cfg["backoff_base"],
+        cfg["max_backoff"],
         str(style_id),
         float(target_center_db),
         tools_count,
@@ -548,7 +690,7 @@ def llm_step_agent_profile(
         has_api_key,
     )
 
-    if not api_key_resolved:
+    if not cfg["api_key_resolved"]:
         _log_warning(
             "llm_step_agent_profile_missing_api_key fallback=numeric error_code=llm_missing_api_key"
         )
@@ -563,95 +705,46 @@ def llm_step_agent_profile(
             attempt_trace=[],
         )
 
-    tools_desc = "\n".join(
-        (
-            f'- {name}: {info.get("description", "")}  参数: '
-            f'{json.dumps(info.get("params", {}), ensure_ascii=False)}'
-        )
-        for name, info in (agent_tools or {}).items()
-    )
-
-    user_content = (
-        f"目标风格: {style_id}\n"
-        f"目标响度: {target_center_db} dBFS\n"
-        f"当前音频特征: {json.dumps(features, ensure_ascii=False)}\n"
-        f"当前 profile: {json.dumps(profile, ensure_ascii=False)}\n"
-        f"历史记录: {json.dumps(history_tail, ensure_ascii=False)}\n"
-        f"可用工具:\n{tools_desc}\n"
-        '输出 JSON: {"thought":"...","tool":"...","args":{...}}'
+    user_content = _build_llm_step_user_content(
+        style_id=style_id,
+        target_center_db=target_center_db,
+        features=features,
+        profile=profile,
+        history=history,
+        agent_tools=agent_tools,
     )
 
     headers = {
         "Content-Type": "application/json",
-        "Authorization": f"Bearer {api_key_resolved}",
+        "Authorization": f"Bearer {cfg['api_key_resolved']}",
     }
     started = time.perf_counter()
-
-    attempts: list[tuple[str, str]] = []
-    seen: set[tuple[str, str]] = set()
-    attempt_trace: list[dict[str, Any]] = []
-
-    def _add_attempt(style: str, url: str) -> None:
-        u = str(url or "").strip()
-        if not u:
-            return
-        key = (style, u)
-        if key in seen:
-            return
-        seen.add(key)
-        attempts.append(key)
-
-    # 严格按 URL 特征确定优先风格，避免 chat URL 误用 responses body
-    api_url_lower = api_url.lower()
-    if "/chat/completions" in api_url_lower:
-        _add_attempt("chat_completions", api_url)
-    elif "/responses" in api_url_lower:
-        _add_attempt("responses", api_url)
-    else:
-        # 兜底 URL（如 /v1/messages）：优先 chat，再尝试 responses
-        _add_attempt("chat_completions", api_url)
-        _add_attempt("responses", api_url)
-
-    # 显式 responses URL
-    if response_api_url:
-        _add_attempt("responses", response_api_url)
-        # 如果用户把 chat/completions 填在这个变量里，也兼容
-        if "/chat/completions" in response_api_url.lower():
-            _add_attempt("chat_completions", response_api_url)
-
-    # 从两个 URL 推导标准端点（跨域/网关差异场景）
-    for raw_url in [api_url, response_api_url]:
-        if not raw_url:
-            continue
-        base = re.sub(r"/chat/completions/?$", "", raw_url, flags=re.IGNORECASE)
-        base = re.sub(r"/responses/?$", "", base, flags=re.IGNORECASE).rstrip("/")
-        if base:
-            _add_attempt("chat_completions", base + "/chat/completions")
-            _add_attempt("responses", base + "/responses")
+    attempts = _build_llm_attempt_plan(cfg["api_url"], cfg["response_api_url"])
 
     _log_debug("llm_step_agent_profile_request_plan attempts=%s", attempts)
 
     response_text = ""
     used_style = "chat_completions"
-    used_url = api_url
+    used_url = cfg["api_url"]
     last_http_error: urllib.error.HTTPError | None = None
     last_non_http_exc: Exception | None = None
+    attempt_trace: list[dict[str, Any]] = []
 
     for idx, (style, url) in enumerate(attempts, start=1):
         attempt_id = f"{idx}/{len(attempts)}:{style}"
         body = (
             _build_responses_body(
-                model_name=model_name,
+                model_name=cfg["model_name"],
                 user_content=user_content,
-                temperature=temperature,
-                max_output_tokens=max_tokens,
+                temperature=cfg["temperature"],
+                max_output_tokens=cfg["max_tokens"],
             )
             if style == "responses"
             else _build_chat_completions_body(
-                model_name=model_name,
+                model_name=cfg["model_name"],
                 user_content=user_content,
-                temperature=temperature,
-                max_tokens=max_tokens,
+                temperature=cfg["temperature"],
+                max_tokens=cfg["max_tokens"],
             )
         )
 
@@ -676,10 +769,10 @@ def llm_step_agent_profile(
                 api_url=url,
                 body=body,
                 headers=headers,
-                timeout=timeout,
-                max_retries=max_retries,
-                backoff_base=backoff_base,
-                max_backoff=max_backoff,
+                timeout=cfg["timeout"],
+                max_retries=cfg["max_retries"],
+                backoff_base=cfg["backoff_base"],
+                max_backoff=cfg["max_backoff"],
             )
             used_style = style
             used_url = url
