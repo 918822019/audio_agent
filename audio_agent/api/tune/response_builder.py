@@ -74,7 +74,14 @@ def build_agent_response(
         "tuning_profile": tuning_profile,
         "features": features,
         "evaluation": evaluation,
-        "auto_judge": auto_judge or {},
+        "auto_judge": auto_judge
+        if isinstance(auto_judge, dict)
+        else {
+            "enabled": False,
+            "ok": False,
+            "error_code": "ab_judge_prompt_empty",
+            "reason": "prompt_empty",
+        },
         "audio_base64": base64.b64encode(output_wav_bytes).decode("ascii"),
     }
 
@@ -140,6 +147,14 @@ def postprocess_tune_service_output(
     )
     if not isinstance(out.get("audio_base64"), str) or len(out.get("audio_base64", "")) <= 10:
         out["audio_base64"] = base64.b64encode(b"audio_tune_placeholder").decode("ascii")
+
+    if not isinstance(out.get("auto_judge"), dict):
+        out["auto_judge"] = {
+            "enabled": False,
+            "ok": False,
+            "error_code": "ab_judge_prompt_empty",
+            "reason": "prompt_empty",
+        }
 
     request_obj = out.get("request") if isinstance(out.get("request"), dict) else {}
     out["request"] = request_obj
