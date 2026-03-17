@@ -1,22 +1,54 @@
 from __future__ import annotations
 
-# typing: 用于类型标注，便于静态检查与阅读理解
+from dataclasses import dataclass, field
 from typing import Any, Callable
 import logging
 import numpy as np
 import time
 
 
-# 模块级日志器，供调试或上层接入日志系统时使用
 logger = logging.getLogger(__name__)
 
 
+@dataclass
+class BestState:
+    score: float = float("inf")
+    step: int = 0
+    profile: dict[str, float] = field(default_factory=dict)
+    features: dict[str, Any] | None = None
+    evaluation: dict[str, Any] | None = None
+    applied: np.ndarray | None = None
+
+
+@dataclass
+class CounterState:
+    no_improve_count: int = 0
+    good_small_fluct_count: int = 0
+    llm_invalid_count: int = 0
+    forced_numeric_count: int = 0
+    llm_cooldown_left: int = 0
+
+
+@dataclass
+class RuntimeState:
+    steps: int
+    step_min_ms: int
+    profile: dict[str, float]
+    history: list[dict[str, Any]]
+    actions: list[dict[str, Any]]
+    domain_events: list[dict[str, Any]]
+    applied: np.ndarray
+    final_features: dict[str, Any]
+    final_evaluation: dict[str, Any]
+    started_at: float
+    llm_enabled: bool
+    best: BestState
+    counters: CounterState
+    llm_invalid_error_codes: set[str]
+    stop_reason: str = "max_steps_reached"
+
+
 def _to_float(value: Any) -> float | None:
-    """
-    尝试将任意值安全转换为 float。
-    - 转换失败返回 None
-    - 非有限值（NaN/Inf）返回 None
-    """
     try:
         v = float(value)
     except Exception:
@@ -32,63 +64,37 @@ def _compute_combined_score(
     evaluation: dict[str, Any],
     target_center: float,
 ) -> float:
-    """
-    计算综合评分（越小越好）。
-    评分由三部分加权组成：
-    1) loudness_term：与目标响度中心的偏差（绝对值）
-    2) dynamic_term：动态范围超过阈值时的惩罚
-    3) peak_term：峰值过高（接近/超过 -1dB）时的惩罚
-
-    该分数用于“最佳步”比较、早停辅助判断与回滚决策。
-    """
-    # 各项权重：可通过实验调节
     w_loudness = 1.0
     w_dynamic = 0.4
     w_peak = 8.0
 
-    # 从特征中读取核心指标
     rms_db = _to_float(features.get("avg_rms_db"))
     peak_db = _to_float(features.get("peak_db"))
     dynamic_span_db = _to_float(features.get("dynamic_span_db"))
 
-    # 优先使用 evaluate_step_fn 输出的 error_db
     error_db = _to_float(evaluation.get("error_db"))
     if error_db is None:
-        # 若缺失，尝试由 target_center - rms_db 推导
         if rms_db is not None:
             error_db = float(target_center) - rms_db
         else:
-            # 连 rms 也不可用时给一个较大默认误差，避免误判为好结果
             error_db = 60.0
 
-    # 响度项：误差绝对值
     loudness_term = abs(float(error_db))
 
-    # 动态项：仅在动态范围超过 18dB 时惩罚
     dynamic_term = 0.0
     if dynamic_span_db is not None and dynamic_span_db > 18.0:
         dynamic_term = dynamic_span_db - 18.0
 
-    # 峰值项：仅在峰值高于 -1dB 时惩罚（越高惩罚越大）
     peak_term = 0.0
     if peak_db is not None and peak_db > -1.0:
         peak_term = peak_db + 1.0
 
-    # 加权求和，得到最终综合分
     score = w_loudness * loudness_term + w_dynamic * dynamic_term + w_peak * peak_term
     return float(score)
 
 
 def _relative_improve(prev_best: float, current: float) -> float:
-    """
-    计算相对改进率：
-      (prev_best - current) / max(abs(prev_best), 1e-9)
-    - 结果 > 0：有改进
-    - 结果 ≈ 0：变化很小
-    - 结果 < 0：退化
-    """
     if not np.isfinite(prev_best):
-        # 若历史 best 无效，视作首次改进
         return 1.0
     denom = max(abs(prev_best), 1e-9)
     return (prev_best - current) / denom
@@ -103,13 +109,6 @@ def _profile_changed_significantly(
     eps_threshold_db: float = 0.05,
     eps_eq_db: float = 0.03,
 ) -> bool:
-    """
-    判断 profile 是否“有显著变化”。
-    通过多个关键参数的绝对差值与阈值比较，任一超阈值即认为变化显著。
-    用于避免无意义小抖动导致的无穷迭代。
-    """
-
-    # 安全取浮点：字段缺失或异常时回退默认值
     def _f(d: dict[str, Any], k: str, default: float) -> float:
         try:
             return float(d.get(k, default))
@@ -160,11 +159,6 @@ def _call_numeric_step_compat(
     target_center: float,
     history: list[dict[str, Any]],
 ) -> dict[str, float]:
-    """
-    兼容调用 numeric_step_fn：
-    - 优先尝试带 history 的新签名
-    - 若函数不支持 history 参数，则回退旧签名
-    """
     try:
         return numeric_step_fn(profile, features, target_center, history=history)
     except TypeError as e:
@@ -175,11 +169,6 @@ def _call_numeric_step_compat(
 
 
 def _ensure_thought(thought: Any, *, llm_used: bool, llm_tool_name: str) -> str:
-    """
-    规范化 thought（步骤说明/推理文案）：
-    - 有内容则直接使用
-    - 为空时根据是否使用 LLM 生成兜底文本
-    """
     t = ""
     if thought is not None:
         t = str(thought).strip()
@@ -191,11 +180,6 @@ def _ensure_thought(thought: Any, *, llm_used: bool, llm_tool_name: str) -> str:
 
 
 def _compute_step_elapsed_ms(step_started_at: float, step_min_ms: int) -> float:
-    """
-    计算单步耗时（毫秒）并强制满足最小时长：
-    - 若执行过快且配置了 step_min_ms，则 sleep 补足
-    - 返回值四舍五入到 2 位小数
-    """
     step_elapsed_ms = (time.perf_counter() - step_started_at) * 1000.0
     if step_min_ms > 0 and step_elapsed_ms < step_min_ms:
         time.sleep((step_min_ms - step_elapsed_ms) / 1000.0)
@@ -218,10 +202,6 @@ def _collect_upload_tune_step_event(
     include_llm_used: bool = False,
     include_error_code: bool = False,
 ) -> None:
-    """
-    组装并写入单步事件（upload_tune_step）到事件列表。
-    通过 include_* 控制是否输出可选字段，避免事件 schema 过度膨胀。
-    """
     payload: dict[str, Any] = {
         "step": step,
         "action": action,
@@ -254,13 +234,6 @@ def _finalize_step_and_collect_event(
     include_llm_used: bool = False,
     include_error_code: bool = False,
 ) -> float:
-    """
-    完成单步收尾：
-    1) 计算并记录耗时
-    2) 回填 history 的 thought/llm_used/step_elapsed_ms
-    3) 发送 upload_tune_step 事件
-    返回本步耗时（毫秒）
-    """
     step_elapsed_ms = _compute_step_elapsed_ms(step_started_at, step_min_ms)
     history[-1]["step_elapsed_ms"] = step_elapsed_ms
     history[-1]["thought"] = thought
@@ -302,12 +275,6 @@ def _stop_iteration(
     include_error_code: bool = False,
     extra_action_fields: dict[str, Any] | None = None,
 ) -> str:
-    """
-    统一停止流程：
-    - 追加停止 action
-    - 完成当前 step 收尾与事件发送
-    - 返回 stop reason（供外层赋值）
-    """
     action_item: dict[str, Any] = {
         "step": step,
         "action": action_name,
@@ -341,10 +308,6 @@ def _early_stop_decision(
     good_small_fluct_count: int,
     no_improve_count: int,
 ) -> tuple[str, str, str] | None:
-    """
-    早停策略决策：
-    返回 (action_name, stop_reason, thought) 或 None
-    """
     if evaluation.get("fit") == "good":
         if good_small_fluct_count >= 1:
             return (
@@ -380,7 +343,7 @@ def _init_runtime(
     default_profile_fn: Callable[[], dict[str, float]],
     extract_features_fn: Callable[[np.ndarray, int], dict[str, Any]],
     evaluate_step_fn: Callable[[dict[str, Any], float], dict[str, Any]],
-) -> dict[str, Any]:
+) -> RuntimeState:
     steps = max(1, min(12, int(max_steps)))
     step_min_ms = max(0, min(2000, int(min_step_ms)))
 
@@ -396,22 +359,16 @@ def _init_runtime(
 
     llm_enabled = bool(use_llm and str(request_api_key or "").strip())
 
-    best = {
-        "score": float("inf"),
-        "step": 0,
-        "profile": dict(profile),
-        "features": None,
-        "evaluation": None,
-        "applied": applied.copy(),
-    }
+    best = BestState(
+        score=float("inf"),
+        step=0,
+        profile=dict(profile),
+        features=None,
+        evaluation=None,
+        applied=applied.copy(),
+    )
 
-    counters = {
-        "no_improve_count": 0,
-        "good_small_fluct_count": 0,
-        "llm_invalid_count": 0,
-        "forced_numeric_count": 0,
-        "llm_cooldown_left": 0,
-    }
+    counters = CounterState()
 
     llm_invalid_error_codes = {
         "llm_invalid_tool_name",
@@ -431,23 +388,23 @@ def _init_runtime(
         }
     )
 
-    return {
-        "steps": steps,
-        "step_min_ms": step_min_ms,
-        "profile": profile,
-        "history": history,
-        "actions": actions,
-        "domain_events": domain_events,
-        "applied": applied,
-        "final_features": final_features,
-        "final_evaluation": final_evaluation,
-        "started_at": started_at,
-        "llm_enabled": llm_enabled,
-        "best": best,
-        "counters": counters,
-        "llm_invalid_error_codes": llm_invalid_error_codes,
-        "stop_reason": "max_steps_reached",
-    }
+    return RuntimeState(
+        steps=steps,
+        step_min_ms=step_min_ms,
+        profile=profile,
+        history=history,
+        actions=actions,
+        domain_events=domain_events,
+        applied=applied,
+        final_features=final_features,
+        final_evaluation=final_evaluation,
+        started_at=started_at,
+        llm_enabled=llm_enabled,
+        best=best,
+        counters=counters,
+        llm_invalid_error_codes=llm_invalid_error_codes,
+        stop_reason="max_steps_reached",
+    )
 
 
 def _evaluate_current_step(
@@ -477,31 +434,31 @@ def _update_best_and_counters(
     features: dict[str, Any],
     evaluation: dict[str, Any],
     combined_score: float,
-    best: dict[str, Any],
-    counters: dict[str, int],
+    best: BestState,
+    counters: CounterState,
 ) -> None:
-    prev_best = best["score"]
-    improved = combined_score < best["score"]
+    prev_best = best.score
+    improved = combined_score < best.score
     improve_ratio = _relative_improve(prev_best, combined_score)
 
     if improved:
-        best["score"] = combined_score
-        best["step"] = step
-        best["profile"] = dict(profile)
-        best["features"] = features
-        best["evaluation"] = evaluation
-        best["applied"] = applied.copy()
-        counters["no_improve_count"] = 0
+        best.score = combined_score
+        best.step = step
+        best.profile = dict(profile)
+        best.features = features
+        best.evaluation = evaluation
+        best.applied = applied.copy()
+        counters.no_improve_count = 0
     else:
-        counters["no_improve_count"] += 1
+        counters.no_improve_count += 1
 
     if evaluation.get("fit") == "good":
         if abs(improve_ratio) < 0.01:
-            counters["good_small_fluct_count"] += 1
+            counters.good_small_fluct_count += 1
         else:
-            counters["good_small_fluct_count"] = 0
+            counters.good_small_fluct_count = 0
     else:
-        counters["good_small_fluct_count"] = 0
+        counters.good_small_fluct_count = 0
 
 
 def _append_history(
@@ -539,8 +496,8 @@ def _stage_evaluate_and_track(
     target_center: float,
     profile: dict[str, float],
     history: list[dict[str, Any]],
-    best: dict[str, Any],
-    counters: dict[str, int],
+    best: BestState,
+    counters: CounterState,
     apply_profile_fn: Callable[[np.ndarray, dict[str, float]], np.ndarray],
     extract_features_fn: Callable[[np.ndarray, int], dict[str, Any]],
     evaluate_step_fn: Callable[[dict[str, Any], float], dict[str, Any]],
@@ -573,8 +530,8 @@ def _stage_evaluate_and_track(
         features=features,
         evaluation=evaluation,
         combined_score=combined_score,
-        best_score=best["score"],
-        best_step=best["step"],
+        best_score=best.score,
+        best_step=best.step,
     )
 
     return {
@@ -590,7 +547,7 @@ def _stage_try_early_stop(
     step: int,
     combined_score: float,
     evaluation: dict[str, Any],
-    counters: dict[str, int],
+    counters: CounterState,
     actions: list[dict[str, Any]],
     history: list[dict[str, Any]],
     step_started_at: float,
@@ -599,8 +556,8 @@ def _stage_try_early_stop(
 ) -> str | None:
     early_stop = _early_stop_decision(
         evaluation=evaluation,
-        good_small_fluct_count=counters["good_small_fluct_count"],
-        no_improve_count=counters["no_improve_count"],
+        good_small_fluct_count=counters.good_small_fluct_count,
+        no_improve_count=counters.no_improve_count,
     )
     if early_stop is None:
         return None
@@ -695,13 +652,12 @@ def _select_next_profile(
 
 def _stage_decide_next_profile(
     *,
-    step: int,
     style_id: str,
     target_center: float,
     request_api_key: str,
     llm_enabled: bool,
     llm_invalid_error_codes: set[str],
-    counters: dict[str, int],
+    counters: CounterState,
     profile: dict[str, float],
     features: dict[str, Any],
     evaluation: dict[str, Any],
@@ -711,7 +667,7 @@ def _stage_decide_next_profile(
 ) -> dict[str, Any]:
     selection = _select_next_profile(
         llm_enabled=llm_enabled,
-        llm_cooldown_left=counters["llm_cooldown_left"],
+        llm_cooldown_left=counters.llm_cooldown_left,
         profile=profile,
         features=features,
         target_center=target_center,
@@ -724,12 +680,12 @@ def _stage_decide_next_profile(
     )
 
     if selection["used_exception_fallback"]:
-        counters["llm_invalid_count"] += 1
-        if counters["llm_invalid_count"] >= 2:
-            counters["llm_cooldown_left"] = 2
+        counters.llm_invalid_count += 1
+        if counters.llm_invalid_count >= 2:
+            counters.llm_cooldown_left = 2
 
     if selection["cooldown_consumed"]:
-        counters["llm_cooldown_left"] -= 1
+        counters.llm_cooldown_left -= 1
 
     step_thought = _ensure_thought(
         selection["step_thought"],
@@ -742,11 +698,11 @@ def _stage_decide_next_profile(
 
     llm_error_code = selection["llm_error_code"]
     if llm_error_code in llm_invalid_error_codes:
-        counters["llm_invalid_count"] += 1
-        if counters["llm_invalid_count"] >= 2:
-            counters["llm_cooldown_left"] = 2
+        counters.llm_invalid_count += 1
+        if counters.llm_invalid_count >= 2:
+            counters.llm_cooldown_left = 2
     elif selection["step_llm_used"]:
-        counters["llm_invalid_count"] = 0
+        counters.llm_invalid_count = 0
 
     return selection
 
@@ -765,7 +721,7 @@ def _stage_apply_decision(
     history: list[dict[str, Any]],
     actions: list[dict[str, Any]],
     domain_events: list[dict[str, Any]],
-    counters: dict[str, int],
+    counters: CounterState,
     numeric_step_fn: Callable[..., dict[str, float]],
     selection: dict[str, Any],
 ) -> dict[str, Any]:
@@ -809,7 +765,7 @@ def _stage_apply_decision(
                 numeric_step_fn, profile, features, target_center, history
             )
             if _profile_changed_significantly(profile, forced_numeric):
-                counters["forced_numeric_count"] += 1
+                counters.forced_numeric_count += 1
                 actions.append(
                     {
                         "step": step,
@@ -906,79 +862,73 @@ def _stage_apply_decision(
     return {"profile": next_profile, "stop_reason": None, "stopped": False}
 
 
-def _finalize_run(
-    *,
-    profile: dict[str, float],
-    applied: np.ndarray,
-    final_features: dict[str, Any],
-    final_evaluation: dict[str, Any],
-    best: dict[str, Any],
-    history: list[dict[str, Any]],
-    actions: list[dict[str, Any]],
-    counters: dict[str, int],
-    stop_reason: str,
-    started_at: float,
-    steps: int,
-    step_min_ms: int,
-    domain_events: list[dict[str, Any]],
-) -> dict[str, Any]:
-    if best["step"] > 0 and best["step"] != len(history):
-        actions.append(
+def _finalize_run(runtime: RuntimeState) -> dict[str, Any]:
+    if runtime.best.step > 0 and runtime.best.step != len(runtime.history):
+        runtime.actions.append(
             {
-                "step": len(history),
+                "step": len(runtime.history),
                 "action": "rollback_to_best",
                 "reason": "best_checkpoint_selected",
-                "best_step": int(best["step"]),
+                "best_step": int(runtime.best.step),
                 "best_score": (
-                    round(float(best["score"]), 4) if np.isfinite(best["score"]) else None
+                    round(float(runtime.best.score), 4)
+                    if np.isfinite(runtime.best.score)
+                    else None
                 ),
             }
         )
-        profile = dict(best["profile"])
-        applied = best["applied"]
-        if best["features"] is not None:
-            final_features = best["features"]
-        if best["evaluation"] is not None:
-            final_evaluation = best["evaluation"]
+        runtime.profile = dict(runtime.best.profile)
+        if runtime.best.applied is not None:
+            runtime.applied = runtime.best.applied
+        if runtime.best.features is not None:
+            runtime.final_features = runtime.best.features
+        if runtime.best.evaluation is not None:
+            runtime.final_evaluation = runtime.best.evaluation
 
-    total_elapsed_ms = (time.perf_counter() - started_at) * 1000.0
-    domain_events.append(
+    total_elapsed_ms = (time.perf_counter() - runtime.started_at) * 1000.0
+    runtime.domain_events.append(
         {
             "event_type": "upload_tune_completed",
             "payload": {
-                "steps": len(history),
-                "fit": final_evaluation.get("fit") if final_evaluation else None,
+                "steps": len(runtime.history),
+                "fit": runtime.final_evaluation.get("fit")
+                if runtime.final_evaluation
+                else None,
                 "best_score": (
-                    round(float(best["score"]), 4) if np.isfinite(best["score"]) else None
+                    round(float(runtime.best.score), 4)
+                    if np.isfinite(runtime.best.score)
+                    else None
                 ),
-                "best_step": int(best["step"]),
-                "stop_reason": stop_reason,
+                "best_step": int(runtime.best.step),
+                "stop_reason": runtime.stop_reason,
                 "total_elapsed_ms": round(total_elapsed_ms, 2),
-                "llm_invalid_count": int(counters["llm_invalid_count"]),
-                "forced_numeric_count": int(counters["forced_numeric_count"]),
+                "llm_invalid_count": int(runtime.counters.llm_invalid_count),
+                "forced_numeric_count": int(runtime.counters.forced_numeric_count),
             },
         }
     )
 
     return {
-        "applied_audio": applied,
-        "profile": profile,
-        "history": history,
-        "actions": actions,
-        "final_features": final_features,
-        "final_evaluation": final_evaluation,
-        "best_score": float(best["score"]) if np.isfinite(best["score"]) else None,
-        "best_step": int(best["step"]),
-        "steps": steps,
-        "step_min_ms": step_min_ms,
-        "stop_reason": stop_reason,
+        "applied_audio": runtime.applied,
+        "profile": runtime.profile,
+        "history": runtime.history,
+        "actions": runtime.actions,
+        "final_features": runtime.final_features,
+        "final_evaluation": runtime.final_evaluation,
+        "best_score": float(runtime.best.score)
+        if np.isfinite(runtime.best.score)
+        else None,
+        "best_step": int(runtime.best.step),
+        "steps": runtime.steps,
+        "step_min_ms": runtime.step_min_ms,
+        "stop_reason": runtime.stop_reason,
         "total_elapsed_ms": total_elapsed_ms,
         "agent_debug": {
-            "llm_invalid_count": int(counters["llm_invalid_count"]),
-            "forced_numeric_count": int(counters["forced_numeric_count"]),
-            "llm_cooldown_left": int(max(0, counters["llm_cooldown_left"])),
+            "llm_invalid_count": int(runtime.counters.llm_invalid_count),
+            "forced_numeric_count": int(runtime.counters.forced_numeric_count),
+            "llm_cooldown_left": int(max(0, runtime.counters.llm_cooldown_left)),
         },
-        "domain_events": domain_events,
+        "domain_events": runtime.domain_events,
     }
 
 
@@ -1012,23 +962,7 @@ def run_agent_tuning_core(
         evaluate_step_fn=evaluate_step_fn,
     )
 
-    steps = runtime["steps"]
-    step_min_ms = runtime["step_min_ms"]
-    profile = runtime["profile"]
-    history = runtime["history"]
-    actions = runtime["actions"]
-    domain_events = runtime["domain_events"]
-    applied = runtime["applied"]
-    final_features = runtime["final_features"]
-    final_evaluation = runtime["final_evaluation"]
-    started_at = runtime["started_at"]
-    llm_enabled = runtime["llm_enabled"]
-    best = runtime["best"]
-    counters = runtime["counters"]
-    llm_invalid_error_codes = runtime["llm_invalid_error_codes"]
-    stop_reason = runtime["stop_reason"]
-
-    for step in range(1, steps + 1):
+    for step in range(1, runtime.steps + 1):
         step_started_at = time.perf_counter()
 
         step_state = _stage_evaluate_and_track(
@@ -1036,86 +970,71 @@ def run_agent_tuning_core(
             audio_data=audio_data,
             samplerate=samplerate,
             target_center=target_center,
-            profile=profile,
-            history=history,
-            best=best,
-            counters=counters,
+            profile=runtime.profile,
+            history=runtime.history,
+            best=runtime.best,
+            counters=runtime.counters,
             apply_profile_fn=apply_profile_fn,
             extract_features_fn=extract_features_fn,
             evaluate_step_fn=evaluate_step_fn,
         )
-        applied = step_state["applied"]
+        runtime.applied = step_state["applied"]
         features = step_state["features"]
         evaluation = step_state["evaluation"]
         combined_score = step_state["combined_score"]
-        final_features = features
-        final_evaluation = evaluation
+        runtime.final_features = features
+        runtime.final_evaluation = evaluation
 
         maybe_stop = _stage_try_early_stop(
             step=step,
             combined_score=combined_score,
             evaluation=evaluation,
-            counters=counters,
-            actions=actions,
-            history=history,
+            counters=runtime.counters,
+            actions=runtime.actions,
+            history=runtime.history,
             step_started_at=step_started_at,
-            step_min_ms=step_min_ms,
-            domain_events=domain_events,
+            step_min_ms=runtime.step_min_ms,
+            domain_events=runtime.domain_events,
         )
         if maybe_stop is not None:
-            stop_reason = maybe_stop
+            runtime.stop_reason = maybe_stop
             break
 
         selection = _stage_decide_next_profile(
-            step=step,
             style_id=style_id,
             target_center=target_center,
             request_api_key=request_api_key,
-            llm_enabled=llm_enabled,
-            llm_invalid_error_codes=llm_invalid_error_codes,
-            counters=counters,
-            profile=profile,
+            llm_enabled=runtime.llm_enabled,
+            llm_invalid_error_codes=runtime.llm_invalid_error_codes,
+            counters=runtime.counters,
+            profile=runtime.profile,
             features=features,
             evaluation=evaluation,
-            history=history,
+            history=runtime.history,
             numeric_step_fn=numeric_step_fn,
             llm_step_fn=llm_step_fn,
         )
 
         applied_decision = _stage_apply_decision(
             step=step,
-            llm_enabled=llm_enabled,
+            llm_enabled=runtime.llm_enabled,
             target_center=target_center,
-            profile=profile,
+            profile=runtime.profile,
             features=features,
             evaluation=evaluation,
             combined_score=combined_score,
             step_started_at=step_started_at,
-            step_min_ms=step_min_ms,
-            history=history,
-            actions=actions,
-            domain_events=domain_events,
-            counters=counters,
+            step_min_ms=runtime.step_min_ms,
+            history=runtime.history,
+            actions=runtime.actions,
+            domain_events=runtime.domain_events,
+            counters=runtime.counters,
             numeric_step_fn=numeric_step_fn,
             selection=selection,
         )
-        profile = applied_decision["profile"]
+        runtime.profile = applied_decision["profile"]
         if applied_decision["stopped"]:
-            stop_reason = applied_decision["stop_reason"]
+            runtime.stop_reason = applied_decision["stop_reason"]
             break
 
-    return _finalize_run(
-        profile=profile,
-        applied=applied,
-        final_features=final_features,
-        final_evaluation=final_evaluation,
-        best=best,
-        history=history,
-        actions=actions,
-        counters=counters,
-        stop_reason=stop_reason,
-        started_at=started_at,
-        steps=steps,
-        step_min_ms=step_min_ms,
-        domain_events=domain_events,
-    )
+    return _finalize_run(runtime)
