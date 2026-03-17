@@ -372,6 +372,253 @@ def _early_stop_decision(
     return None
 
 
+def _init_runtime(
+    *,
+    audio_data: np.ndarray,
+    samplerate: int,
+    target_center: float,
+    max_steps: int,
+    min_step_ms: int,
+    use_llm: bool,
+    request_api_key: str,
+    default_profile_fn: Callable[[], dict[str, float]],
+    extract_features_fn: Callable[[np.ndarray, int], dict[str, Any]],
+    evaluate_step_fn: Callable[[dict[str, Any], float], dict[str, Any]],
+) -> dict[str, Any]:
+    steps = max(1, min(12, int(max_steps)))
+    step_min_ms = max(0, min(2000, int(min_step_ms)))
+
+    profile = default_profile_fn()
+    history: list[dict[str, Any]] = []
+    actions: list[dict[str, Any]] = []
+    domain_events: list[dict[str, Any]] = []
+
+    applied = np.asarray(audio_data, dtype=np.float64)
+    final_features = extract_features_fn(applied, samplerate)
+    final_evaluation = evaluate_step_fn(final_features, target_center)
+    started_at = time.perf_counter()
+
+    llm_enabled = bool(use_llm and str(request_api_key or "").strip())
+
+    best = {
+        "score": float("inf"),
+        "step": 0,
+        "profile": dict(profile),
+        "features": None,
+        "evaluation": None,
+        "applied": applied.copy(),
+    }
+
+    counters = {
+        "no_improve_count": 0,
+        "good_small_fluct_count": 0,
+        "llm_invalid_count": 0,
+        "forced_numeric_count": 0,
+        "llm_cooldown_left": 0,
+    }
+
+    llm_invalid_error_codes = {
+        "llm_invalid_tool_name",
+        "llm_invalid_tool_args",
+        "llm_parse_failed",
+    }
+
+    domain_events.append(
+        {
+            "event_type": "upload_tune_started",
+            "payload": {
+                "mode": "agent",
+                "max_steps": steps,
+                "samplerate": int(samplerate),
+                "samples": int(np.asarray(audio_data).size),
+            },
+        }
+    )
+
+    return {
+        "steps": steps,
+        "step_min_ms": step_min_ms,
+        "profile": profile,
+        "history": history,
+        "actions": actions,
+        "domain_events": domain_events,
+        "applied": applied,
+        "final_features": final_features,
+        "final_evaluation": final_evaluation,
+        "started_at": started_at,
+        "llm_enabled": llm_enabled,
+        "best": best,
+        "counters": counters,
+        "llm_invalid_error_codes": llm_invalid_error_codes,
+        "stop_reason": "max_steps_reached",
+    }
+
+
+def _evaluate_current_step(
+    *,
+    audio_data: np.ndarray,
+    profile: dict[str, float],
+    samplerate: int,
+    target_center: float,
+    apply_profile_fn: Callable[[np.ndarray, dict[str, float]], np.ndarray],
+    extract_features_fn: Callable[[np.ndarray, int], dict[str, Any]],
+    evaluate_step_fn: Callable[[dict[str, Any], float], dict[str, Any]],
+) -> tuple[np.ndarray, dict[str, Any], dict[str, Any], float]:
+    applied = apply_profile_fn(audio_data, profile)
+    features = extract_features_fn(applied, samplerate)
+    evaluation = evaluate_step_fn(features, target_center)
+    combined_score = _compute_combined_score(
+        features=features, evaluation=evaluation, target_center=target_center
+    )
+    return applied, features, evaluation, combined_score
+
+
+def _update_best_and_counters(
+    *,
+    step: int,
+    profile: dict[str, float],
+    applied: np.ndarray,
+    features: dict[str, Any],
+    evaluation: dict[str, Any],
+    combined_score: float,
+    best: dict[str, Any],
+    counters: dict[str, int],
+) -> float:
+    prev_best = best["score"]
+    improved = combined_score < best["score"]
+    improve_ratio = _relative_improve(prev_best, combined_score)
+
+    if improved:
+        best["score"] = combined_score
+        best["step"] = step
+        best["profile"] = dict(profile)
+        best["features"] = features
+        best["evaluation"] = evaluation
+        best["applied"] = applied.copy()
+        counters["no_improve_count"] = 0
+    else:
+        counters["no_improve_count"] += 1
+
+    if evaluation.get("fit") == "good":
+        if abs(improve_ratio) < 0.01:
+            counters["good_small_fluct_count"] += 1
+        else:
+            counters["good_small_fluct_count"] = 0
+    else:
+        counters["good_small_fluct_count"] = 0
+
+    return improve_ratio
+
+
+def _append_history(
+    *,
+    history: list[dict[str, Any]],
+    step: int,
+    profile: dict[str, float],
+    features: dict[str, Any],
+    evaluation: dict[str, Any],
+    combined_score: float,
+    best_score: float,
+    best_step: int,
+) -> None:
+    history.append(
+        {
+            "step": step,
+            "profile": dict(profile),
+            "features": features,
+            "evaluation": evaluation,
+            "combined_score": round(float(combined_score), 4),
+            "thought": "",
+            "llm_used": False,
+            "step_elapsed_ms": 0.0,
+            "best_score_so_far": round(float(best_score), 4),
+            "best_step_so_far": int(best_step),
+        }
+    )
+
+
+def _select_next_profile(
+    *,
+    llm_enabled: bool,
+    llm_cooldown_left: int,
+    profile: dict[str, float],
+    features: dict[str, Any],
+    target_center: float,
+    style_id: str,
+    history: list[dict[str, Any]],
+    request_api_key: str,
+    evaluation: dict[str, Any],
+    numeric_step_fn: Callable[..., dict[str, float]],
+    llm_step_fn: Callable[..., dict[str, Any]],
+) -> dict[str, Any]:
+    step_llm_used = False
+    llm_tool_name = "numeric"
+    llm_tool_args: dict[str, Any] = {}
+    llm_error_code = None
+
+    if llm_enabled and llm_cooldown_left <= 0:
+        try:
+            llm_result = llm_step_fn(
+                profile=profile,
+                features=features,
+                target_center_db=target_center,
+                style_id=style_id,
+                history=history,
+                api_key_override=request_api_key,
+            )
+            next_profile = llm_result["next_profile"]
+            step_thought = llm_result.get("thought", "")
+            step_llm_used = bool(llm_result.get("llm_used", False))
+            llm_tool_name = llm_result.get("tool_name", "adjust_all")
+            llm_tool_args = llm_result.get("tool_args", {})
+            llm_error_code = llm_result.get("error_code")
+            used_exception_fallback = False
+        except Exception:
+            next_profile = _call_numeric_step_compat(
+                numeric_step_fn, profile, features, target_center, history
+            )
+            step_thought = (
+                f"LLM 调用异常，已回退数值公式调参：error_db={evaluation.get('error_db')}"
+            )
+            step_llm_used = False
+            llm_tool_name = "numeric_fallback_on_exception"
+            llm_tool_args = {}
+            llm_error_code = "llm_step_exception"
+            used_exception_fallback = True
+    else:
+        next_profile = _call_numeric_step_compat(
+            numeric_step_fn, profile, features, target_center, history
+        )
+        if llm_enabled and llm_cooldown_left > 0:
+            step_thought = f"LLM 冷却中，数值公式调参：error_db={evaluation.get('error_db')}"
+            cooldown_consumed = True
+        else:
+            step_thought = f"数值公式调参：error_db={evaluation.get('error_db')}"
+            cooldown_consumed = False
+
+        return {
+            "next_profile": next_profile,
+            "step_thought": step_thought,
+            "step_llm_used": False,
+            "llm_tool_name": "numeric",
+            "llm_tool_args": {},
+            "llm_error_code": None,
+            "used_exception_fallback": False,
+            "cooldown_consumed": cooldown_consumed,
+        }
+
+    return {
+        "next_profile": next_profile,
+        "step_thought": step_thought,
+        "step_llm_used": step_llm_used,
+        "llm_tool_name": llm_tool_name,
+        "llm_tool_args": llm_tool_args,
+        "llm_error_code": llm_error_code,
+        "used_exception_fallback": used_exception_fallback,
+        "cooldown_consumed": False,
+    }
+
+
 def run_agent_tuning_core(
     *,
     audio_data: np.ndarray,
@@ -396,127 +643,77 @@ def run_agent_tuning_core(
     - 记录 history、actions、domain_events
     - 结束时可回滚到历史最佳步，输出完整结果
     """
-    # 入参约束：最大步数上限 12，最小 1；单步最小时长限制在 0~2000ms
-    steps = max(1, min(12, int(max_steps)))
-    step_min_ms = max(0, min(2000, int(min_step_ms)))
-
-    # 初始化 profile 与容器
-    profile = default_profile_fn()
-    history: list[dict[str, Any]] = []
-    actions: list[dict[str, Any]] = []
-    domain_events: list[dict[str, Any]] = []
-
-    # 初始“应用后音频”：起点使用原音频（float64）
-    applied = np.asarray(audio_data, dtype=np.float64)
-    final_features = extract_features_fn(applied, samplerate)
-    final_evaluation = evaluate_step_fn(final_features, target_center)
-    started_at = time.perf_counter()
-
-    # 最优快照（用于回滚）
-    best_score = float("inf")
-    best_step = 0
-    best_profile = dict(profile)
-    best_features: dict[str, Any] | None = None
-    best_evaluation: dict[str, Any] | None = None
-    best_applied = applied.copy()
-
-    # 早停统计
-    no_improve_count = 0
-    good_small_fluct_count = 0
-    stop_reason = "max_steps_reached"
-
-    # LLM 稳定性控制：异常/无效次数与冷却机制
-    llm_invalid_count = 0
-    forced_numeric_count = 0
-    llm_cooldown_left = 0
-    llm_invalid_error_codes = {
-        "llm_invalid_tool_name",
-        "llm_invalid_tool_args",
-        "llm_parse_failed",
-    }
-
-    # 仅当 use_llm=True 且 api_key 非空时启用 LLM
-    llm_enabled = bool(use_llm and str(request_api_key or "").strip())
-    domain_events.append(
-        {
-            "event_type": "upload_tune_started",
-            "payload": {
-                "mode": "agent",
-                "max_steps": steps,
-                "samplerate": int(samplerate),
-                "samples": int(np.asarray(audio_data).size),
-            },
-        }
+    runtime = _init_runtime(
+        audio_data=audio_data,
+        samplerate=samplerate,
+        target_center=target_center,
+        max_steps=max_steps,
+        min_step_ms=min_step_ms,
+        use_llm=use_llm,
+        request_api_key=request_api_key,
+        default_profile_fn=default_profile_fn,
+        extract_features_fn=extract_features_fn,
+        evaluate_step_fn=evaluate_step_fn,
     )
 
-    # 主迭代
+    steps = runtime["steps"]
+    step_min_ms = runtime["step_min_ms"]
+    profile = runtime["profile"]
+    history = runtime["history"]
+    actions = runtime["actions"]
+    domain_events = runtime["domain_events"]
+    applied = runtime["applied"]
+    final_features = runtime["final_features"]
+    final_evaluation = runtime["final_evaluation"]
+    started_at = runtime["started_at"]
+    llm_enabled = runtime["llm_enabled"]
+    best = runtime["best"]
+    counters = runtime["counters"]
+    llm_invalid_error_codes = runtime["llm_invalid_error_codes"]
+    stop_reason = runtime["stop_reason"]
+
     for step in range(1, steps + 1):
         step_started_at = time.perf_counter()
 
-        # 1) 执行当前 profile 并评估
-        applied = apply_profile_fn(audio_data, profile)
-        features = extract_features_fn(applied, samplerate)
-        evaluation = evaluate_step_fn(features, target_center)
+        applied, features, evaluation, combined_score = _evaluate_current_step(
+            audio_data=audio_data,
+            profile=profile,
+            samplerate=samplerate,
+            target_center=target_center,
+            apply_profile_fn=apply_profile_fn,
+            extract_features_fn=extract_features_fn,
+            evaluate_step_fn=evaluate_step_fn,
+        )
 
-        combined_score = _compute_combined_score(
+        _update_best_and_counters(
+            step=step,
+            profile=profile,
+            applied=applied,
             features=features,
             evaluation=evaluation,
-            target_center=target_center,
+            combined_score=combined_score,
+            best=best,
+            counters=counters,
         )
 
-        step_thought = ""
-        step_llm_used = False
-
-        # 2) 更新最优解与改进统计
-        prev_best = best_score
-        improved = combined_score < best_score
-        improve_ratio = _relative_improve(prev_best, combined_score)
-
-        if improved:
-            best_score = combined_score
-            best_step = step
-            best_profile = dict(profile)
-            best_features = features
-            best_evaluation = evaluation
-            best_applied = applied.copy()
-            no_improve_count = 0
-        else:
-            no_improve_count += 1
-
-        # “达标且小波动”计数，用于稳定早停
-        if evaluation.get("fit") == "good":
-            if abs(improve_ratio) < 0.01:
-                good_small_fluct_count += 1
-            else:
-                good_small_fluct_count = 0
-        else:
-            good_small_fluct_count = 0
-
-        # 3) 记录历史（先占位，后续回填 thought/耗时）
-        history.append(
-            {
-                "step": step,
-                "profile": dict(profile),
-                "features": features,
-                "evaluation": evaluation,
-                "combined_score": round(float(combined_score), 4),
-                "thought": "",
-                "llm_used": False,
-                "step_elapsed_ms": 0.0,
-                "best_score_so_far": round(float(best_score), 4),
-                "best_step_so_far": int(best_step),
-            }
+        _append_history(
+            history=history,
+            step=step,
+            profile=profile,
+            features=features,
+            evaluation=evaluation,
+            combined_score=combined_score,
+            best_score=best["score"],
+            best_step=best["step"],
         )
 
-        # 持续更新“最终”快照（若后续回滚会覆盖）
         final_features = features
         final_evaluation = evaluation
 
-        # 4) 早停判断
         early_stop = _early_stop_decision(
             evaluation=evaluation,
-            good_small_fluct_count=good_small_fluct_count,
-            no_improve_count=no_improve_count,
+            good_small_fluct_count=counters["good_small_fluct_count"],
+            no_improve_count=counters["no_improve_count"],
         )
         if early_stop is not None:
             action_name, stop_reason, step_thought = early_stop
@@ -540,77 +737,48 @@ def run_agent_tuning_core(
             )
             break
 
-        # 默认工具上下文（可能被 LLM 分支覆盖）
-        llm_tool_name = "numeric"
-        llm_tool_args = {}
-        llm_error_code = None
+        selection = _select_next_profile(
+            llm_enabled=llm_enabled,
+            llm_cooldown_left=counters["llm_cooldown_left"],
+            profile=profile,
+            features=features,
+            target_center=target_center,
+            style_id=style_id,
+            history=history,
+            request_api_key=request_api_key,
+            evaluation=evaluation,
+            numeric_step_fn=numeric_step_fn,
+            llm_step_fn=llm_step_fn,
+        )
 
-        # 5) 选择下一步 profile：LLM 或数值策略
-        if llm_enabled and llm_cooldown_left <= 0:
-            try:
-                llm_result = llm_step_fn(
-                    profile=profile,
-                    features=features,
-                    target_center_db=target_center,
-                    style_id=style_id,
-                    history=history,
-                    api_key_override=request_api_key,
-                )
-                next_profile = llm_result["next_profile"]
-                step_thought = llm_result.get("thought", "")
-                step_llm_used = bool(llm_result.get("llm_used", False))
-                llm_tool_name = llm_result.get("tool_name", "adjust_all")
-                llm_tool_args = llm_result.get("tool_args", {})
-                llm_error_code = llm_result.get("error_code")
-            except Exception:
-                # LLM 异常时，立即回退到数值策略
-                next_profile = _call_numeric_step_compat(
-                    numeric_step_fn, profile, features, target_center, history
-                )
-                step_thought = (
-                    f"LLM 调用异常，已回退数值公式调参：error_db={evaluation.get('error_db')}"
-                )
-                step_llm_used = False
-                llm_tool_name = "numeric_fallback_on_exception"
-                llm_tool_args = {}
-                llm_error_code = "llm_step_exception"
-                llm_invalid_count += 1
-                # 连续异常达到阈值后进入冷却，减少抖动与失败重试成本
-                if llm_invalid_count >= 2:
-                    llm_cooldown_left = 2
-        else:
-            # LLM 未启用或处于冷却：走数值策略
-            next_profile = _call_numeric_step_compat(
-                numeric_step_fn, profile, features, target_center, history
-            )
-            if llm_enabled and llm_cooldown_left > 0:
-                llm_cooldown_left -= 1
-                step_thought = (
-                    f"LLM 冷却中，数值公式调参：error_db={evaluation.get('error_db')}"
-                )
-            else:
-                step_thought = f"数值公式调参：error_db={evaluation.get('error_db')}"
-            llm_tool_name = "numeric"
-            llm_tool_args = {}
-            llm_error_code = None
+        next_profile = selection["next_profile"]
+        step_thought = selection["step_thought"]
+        step_llm_used = selection["step_llm_used"]
+        llm_tool_name = selection["llm_tool_name"]
+        llm_tool_args = selection["llm_tool_args"]
+        llm_error_code = selection["llm_error_code"]
 
-        # thought 兜底
+        if selection["used_exception_fallback"]:
+            counters["llm_invalid_count"] += 1
+            if counters["llm_invalid_count"] >= 2:
+                counters["llm_cooldown_left"] = 2
+
+        if selection["cooldown_consumed"]:
+            counters["llm_cooldown_left"] -= 1
+
         step_thought = _ensure_thought(
             step_thought, llm_used=step_llm_used, llm_tool_name=llm_tool_name
         )
         history[-1]["thought"] = step_thought
         history[-1]["llm_used"] = step_llm_used
 
-        # 6) LLM 失效计数与冷却逻辑
         if llm_error_code in llm_invalid_error_codes:
-            llm_invalid_count += 1
-            if llm_invalid_count >= 2:
-                llm_cooldown_left = 2
+            counters["llm_invalid_count"] += 1
+            if counters["llm_invalid_count"] >= 2:
+                counters["llm_cooldown_left"] = 2
         elif step_llm_used:
-            # 成功使用 LLM 则清零无效计数
-            llm_invalid_count = 0
+            counters["llm_invalid_count"] = 0
 
-        # 7) LLM 主动 finish：立即停止
         if llm_enabled and llm_tool_name == "finish":
             action_name = "stop_llm_finish"
             stop_reason = "llm_finish"
@@ -639,18 +807,16 @@ def run_agent_tuning_core(
             )
             break
 
-        # 8) 判断下一步 profile 是否有实质变化
         changed = _profile_changed_significantly(profile, next_profile)
 
         if not changed:
-            # 首步无变化时，强制尝试数值策略防止“原地踏步”
             if step == 1:
                 forced_numeric = _call_numeric_step_compat(
                     numeric_step_fn, profile, features, target_center, history
                 )
                 forced_changed = _profile_changed_significantly(profile, forced_numeric)
                 if forced_changed:
-                    forced_numeric_count += 1
+                    counters["forced_numeric_count"] += 1
                     actions.append(
                         {
                             "step": step,
@@ -683,7 +849,6 @@ def run_agent_tuning_core(
                     )
                     continue
 
-            # 无显著变化 => 视为收敛或触及限制，停止
             action_name = "stop_no_profile_change"
             stop_reason = "profile_converged"
 
@@ -715,10 +880,7 @@ def run_agent_tuning_core(
             )
             break
 
-        # 9) 正常更新 profile 并收尾
-        action_name = (
-            llm_tool_name if llm_enabled and step_llm_used else "numeric_update"
-        )
+        action_name = llm_tool_name if llm_enabled and step_llm_used else "numeric_update"
         actions.append(
             {
                 "step": step,
@@ -752,27 +914,25 @@ def run_agent_tuning_core(
             include_error_code=True,
         )
 
-    # 10) 若最后一步不是历史最佳，则回滚到最佳快照
-    if best_step > 0 and best_step != len(history):
+    if best["step"] > 0 and best["step"] != len(history):
         actions.append(
             {
                 "step": len(history),
                 "action": "rollback_to_best",
                 "reason": "best_checkpoint_selected",
-                "best_step": int(best_step),
+                "best_step": int(best["step"]),
                 "best_score": (
-                    round(float(best_score), 4) if np.isfinite(best_score) else None
+                    round(float(best["score"]), 4) if np.isfinite(best["score"]) else None
                 ),
             }
         )
-        profile = dict(best_profile)
-        applied = best_applied
-        if best_features is not None:
-            final_features = best_features
-        if best_evaluation is not None:
-            final_evaluation = best_evaluation
+        profile = dict(best["profile"])
+        applied = best["applied"]
+        if best["features"] is not None:
+            final_features = best["features"]
+        if best["evaluation"] is not None:
+            final_evaluation = best["evaluation"]
 
-    # 汇总总耗时并发送完成事件
     total_elapsed_ms = (time.perf_counter() - started_at) * 1000.0
 
     domain_events.append(
@@ -782,18 +942,17 @@ def run_agent_tuning_core(
                 "steps": len(history),
                 "fit": final_evaluation.get("fit") if final_evaluation else None,
                 "best_score": (
-                    round(float(best_score), 4) if np.isfinite(best_score) else None
+                    round(float(best["score"]), 4) if np.isfinite(best["score"]) else None
                 ),
-                "best_step": int(best_step),
+                "best_step": int(best["step"]),
                 "stop_reason": stop_reason,
                 "total_elapsed_ms": round(total_elapsed_ms, 2),
-                "llm_invalid_count": int(llm_invalid_count),
-                "forced_numeric_count": int(forced_numeric_count),
+                "llm_invalid_count": int(counters["llm_invalid_count"]),
+                "forced_numeric_count": int(counters["forced_numeric_count"]),
             },
         }
     )
 
-    # 返回领域结果对象：包含产物、轨迹、调试信息与领域事件
     return {
         "applied_audio": applied,
         "profile": profile,
@@ -801,16 +960,16 @@ def run_agent_tuning_core(
         "actions": actions,
         "final_features": final_features,
         "final_evaluation": final_evaluation,
-        "best_score": float(best_score) if np.isfinite(best_score) else None,
-        "best_step": int(best_step),
+        "best_score": float(best["score"]) if np.isfinite(best["score"]) else None,
+        "best_step": int(best["step"]),
         "steps": steps,
         "step_min_ms": step_min_ms,
         "stop_reason": stop_reason,
         "total_elapsed_ms": total_elapsed_ms,
         "agent_debug": {
-            "llm_invalid_count": int(llm_invalid_count),
-            "forced_numeric_count": int(forced_numeric_count),
-            "llm_cooldown_left": int(max(0, llm_cooldown_left)),
+            "llm_invalid_count": int(counters["llm_invalid_count"]),
+            "forced_numeric_count": int(counters["forced_numeric_count"]),
+            "llm_cooldown_left": int(max(0, counters["llm_cooldown_left"])),
         },
         "domain_events": domain_events,
     }
