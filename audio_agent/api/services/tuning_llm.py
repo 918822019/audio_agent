@@ -50,6 +50,9 @@ SPAN_AUDIO_DECODE = "audio.decode"
 SPAN_PROMPT_RESOLVE_STYLE = "prompt.resolve_style"
 SPAN_ORCHESTRATOR_RUN = "orchestrator.run_agent_tuning"
 SPAN_RESPONSE_BUILD = "response.build_agent_response"
+SPAN_AUTO_JUDGE_INSPECT = "auto_judge.inspect"
+SPAN_AUTO_JUDGE_DEGRADED = "auto_judge.degraded"
+SPAN_AUTO_JUDGE_RAISE_ERROR = "auto_judge.raise_error"
 
 SPAN_LLM_PARSE_ROOT = "tuning_llm.llm_parse_prompt"
 SPAN_LLM_PARSE_HTTP = "llm_parse_prompt.http_call"
@@ -603,6 +606,36 @@ def run_audio_tune(
             )
 
         auto_judge = out.get("auto_judge") if isinstance(out, dict) else None
+        if isinstance(auto_judge, dict):
+            _trace_emit(
+                request_id=request_id,
+                trace_id=trace_id,
+                root_span=root_span,
+                span=SPAN_AUTO_JUDGE_INSPECT,
+                parent_span=root_span,
+                stage="summary",
+                status="ok",
+                kind="summary",
+                fields={
+                    "enabled": bool(auto_judge.get("enabled")),
+                    "ok": bool(auto_judge.get("ok")),
+                    "error_code": str(auto_judge.get("error_code") or ""),
+                    "reason": str(auto_judge.get("reason") or ""),
+                },
+                io={
+                    "out": {
+                        "auto_judge": {
+                            "enabled": bool(auto_judge.get("enabled")),
+                            "ok": bool(auto_judge.get("ok")),
+                            "error_code": str(auto_judge.get("error_code") or ""),
+                            "reason": str(auto_judge.get("reason") or ""),
+                            "error_detail": str(auto_judge.get("error_detail") or ""),
+                            "provider_error": str(auto_judge.get("provider_error") or ""),
+                        }
+                    }
+                },
+            )
+
         if isinstance(auto_judge, dict) and auto_judge.get("enabled") and not auto_judge.get("ok"):
             raw_error_code = str(auto_judge.get("error_code") or "ab_judge_failed").strip()
             reason = str(auto_judge.get("reason") or "ab_judge_failed").strip()
@@ -632,6 +665,26 @@ def run_audio_tune(
                     error_detail,
                     provider_error,
                 )
+                _trace_emit(
+                    request_id=request_id,
+                    trace_id=trace_id,
+                    root_span=root_span,
+                    span=SPAN_AUTO_JUDGE_DEGRADED,
+                    parent_span=root_span,
+                    stage="summary",
+                    status="ok",
+                    kind="summary",
+                    fields={
+                        "error_code": error_code,
+                        "reason": reason,
+                    },
+                    io={
+                        "out": {
+                            "degraded": True,
+                            "continue_main_tune": True,
+                        }
+                    },
+                )
             else:
                 _log_error(
                     "auto_judge_failed_raised error_code=%s reason=%s error_detail=%s provider_error=%s",
@@ -639,6 +692,26 @@ def run_audio_tune(
                     reason,
                     error_detail,
                     provider_error,
+                )
+                _trace_emit(
+                    request_id=request_id,
+                    trace_id=trace_id,
+                    root_span=root_span,
+                    span=SPAN_AUTO_JUDGE_RAISE_ERROR,
+                    parent_span=root_span,
+                    stage="summary",
+                    status="error",
+                    kind="summary",
+                    fields={
+                        "error_code": error_code,
+                        "reason": reason,
+                    },
+                    io={
+                        "out": {
+                            "degraded": False,
+                            "continue_main_tune": False,
+                        }
+                    },
                 )
 
                 _trace_emit(
