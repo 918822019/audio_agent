@@ -670,6 +670,7 @@ def run_audio_tune(
 
         # 处理自动评判结果（如果存在）
         auto_judge = out.get("auto_judge") if isinstance(out, dict) else None
+        _log_info("run_audio_tune.auto_judge=%s", json.dumps(auto_judge, ensure_ascii=False, default=str))
         
         if isinstance(auto_judge, dict):
             _trace_emit(
