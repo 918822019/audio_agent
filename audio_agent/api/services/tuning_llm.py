@@ -607,7 +607,6 @@ def run_audio_tune(
             raw_error_code = str(auto_judge.get("error_code") or "ab_judge_failed").strip()
             reason = str(auto_judge.get("reason") or "ab_judge_failed").strip()
 
-            # 关键修复：避免把“缺结果”统一成 unknown，改成可行动的失败码
             if raw_error_code == "ab_judge_unknown" and reason == "ab_judge_missing_result":
                 error_code = "ab_judge_failed"
             else:
@@ -624,40 +623,50 @@ def run_audio_tune(
             if provider_error:
                 message += f" | provider_error={provider_error}"
 
-            _log_error(
-                "auto_judge_failed_raised error_code=%s reason=%s error_detail=%s provider_error=%s",
-                error_code,
-                reason,
-                error_detail,
-                provider_error,
-            )
+            # 对“缺结果”类错误降级，不中断主调优成功返回
+            if reason == "ab_judge_missing_result":
+                _log_warning(
+                    "auto_judge_missing_result_degraded error_code=%s reason=%s error_detail=%s provider_error=%s",
+                    error_code,
+                    reason,
+                    error_detail,
+                    provider_error,
+                )
+            else:
+                _log_error(
+                    "auto_judge_failed_raised error_code=%s reason=%s error_detail=%s provider_error=%s",
+                    error_code,
+                    reason,
+                    error_detail,
+                    provider_error,
+                )
 
-            _trace_emit(
-                request_id=request_id,
-                trace_id=trace_id,
-                root_span=root_span,
-                span=root_span,
-                stage="summary",
-                status="error",
-                kind="summary",
-                fields={
-                    "error_code": error_code,
-                    "reason": reason,
-                },
-                io={
-                    "out": {
-                        "ok": False,
+                _trace_emit(
+                    request_id=request_id,
+                    trace_id=trace_id,
+                    root_span=root_span,
+                    span=root_span,
+                    stage="summary",
+                    status="error",
+                    kind="summary",
+                    fields={
                         "error_code": error_code,
-                    }
-                },
-            )
+                        "reason": reason,
+                    },
+                    io={
+                        "out": {
+                            "ok": False,
+                            "error_code": error_code,
+                        }
+                    },
+                )
 
-            return _build_error_out(
-                request_id=request_id,
-                trace_id=trace_id,
-                code=error_code,
-                message=message,
-            )
+                return _build_error_out(
+                    request_id=request_id,
+                    trace_id=trace_id,
+                    code=error_code,
+                    message=message,
+                )
 
         _trace_emit(
             request_id=request_id,
