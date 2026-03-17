@@ -25,10 +25,8 @@ def _normalize_auto_judge(auto_judge: dict[str, Any] | None, *, prompt_text: str
             out["error_code"] = "ab_judge_unknown"
         else:
             low = raw_code.lower()
-            # 兼容旧返回：已是 legacy code 时直接保留
             if low.startswith("ab_judge_"):
                 out["error_code"] = low
-            # 兼容新返回：E_* 映射回 legacy 码
             elif raw_code.startswith("E_"):
                 if "parse_failed" in low:
                     out["error_code"] = "ab_judge_parse_failed"
@@ -46,21 +44,20 @@ def _normalize_auto_judge(auto_judge: dict[str, Any] | None, *, prompt_text: str
                     out["error_code"] = "ab_judge_failed"
                 else:
                     out["error_code"] = "ab_judge_unknown"
-            # 兼容 message-like 文本中包含 legacy 关键字
             else:
-                if "ab_judge_parse_failed" in low:
+                if "ab_judge_parse_failed" in low or "parse_failed" in low:
                     out["error_code"] = "ab_judge_parse_failed"
-                elif "ab_judge_http_error" in low:
+                elif "ab_judge_http_error" in low or "http_error" in low:
                     out["error_code"] = "ab_judge_http_error"
-                elif "ab_judge_missing_api_key" in low:
+                elif "ab_judge_missing_api_key" in low or "missing_api_key" in low:
                     out["error_code"] = "ab_judge_missing_api_key"
-                elif "ab_judge_gateway_error" in low:
+                elif "ab_judge_gateway_error" in low or "gateway_error" in low:
                     out["error_code"] = "ab_judge_gateway_error"
-                elif "ab_judge_network_error" in low:
+                elif "ab_judge_network_error" in low or "network_error" in low:
                     out["error_code"] = "ab_judge_network_error"
-                elif "ab_judge_invalid_request" in low:
+                elif "ab_judge_invalid_request" in low or "invalid_request" in low:
                     out["error_code"] = "ab_judge_invalid_request"
-                elif "ab_judge_failed" in low:
+                elif "ab_judge_failed" in low or "ab_judge" in low or "failed" in low:
                     out["error_code"] = "ab_judge_failed"
                 else:
                     out["error_code"] = "ab_judge_unknown"
