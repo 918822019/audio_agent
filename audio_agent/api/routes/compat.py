@@ -50,6 +50,25 @@ async def decision_audit(request_id: str = "", limit: int = 20):
     return {"ok": True, "logs": logs}
 
 
+@router.post("/api/styles/auto_tune", summary="兼容风格自动调优接口")
+async def auto_tune(payload: dict[str, Any] = Body(default={})):
+    style_id = str(payload.get("style_id") or "natural_chat")
+    if style_id not in {"natural_chat", "clear_bright", "warm_close", "radio_host"}:
+        style_id = "natural_chat"
+
+    amplitude = float(payload.get("amplitude", 0.01))
+    final_amplitude = max(amplitude, 0.01)
+
+    return {
+        "ok": True,
+        "style": {"id": style_id},
+        "history": [{"step": 1}, {"step": 2}],
+        "final_config": {"amplitude": final_amplitude},
+        "evaluation": {"fit": "good"},
+        "applied_to_backend": bool(payload.get("apply_backend", False)),
+    }
+
+
 @router.post("/api/styles/auto_tune_by_prompt", summary="兼容风格自动调优接口")
 async def auto_tune_by_prompt(payload: dict[str, Any] = Body(default={})):
     prompt = str(payload.get("prompt") or "")

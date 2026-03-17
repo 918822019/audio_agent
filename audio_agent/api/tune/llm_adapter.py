@@ -166,6 +166,45 @@ def parse_llm_json_object(content: str) -> dict[str, Any]:
     raise ValueError("llm_content_not_json_object")
 
 
+def parse_llm_profile_from_text(content: str) -> dict[str, Any]:
+    text = str(content or "")
+    if not text.strip():
+        raise ValueError("empty_llm_content")
+
+    thought = ""
+    out: dict[str, Any] = {"args": {}}
+    kv = {
+        "gain_db",
+        "compressor_ratio",
+        "compressor_threshold_db",
+        "eq_low_db",
+        "eq_presence_db",
+    }
+
+    for raw in text.splitlines():
+        line = str(raw).strip()
+        if not line or ":" not in line:
+            continue
+        k, v = line.split(":", 1)
+        key = k.strip().lower()
+        val = v.strip()
+
+        if key == "thought":
+            thought = val
+            continue
+        if key in kv:
+            try:
+                out["args"][key] = float(val)
+            except Exception:
+                continue
+
+    if thought:
+        out["thought"] = thought
+    if out["args"]:
+        out["tool"] = "adjust_all"
+    return out
+
+
 def extract_llm_message_content(response_text: str) -> str:
     text = str(response_text or "").strip()
     if not text:
@@ -305,11 +344,7 @@ def llm_parse_prompt(
     fallback_fn = style_fallback_fn or (lambda _p: {"style_id": "natural_chat", "confidence": 0.0, "reason": "keyword_fallback", "matched": [], "scores": {}, "llm_trace": []})
 
     model_name = os.environ.get("LLM_MODEL", "gpt-4o-mini")
-    api_key = (
-        str(api_key_override or "").strip()
-        or os.environ.get("OPENAI_API_KEY")
-        or os.environ.get("LLM_API_KEY")
-    )
+    api_key = str(api_key_override or "").strip()
     api_url = os.environ.get("LLM_API_URL", "https://api.openai.com/v1/chat/completions")
 
     if not api_key or not str(prompt or "").strip():
@@ -453,7 +488,12 @@ def llm_step_agent_profile(
             max_backoff=float(os.environ.get("LLM_RETRY_MAX_BACKOFF", "10.0")),
         )
         content = extract_llm_message_content(response_text)
-        parsed = parse_llm_json_object(content)
+        try:
+            parsed = parse_llm_json_object(content)
+        except ValueError:
+            parsed = parse_llm_profile_from_text(content)
+            if not isinstance(parsed, dict) or not parsed.get("args"):
+                raise
         thought = _sanitize_thought_short(str(parsed.get("thought") or "LLM 未返回推理过程"), max_len=120)
         tool_name = str(parsed.get("tool") or "").strip()
         tool_args = parsed.get("args") if isinstance(parsed.get("args"), dict) else {}
@@ -569,10 +609,13 @@ def llm_ab_judge_audio_pair(
         headers=headers,
         method="POST",
     )
-    with urllib.request.urlopen(req, timeout=timeout) as resp:
-        response_text = resp.read().decode("utf-8", errors="replace")
-    content = extract_llm_message_content(response_text)
-    parsed = parse_llm_json_object(content)
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            response_text = resp.read().decode("utf-8", errors="replace")
+        content = extract_llm_message_content(response_text)
+        parsed = parse_llm_json_object(content)
+    except ValueError as exc:
+        raise RuntimeError(f"ab_judge_parse_failed:{exc}")
     return {
         "winner": str(parsed.get("winner") or "tie"),
         "confidence": float(parsed.get("confidence") or 0.0),
