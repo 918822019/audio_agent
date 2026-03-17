@@ -1,7 +1,18 @@
 import logging
 from logging.handlers import TimedRotatingFileHandler
 import os
+import sys
 from pathlib import Path
+
+# 兼容“python audio_agent/api/server.py”直跑方式：
+# 当以脚本路径执行时，sys.path[0] 通常是 audio_agent/api，
+# 会导致 `import audio_agent...` 失败。这里将项目根目录补入 sys.path。
+if __package__ is None or __package__ == "":
+    _this_file = Path(__file__).resolve()
+    _project_root = _this_file.parents[2]  # .../<repo_root>
+    if str(_project_root) not in sys.path:
+        sys.path.insert(0, str(_project_root))
+
 from dotenv import load_dotenv
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
@@ -226,8 +237,6 @@ def _parse_cli_args():
 
 
 def main():
-    import sys
-
     args = _parse_cli_args()
     load_dotenv()
     if args.debug:
