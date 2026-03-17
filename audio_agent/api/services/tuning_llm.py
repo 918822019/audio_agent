@@ -461,52 +461,23 @@ def run_audio_tune(
     trace_id: str,
     logger,
 ) -> JsonDict:
-    """
-    执行音频调优的主服务函数
-    
-    该函数负责处理完整的音频调优流程，包括上传文件读取、音频解码、风格解析、
-    编排器执行、响应构建以及自动评判结果处理。支持通过 LLM 进行智能风格解析
-    和调优策略选择。
-    
-    参数:
-        upload_file: 上传的音频文件对象，支持 bytes、bytearray 或具有 read() 方法的文件对象
-        mode: 请求的模式，默认为 "agent" 模式
-        max_steps: 最大调优步数，控制调优迭代的上限
-        min_step_ms: 最小步长（毫秒），控制每次调整的粒度
-        prompt: 用户提供的风格提示文本，用于确定目标音频风格
-        use_llm: 是否启用 LLM 的字符串标识，支持 "true"/"false"/"1"/"0" 等值
-        llm_api_key: LLM API 密钥，用于调用 LLM 服务进行风格解析
-        request_id: 请求唯一标识符，用于链路追踪
-        trace_id: 追踪唯一标识符，用于链路追踪
-        logger: 日志记录器实例
-    
-    返回:
-        JsonDict: 包含调优结果的字典，结构如下：
-            - ok (bool): 操作是否成功
-            - request_id (str): 请求 ID
-            - trace_id (str): 追踪 ID
-            - mode (str): 实际使用的模式
-            - history (list): 调优历史记录
-            - actions (list): 执行的操作列表
-            - best_step (int): 最佳步数
-            - best_score (float): 最佳得分
-            - stop_reason (str): 停止原因
-            - auto_judge (dict): 自动评判结果（如果启用）
-            - error (dict): 错误信息（如果失败）
-    
-    异常处理:
-        - upload_read_failed: 读取上传文件失败
-        - empty_upload: 上传文件为空
-        - audio_decode_failed: 音频解码失败
-        - orchestrator_failed: 编排器执行失败
-        - ab_judge_failed: 自动评判失败（非致命错误，可能降级处理）
-    """
     started = time.perf_counter()
     requested_mode = str(mode or "agent")
     resolved_mode = "agent"
     root_span = SPAN_RUN_AUDIO_TUNE_ROOT
 
-    # 初始化根追踪跨度，记录请求的输入参数
+    _log_info(
+        "run_audio_tune_enter request_id=%s trace_id=%s mode=%s max_steps=%s min_step_ms=%s prompt_len=%s use_llm=%s llm_api_key_present=%s",
+        request_id,
+        trace_id,
+        requested_mode,
+        max_steps,
+        min_step_ms,
+        len(str(prompt or "").strip()),
+        use_llm,
+        bool(str(llm_api_key or "").strip()),
+    )
+
     with _trace_span(
         request_id=request_id,
         trace_id=trace_id,
@@ -524,7 +495,6 @@ def run_audio_tune(
         },
     ):
         try:
-            # 读取上传文件的原始字节数据
             with _trace_span(
                 request_id=request_id,
                 trace_id=trace_id,
@@ -534,6 +504,7 @@ def run_audio_tune(
                 kind="io",
             ):
                 raw = _read_upload_bytes(upload_file)
+            _log_info("run_audio_tune_upload_read_ok bytes=%s", len(raw))
         except Exception as e:
             logger.exception("run_audio_tune.upload_read_failed")
             return _build_error_out(
@@ -543,7 +514,6 @@ def run_audio_tune(
                 message=str(e),
             )
 
-        # 验证上传文件不为空
         if not raw:
             logger.error("run_audio_tune.empty_upload")
             return _build_error_out(
@@ -553,7 +523,6 @@ def run_audio_tune(
                 message="uploaded file is empty",
             )
 
-        # 解码音频字节为浮点数组和采样率
         try:
             with _trace_span(
                 request_id=request_id,
@@ -565,6 +534,11 @@ def run_audio_tune(
                 io_in={"raw_bytes_len": len(raw)},
             ):
                 audio, sr = _decode_audio_bytes(raw)
+            _log_info(
+                "run_audio_tune_audio_decode_ok samplerate=%s samples=%s",
+                sr,
+                int(np.asarray(audio).size),
+            )
         except Exception as e:
             logger.exception("run_audio_tune.audio_decode_failed")
             return _build_error_out(
@@ -574,7 +548,6 @@ def run_audio_tune(
                 message=str(e),
             )
 
-        # 解析风格提示，提取风格 ID 和目标中心值
         prompt_text = str(prompt or "").strip()
         with _trace_span(
             request_id=request_id,
@@ -589,8 +562,12 @@ def run_audio_tune(
                 prompt_text=prompt_text,
                 llm_api_key=llm_api_key,
             )
+        _log_info(
+            "run_audio_tune_style_resolved style_id=%s target_center=%s",
+            style_id,
+            target_center,
+        )
 
-        # 判断是否启用 LLM 功能，并获取 API 密钥
         llm_enabled = str(use_llm or "true").strip().lower() in {
             "1",
             "true",
@@ -600,8 +577,12 @@ def run_audio_tune(
         api_key_for_step = str(llm_api_key or "").strip() or os.environ.get(
             "LLM_API_KEY", ""
         )
+        _log_info(
+            "run_audio_tune_llm_flags llm_enabled=%s api_key_present=%s",
+            llm_enabled,
+            bool(api_key_for_step),
+        )
 
-        # 执行编排器进行音频调优
         try:
             with _trace_span(
                 request_id=request_id,
@@ -631,6 +612,10 @@ def run_audio_tune(
                     trace_id=trace_id,
                     filename=getattr(upload_file, "filename", "upload.wav"),
                 )
+            _log_info(
+                "run_audio_tune_orchestrator_ok result_keys=%s",
+                list(result.keys()) if isinstance(result, dict) else type(result).__name__,
+            )
         except Exception as e:
             logger.exception("run_audio_tune.orchestrator_failed")
             return _build_error_out(
@@ -640,7 +625,6 @@ def run_audio_tune(
                 message=str(e),
             )
 
-        # 构建最终响应输出
         total_elapsed = (time.perf_counter() - started) * 1000.0
         with _trace_span(
             request_id=request_id,
@@ -668,11 +652,29 @@ def run_audio_tune(
                 total_elapsed=float(total_elapsed),
             )
 
-        # 处理自动评判结果（如果存在）
+        _log_info(
+            "run_audio_tune_out_built ok=%s mode=%s keys=%s",
+            bool(out.get("ok")) if isinstance(out, dict) else None,
+            out.get("mode") if isinstance(out, dict) else None,
+            list(out.keys()) if isinstance(out, dict) else type(out).__name__,
+        )
+
         auto_judge = out.get("auto_judge") if isinstance(out, dict) else None
-        _log_info("run_audio_tune.auto_judge=%s", json.dumps(auto_judge, ensure_ascii=False, default=str))
-        
+        _log_info(
+            "run_audio_tune_auto_judge_raw type=%s value=%s",
+            type(auto_judge).__name__,
+            json.dumps(auto_judge, ensure_ascii=False, default=str),
+        )
+
         if isinstance(auto_judge, dict):
+            _log_info(
+                "run_audio_tune_auto_judge_fields enabled=%s ok=%s error_code=%s reason=%s",
+                bool(auto_judge.get("enabled")),
+                bool(auto_judge.get("ok")),
+                str(auto_judge.get("error_code") or ""),
+                str(auto_judge.get("reason") or ""),
+            )
+
             _trace_emit(
                 request_id=request_id,
                 trace_id=trace_id,
@@ -704,7 +706,6 @@ def run_audio_tune(
                 },
             )
 
-        # 根据自动评判结果决定是否继续返回或报错
         if (
             isinstance(auto_judge, dict)
             and auto_judge.get("enabled")
@@ -715,7 +716,6 @@ def run_audio_tune(
             ).strip()
             reason = str(auto_judge.get("reason") or "ab_judge_failed").strip()
 
-            # 对特定错误码进行转换和降级处理
             if (
                 raw_error_code == "ab_judge_unknown"
                 and reason == "ab_judge_missing_result"
@@ -735,7 +735,14 @@ def run_audio_tune(
             if provider_error:
                 message += f" | provider_error={provider_error}"
 
-            # 对"缺结果"类错误降级处理，不中断主调优成功返回
+            _log_info(
+                "run_audio_tune_auto_judge_decision error_code=%s reason=%s detail=%s provider_error=%s",
+                error_code,
+                reason,
+                error_detail,
+                provider_error,
+            )
+
             if reason == "ab_judge_missing_result":
                 _log_warning(
                     "auto_judge_missing_result_degraded error_code=%s reason=%s error_detail=%s provider_error=%s",
@@ -765,7 +772,6 @@ def run_audio_tune(
                     },
                 )
             else:
-                # 其他自动评判错误则终止返回错误
                 _log_error(
                     "auto_judge_failed_raised error_code=%s reason=%s error_detail=%s provider_error=%s",
                     error_code,
@@ -821,7 +827,6 @@ def run_audio_tune(
                     message=message,
                 )
 
-        # 记录最终的追踪摘要信息
         _trace_emit(
             request_id=request_id,
             trace_id=trace_id,
@@ -844,6 +849,11 @@ def run_audio_tune(
             },
         )
 
+        _log_info(
+            "run_audio_tune_exit ok=%s total_elapsed_ms=%.2f",
+            bool(out.get("ok")) if isinstance(out, dict) else None,
+            float(total_elapsed),
+        )
         return out
 
 
