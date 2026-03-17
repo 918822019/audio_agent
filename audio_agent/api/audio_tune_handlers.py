@@ -261,6 +261,15 @@ def _notify_event(event: dict[str, Any]) -> None:
         return
 
 
+def _event_notify(event: dict[str, Any]) -> None:
+    """
+    透传给 service 层的 notify_fn：
+    - 与 _noop_notify 相比，会真实把事件发到 event bus；
+    - 用于让前端 ws 面板看到完整的 AB Judge 事件流。
+    """
+    _notify_event(event)
+
+
 def _noop_notify(_event: dict):
     """
     占位通知函数（用于把某些 service 的 notify_fn 置空）。
@@ -801,7 +810,7 @@ async def handle_audio_ab_judge_endpoint(
                     llm_api_key=llm_api_key,
                     request_id=req_id,
                     trace_id=trc_id,
-                    notify_fn=_noop_notify,
+                    notify_fn=_event_notify,
                     err_builder=build_error,
                 )
 
