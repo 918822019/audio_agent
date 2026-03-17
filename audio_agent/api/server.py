@@ -32,6 +32,22 @@ from audio_agent.api.tune import llm_adapter
 from audio_agent.api import audio_tune as audio_tune
 
 
+def _ensure_log_file_ready(file_path: Path) -> None:
+    """
+    确保日志文件可写（目录存在 + 文件存在）。
+    若失败，打印到 stderr，避免静默。
+    """
+    try:
+        file_path.parent.mkdir(parents=True, exist_ok=True)
+        if not file_path.exists():
+            file_path.touch(exist_ok=True)
+    except Exception as e:
+        print(
+            f"[audio_agent][logging] failed to prepare log file: {file_path} error={e}",
+            file=sys.stderr,
+        )
+
+
 def _configure_logging() -> None:
     """
     配置全局日志系统（控制台 + 分层文件）：
@@ -99,6 +115,11 @@ def _configure_logging() -> None:
     backend_log_file = log_dir / os.environ.get("AUDIO_AGENT_BACKEND_LOG_FILE", "backend_app.log")
     llm_log_file = log_dir / os.environ.get("AUDIO_AGENT_LLM_LOG_FILE", "llm_calls.log")
     trace_log_file = log_dir / os.environ.get("AUDIO_AGENT_TRACE_LOG_FILE", "trace_events.log")
+
+    # 强制确保日志文件存在（即使暂时没有日志写入，也会先创建空文件）
+    _ensure_log_file_ready(backend_log_file)
+    _ensure_log_file_ready(llm_log_file)
+    _ensure_log_file_ready(trace_log_file)
 
     llm_prefixes = (
         "audio_agent.api.services.tuning_llm",
