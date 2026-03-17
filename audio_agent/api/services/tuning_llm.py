@@ -74,12 +74,12 @@ def _log_warning(msg: str, *args: Any) -> None:
     logger.warning(msg, *args, extra={"request_id": req_id, "trace_id": trc_id})
 
 
-def _to_mono_float64(audio: np.ndarray) -> np.ndarray:
-    """将音频数组转换为归一化的单声道 float64 数组。
+def _log_error(msg: str, *args: Any) -> None:
+    req_id, trc_id = _current_trace_ids()
+    logger.error(msg, *args, extra={"request_id": req_id, "trace_id": trc_id})
 
-    处理多通道音频（通过在通道维度上取平均），并将整数 PCM
-    范围归一化到 [-1.0, 1.0]。确保返回数据的峰值振幅不超过 1.0。
-    """
+
+def _to_mono_float64(audio: np.ndarray) -> np.ndarray:
     arr = np.asarray(audio)
     if arr.ndim == 1:
         mono = arr
@@ -100,11 +100,6 @@ def _to_mono_float64(audio: np.ndarray) -> np.ndarray:
 
 
 def _wav_bytes_from_float64(audio: np.ndarray, samplerate: int) -> bytes:
-    """将 float64 单声道 PCM 数组编码为 WAV 字节（16-bit PCM）。
-
-    输入会被裁剪到 [-1, 1]，缩放到 int16 并使用 wave 模块打包为标准
-    的 WAV 容器格式后返回字节内容。
-    """
     arr = np.asarray(audio, dtype=np.float64).reshape(-1)
     arr = np.clip(arr, -1.0, 1.0)
     pcm = (arr * 32767.0).astype(np.int16)
@@ -119,11 +114,6 @@ def _wav_bytes_from_float64(audio: np.ndarray, samplerate: int) -> bytes:
 
 
 def _extract_features(audio: np.ndarray, samplerate: int) -> dict[str, Any]:
-    """从单声道 float 数组提取简单的响度/动态特征。
-
-    返回包含 RMS（dB）、峰值（dB）以及动态范围（peak - rms）的字典，
-    这些特征用于调优与评估逻辑判断与目标电平的匹配程度。
-    """
     arr = np.asarray(audio, dtype=np.float64).reshape(-1)
     if arr.size == 0:
         return {
@@ -152,11 +142,6 @@ def _extract_features(audio: np.ndarray, samplerate: int) -> dict[str, Any]:
 
 
 def _evaluate_step(features: dict[str, Any], target_center: float) -> dict[str, Any]:
-    """基于提取的特征评估单次调优步骤。
-
-    将平均 RMS(dB) 与给定的 target_center 比较，返回包含匹配等级
-    (fit)、误差（error_db）及目标值的评估字典。
-    """
     rms_db = features.get("avg_rms_db")
     if not isinstance(rms_db, (int, float)):
         return {"fit": "warn", "error_db": None, "message": "missing_rms"}
@@ -194,12 +179,6 @@ def _emit_event_compat(event_type: str, request_id: str, trace_id: str, payload:
 
 
 def _read_upload_bytes(upload_file) -> bytes:
-    """在同步处理场景下读取上传内容并返回原始字节。
-
-    支持直接传入 bytes/bytearray，支持具有 .file 属性的文件包装器（如
-    Starlette/FastAPI 的 UploadFile），也支持实现 .read() 方法的类。
-    如果遇到不支持的类型或 .read() 返回一个 awaitable，则抛出 RuntimeError。
-    """
     if isinstance(upload_file, (bytes, bytearray)):
         return bytes(upload_file)
 
@@ -223,12 +202,6 @@ def _read_upload_bytes(upload_file) -> bytes:
 
 
 def _decode_audio_bytes(raw: bytes) -> tuple[np.ndarray, int]:
-    """将原始音频字节解码为单声道 float64 numpy 数组与采样率。
-
-    优先使用标准库的 wave 模块解码 16-bit WAV/PCM 数据；若失败且安装了
-    soundfile，则回退使用 soundfile 支持更多格式。异常会被封装为
-    明确的 RuntimeError，携带诊断信息。
-    """
     try:
         with wave.open(io.BytesIO(raw), "rb") as wf:
             sr = int(wf.getframerate())
@@ -629,6 +602,16 @@ def run_audio_tune(
                 total_elapsed=float(total_elapsed),
             )
 
+        auto_judge = out.get("auto_judge") if isinstance(out, dict) else None
+        if isinstance(auto_judge, dict) and auto_judge.get("enabled") and not auto_judge.get("ok"):
+            _log_error(
+                "auto_judge_failed error_code=%s reason=%s error_detail=%s provider_error=%s",
+                auto_judge.get("error_code"),
+                auto_judge.get("reason"),
+                auto_judge.get("error_detail"),
+                auto_judge.get("provider_error"),
+            )
+
         _trace_emit(
             request_id=request_id,
             trace_id=trace_id,
@@ -646,6 +629,9 @@ def run_audio_tune(
                     "best_step": out.get("best_step"),
                     "best_score": out.get("best_score"),
                     "stop_reason": out.get("stop_reason"),
+                    "auto_judge_error_code": (
+                        auto_judge.get("error_code") if isinstance(auto_judge, dict) else None
+                    ),
                     "total_elapsed_ms": round(float(total_elapsed), 2),
                 }
             },
@@ -1263,6 +1249,12 @@ def make_ab_judge_result(
         message = str(exc)
         code = _ab_judge_error_code(message)
         detail_preview = message[:800]
+        _log_error(
+            "ab_judge_failed error_code=%s message=%s detail_preview=%s",
+            code,
+            message,
+            detail_preview,
+        )
         _emit_ab_judge_completed(
             notify_fn=notify_fn,
             request_id=request_id,
@@ -1274,7 +1266,6 @@ def make_ab_judge_result(
                 "error_detail": detail_preview,
             },
         )
-        # 调试增强：在 error.message 中保留可读细节，供上层透传为 auto_judge.error_detail
         return err_builder(
             code=code,
             message=f"{message} | detail={detail_preview}",
