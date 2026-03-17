@@ -345,7 +345,7 @@ def llm_parse_prompt(
     style_target_center_db = style_target_center_db or {}
     fallback_fn = style_fallback_fn or (lambda _p: {"style_id": "natural_chat", "confidence": 0.0, "reason": "keyword_fallback", "matched": [], "scores": {}, "llm_trace": []})
 
-    model_name = os.environ.get("LLM_MODEL", "gpt-4o-mini")
+    model_name = os.environ.get("LLM_MODEL", "Gemini-2.5-pro")
     api_key = str(api_key_override or "").strip()
     api_url = os.environ.get("LLM_API_URL", "https://api.openai.com/v1/chat/completions")
 
@@ -421,7 +421,7 @@ def llm_step_agent_profile(
     llm_api_key: str | None = None,
 ) -> dict[str, Any]:
     maybe_load_env_file()
-    model_name = os.environ.get("LLM_MODEL", "gpt-4o-mini")
+    model_name = os.environ.get("LLM_MODEL", "Gemini-2.5-pro")
     api_key_resolved = (
         str(api_key_override or "").strip()
         or str(api_key or "").strip()
