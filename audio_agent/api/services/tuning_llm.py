@@ -164,7 +164,9 @@ def _evaluate_step(features: dict[str, Any], target_center: float) -> dict[str, 
     }
 
 
-def _emit_event_compat(event_type: str, request_id: str, trace_id: str, payload: dict[str, Any]) -> None:
+def _emit_event_compat(
+    event_type: str, request_id: str, trace_id: str, payload: dict[str, Any]
+) -> None:
     try:
         from audio_agent.api import events as api_events_local
 
@@ -320,7 +322,9 @@ def _trace_span(
         raise
 
 
-def _build_error_out(*, request_id: str, trace_id: str, code: str, message: str) -> JsonDict:
+def _build_error_out(
+    *, request_id: str, trace_id: str, code: str, message: str
+) -> JsonDict:
     return {
         "ok": False,
         "request_id": request_id,
@@ -329,8 +333,12 @@ def _build_error_out(*, request_id: str, trace_id: str, code: str, message: str)
     }
 
 
-def _resolve_style_and_target(*, prompt_text: str, llm_api_key: str) -> tuple[dict[str, Any], str, float]:
-    parsed_prompt = llm_parse_prompt(prompt_text, api_key_override=(llm_api_key or None))
+def _resolve_style_and_target(
+    *, prompt_text: str, llm_api_key: str
+) -> tuple[dict[str, Any], str, float]:
+    parsed_prompt = llm_parse_prompt(
+        prompt_text, api_key_override=(llm_api_key or None)
+    )
     style_id = str(parsed_prompt.get("style_id") or "natural_chat")
     target_center_map = {
         "natural_chat": -47.0,
@@ -441,47 +449,89 @@ def _build_agent_tune_success_out(
 
 
 def run_audio_tune(
-        *,
-        upload_file,
-        mode: str,
-        max_steps: int,
-        min_step_ms: int,
-        prompt: str,
-        use_llm: str,
-        llm_api_key: str,
-        request_id: str,
-        trace_id: str,
-        logger,
+    *,
+    upload_file,
+    mode: str,
+    max_steps: int,
+    min_step_ms: int,
+    prompt: str,
+    use_llm: str,
+    llm_api_key: str,
+    request_id: str,
+    trace_id: str,
+    logger,
 ) -> JsonDict:
+    """
+    执行音频调优的主服务函数
+    
+    该函数负责处理完整的音频调优流程，包括上传文件读取、音频解码、风格解析、
+    编排器执行、响应构建以及自动评判结果处理。支持通过 LLM 进行智能风格解析
+    和调优策略选择。
+    
+    参数:
+        upload_file: 上传的音频文件对象，支持 bytes、bytearray 或具有 read() 方法的文件对象
+        mode: 请求的模式，默认为 "agent" 模式
+        max_steps: 最大调优步数，控制调优迭代的上限
+        min_step_ms: 最小步长（毫秒），控制每次调整的粒度
+        prompt: 用户提供的风格提示文本，用于确定目标音频风格
+        use_llm: 是否启用 LLM 的字符串标识，支持 "true"/"false"/"1"/"0" 等值
+        llm_api_key: LLM API 密钥，用于调用 LLM 服务进行风格解析
+        request_id: 请求唯一标识符，用于链路追踪
+        trace_id: 追踪唯一标识符，用于链路追踪
+        logger: 日志记录器实例
+    
+    返回:
+        JsonDict: 包含调优结果的字典，结构如下：
+            - ok (bool): 操作是否成功
+            - request_id (str): 请求 ID
+            - trace_id (str): 追踪 ID
+            - mode (str): 实际使用的模式
+            - history (list): 调优历史记录
+            - actions (list): 执行的操作列表
+            - best_step (int): 最佳步数
+            - best_score (float): 最佳得分
+            - stop_reason (str): 停止原因
+            - auto_judge (dict): 自动评判结果（如果启用）
+            - error (dict): 错误信息（如果失败）
+    
+    异常处理:
+        - upload_read_failed: 读取上传文件失败
+        - empty_upload: 上传文件为空
+        - audio_decode_failed: 音频解码失败
+        - orchestrator_failed: 编排器执行失败
+        - ab_judge_failed: 自动评判失败（非致命错误，可能降级处理）
+    """
     started = time.perf_counter()
     requested_mode = str(mode or "agent")
     resolved_mode = "agent"
     root_span = SPAN_RUN_AUDIO_TUNE_ROOT
 
+    # 初始化根追踪跨度，记录请求的输入参数
     with _trace_span(
-            request_id=request_id,
-            trace_id=trace_id,
-            root_span=root_span,
-            span=root_span,
-            kind="service",
-            io_in={
-                "filename": getattr(upload_file, "filename", "upload.wav"),
-                "requested_mode": requested_mode,
-                "max_steps": max_steps,
-                "min_step_ms": min_step_ms,
-                "prompt_len": len(str(prompt or "").strip()),
-                "use_llm": use_llm,
-                "llm_api_key_present": bool(str(llm_api_key or "").strip()),
-            },
+        request_id=request_id,
+        trace_id=trace_id,
+        root_span=root_span,
+        span=root_span,
+        kind="service",
+        io_in={
+            "filename": getattr(upload_file, "filename", "upload.wav"),
+            "requested_mode": requested_mode,
+            "max_steps": max_steps,
+            "min_step_ms": min_step_ms,
+            "prompt_len": len(str(prompt or "").strip()),
+            "use_llm": use_llm,
+            "llm_api_key_present": bool(str(llm_api_key or "").strip()),
+        },
     ):
         try:
+            # 读取上传文件的原始字节数据
             with _trace_span(
-                    request_id=request_id,
-                    trace_id=trace_id,
-                    root_span=root_span,
-                    span=SPAN_UPLOAD_READ,
-                    parent_span=root_span,
-                    kind="io",
+                request_id=request_id,
+                trace_id=trace_id,
+                root_span=root_span,
+                span=SPAN_UPLOAD_READ,
+                parent_span=root_span,
+                kind="io",
             ):
                 raw = _read_upload_bytes(upload_file)
         except Exception as e:
@@ -493,6 +543,7 @@ def run_audio_tune(
                 message=str(e),
             )
 
+        # 验证上传文件不为空
         if not raw:
             logger.error("run_audio_tune.empty_upload")
             return _build_error_out(
@@ -502,15 +553,16 @@ def run_audio_tune(
                 message="uploaded file is empty",
             )
 
+        # 解码音频字节为浮点数组和采样率
         try:
             with _trace_span(
-                    request_id=request_id,
-                    trace_id=trace_id,
-                    root_span=root_span,
-                    span=SPAN_AUDIO_DECODE,
-                    parent_span=root_span,
-                    kind="io",
-                    io_in={"raw_bytes_len": len(raw)},
+                request_id=request_id,
+                trace_id=trace_id,
+                root_span=root_span,
+                span=SPAN_AUDIO_DECODE,
+                parent_span=root_span,
+                kind="io",
+                io_in={"raw_bytes_len": len(raw)},
             ):
                 audio, sr = _decode_audio_bytes(raw)
         except Exception as e:
@@ -522,39 +574,49 @@ def run_audio_tune(
                 message=str(e),
             )
 
+        # 解析风格提示，提取风格 ID 和目标中心值
         prompt_text = str(prompt or "").strip()
         with _trace_span(
-                request_id=request_id,
-                trace_id=trace_id,
-                root_span=root_span,
-                span=SPAN_PROMPT_RESOLVE_STYLE,
-                parent_span=root_span,
-                kind="compute",
-                io_in={"prompt_len": len(prompt_text)},
+            request_id=request_id,
+            trace_id=trace_id,
+            root_span=root_span,
+            span=SPAN_PROMPT_RESOLVE_STYLE,
+            parent_span=root_span,
+            kind="compute",
+            io_in={"prompt_len": len(prompt_text)},
         ):
             parsed_prompt, style_id, target_center = _resolve_style_and_target(
                 prompt_text=prompt_text,
                 llm_api_key=llm_api_key,
             )
 
-        llm_enabled = str(use_llm or "true").strip().lower() in {"1", "true", "yes", "on"}
-        api_key_for_step = str(llm_api_key or "").strip() or os.environ.get("LLM_API_KEY", "")
+        # 判断是否启用 LLM 功能，并获取 API 密钥
+        llm_enabled = str(use_llm or "true").strip().lower() in {
+            "1",
+            "true",
+            "yes",
+            "on",
+        }
+        api_key_for_step = str(llm_api_key or "").strip() or os.environ.get(
+            "LLM_API_KEY", ""
+        )
 
+        # 执行编排器进行音频调优
         try:
             with _trace_span(
-                    request_id=request_id,
-                    trace_id=trace_id,
-                    root_span=root_span,
-                    span=SPAN_ORCHESTRATOR_RUN,
-                    parent_span=root_span,
-                    kind="compute",
-                    io_in={
-                        "style_id": style_id,
-                        "target_center_db": target_center,
-                        "samplerate": sr,
-                        "samples": int(np.asarray(audio).size),
-                        "llm_enabled": llm_enabled,
-                    },
+                request_id=request_id,
+                trace_id=trace_id,
+                root_span=root_span,
+                span=SPAN_ORCHESTRATOR_RUN,
+                parent_span=root_span,
+                kind="compute",
+                io_in={
+                    "style_id": style_id,
+                    "target_center_db": target_center,
+                    "samplerate": sr,
+                    "samples": int(np.asarray(audio).size),
+                    "llm_enabled": llm_enabled,
+                },
             ):
                 result = _run_orchestrator(
                     audio=audio,
@@ -578,14 +640,15 @@ def run_audio_tune(
                 message=str(e),
             )
 
+        # 构建最终响应输出
         total_elapsed = (time.perf_counter() - started) * 1000.0
         with _trace_span(
-                request_id=request_id,
-                trace_id=trace_id,
-                root_span=root_span,
-                span=SPAN_RESPONSE_BUILD,
-                parent_span=root_span,
-                kind="compute",
+            request_id=request_id,
+            trace_id=trace_id,
+            root_span=root_span,
+            span=SPAN_RESPONSE_BUILD,
+            parent_span=root_span,
+            kind="compute",
         ):
             out = _build_agent_tune_success_out(
                 result=result,
@@ -605,7 +668,9 @@ def run_audio_tune(
                 total_elapsed=float(total_elapsed),
             )
 
+        # 处理自动评判结果（如果存在）
         auto_judge = out.get("auto_judge") if isinstance(out, dict) else None
+        
         if isinstance(auto_judge, dict):
             _trace_emit(
                 request_id=request_id,
@@ -630,17 +695,30 @@ def run_audio_tune(
                             "error_code": str(auto_judge.get("error_code") or ""),
                             "reason": str(auto_judge.get("reason") or ""),
                             "error_detail": str(auto_judge.get("error_detail") or ""),
-                            "provider_error": str(auto_judge.get("provider_error") or ""),
+                            "provider_error": str(
+                                auto_judge.get("provider_error") or ""
+                            ),
                         }
                     }
                 },
             )
 
-        if isinstance(auto_judge, dict) and auto_judge.get("enabled") and not auto_judge.get("ok"):
-            raw_error_code = str(auto_judge.get("error_code") or "ab_judge_failed").strip()
+        # 根据自动评判结果决定是否继续返回或报错
+        if (
+            isinstance(auto_judge, dict)
+            and auto_judge.get("enabled")
+            and not auto_judge.get("ok")
+        ):
+            raw_error_code = str(
+                auto_judge.get("error_code") or "ab_judge_failed"
+            ).strip()
             reason = str(auto_judge.get("reason") or "ab_judge_failed").strip()
 
-            if raw_error_code == "ab_judge_unknown" and reason == "ab_judge_missing_result":
+            # 对特定错误码进行转换和降级处理
+            if (
+                raw_error_code == "ab_judge_unknown"
+                and reason == "ab_judge_missing_result"
+            ):
                 error_code = "ab_judge_failed"
             else:
                 error_code = raw_error_code or "ab_judge_failed"
@@ -656,7 +734,7 @@ def run_audio_tune(
             if provider_error:
                 message += f" | provider_error={provider_error}"
 
-            # 对“缺结果”类错误降级，不中断主调优成功返回
+            # 对"缺结果"类错误降级处理，不中断主调优成功返回
             if reason == "ab_judge_missing_result":
                 _log_warning(
                     "auto_judge_missing_result_degraded error_code=%s reason=%s error_detail=%s provider_error=%s",
@@ -686,6 +764,7 @@ def run_audio_tune(
                     },
                 )
             else:
+                # 其他自动评判错误则终止返回错误
                 _log_error(
                     "auto_judge_failed_raised error_code=%s reason=%s error_detail=%s provider_error=%s",
                     error_code,
@@ -741,6 +820,7 @@ def run_audio_tune(
                     message=message,
                 )
 
+        # 记录最终的追踪摘要信息
         _trace_emit(
             request_id=request_id,
             trace_id=trace_id,
@@ -1015,7 +1095,11 @@ def llm_parse_prompt(
         root_span=root_span,
         span=root_span,
         kind="service",
-        io_in={"prompt_len": len(str(prompt or "").strip()), "api_url": api_url, "model": model_name},
+        io_in={
+            "prompt_len": len(str(prompt or "").strip()),
+            "api_url": api_url,
+            "model": model_name,
+        },
     ):
         if not api_key or not prompt.strip():
             out = _style_fallback_with_trace(
@@ -1035,7 +1119,12 @@ def llm_parse_prompt(
                 status="ok",
                 kind="summary",
                 fields={"fallback_reason": "missing_api_key_or_empty_prompt"},
-                io={"out": {"style_id": out.get("style_id"), "confidence": out.get("confidence")}},
+                io={
+                    "out": {
+                        "style_id": out.get("style_id"),
+                        "confidence": out.get("confidence"),
+                    }
+                },
             )
             return out
 
@@ -1047,7 +1136,10 @@ def llm_parse_prompt(
             " optional suggested_tuning (gain_db, eq_low_db, eq_presence_db, compressor_ratio, compressor_threshold_db, noise_reduction, gate_db)."
         )
         user_msg = f"Prompt: {prompt}\n\nReturn the JSON object only."
-        headers = {"Content-Type": "application/json", "Authorization": f"Bearer {api_key}"}
+        headers = {
+            "Content-Type": "application/json",
+            "Authorization": f"Bearer {api_key}",
+        }
 
         attempts: list[tuple[str, str]] = []
         seen: set[tuple[str, str]] = set()
@@ -1067,7 +1159,10 @@ def llm_parse_prompt(
         if response_api_url:
             _add_attempt("responses", response_api_url)
         if "/chat/completions" not in api_url.lower():
-            _add_attempt("chat_completions", "https://modelservice.jdcloud.com/v1/chat/completions")
+            _add_attempt(
+                "chat_completions",
+                "https://modelservice.jdcloud.com/v1/chat/completions",
+            )
 
         _log_info(
             "llm_parse_prompt_request_plan model=%s api_key=%s attempts=%s",
@@ -1104,7 +1199,12 @@ def llm_parse_prompt(
                     span=SPAN_LLM_PARSE_HTTP,
                     parent_span=root_span,
                     kind="external_call",
-                    io_in={"api_url": url, "model": model_name, "style": style, "attempt_id": attempt_id},
+                    io_in={
+                        "api_url": url,
+                        "model": model_name,
+                        "style": style,
+                        "attempt_id": attempt_id,
+                    },
                 ):
                     req = urllib.request.Request(
                         url,
@@ -1161,7 +1261,12 @@ def llm_parse_prompt(
                         status="ok",
                         kind="summary",
                         fields={"fallback_reason": "llm_content_not_json"},
-                        io={"out": {"style_id": out.get("style_id"), "confidence": out.get("confidence")}},
+                        io={
+                            "out": {
+                                "style_id": out.get("style_id"),
+                                "confidence": out.get("confidence"),
+                            }
+                        },
                     )
                     return out
 
@@ -1180,7 +1285,12 @@ def llm_parse_prompt(
                     stage="summary",
                     status="ok",
                     kind="summary",
-                    io={"out": {"style_id": out.get("style_id"), "confidence": out.get("confidence")}},
+                    io={
+                        "out": {
+                            "style_id": out.get("style_id"),
+                            "confidence": out.get("confidence"),
+                        }
+                    },
                 )
                 return out
 
@@ -1228,8 +1338,16 @@ def llm_parse_prompt(
             stage="summary",
             status="error",
             kind="summary",
-            fields={"error": last_error or last_error_code, "fallback_reason": last_error_code},
-            io={"out": {"style_id": out.get("style_id"), "confidence": out.get("confidence")}},
+            fields={
+                "error": last_error or last_error_code,
+                "fallback_reason": last_error_code,
+            },
+            io={
+                "out": {
+                    "style_id": out.get("style_id"),
+                    "confidence": out.get("confidence"),
+                }
+            },
         )
         return out
 
