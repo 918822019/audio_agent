@@ -22,8 +22,6 @@ from audio_agent.api.tune import profile_optimizer
 from audio_agent.api.tune import tools as agent_tools_mod
 from audio_agent.api.tune import orchestrator
 from audio_agent.api.tune import response_builder
-from audio_agent.api.style_presets import target_center_db as style_target_center_db
-from audio_agent.api.services.error_utils import normalize_error_code
 
 
 JsonDict = dict[str, Any]
@@ -185,7 +183,6 @@ def _read_upload_bytes(upload_file) -> bytes:
 
 
 def _decode_audio_bytes(raw: bytes) -> tuple[np.ndarray, int]:
-    # 先按标准 WAV 解码
     try:
         with wave.open(io.BytesIO(raw), "rb") as wf:
             sr = int(wf.getframerate())
@@ -202,7 +199,6 @@ def _decode_audio_bytes(raw: bytes) -> tuple[np.ndarray, int]:
     except Exception:
         pass
 
-    # WAV 失败则尝试 soundfile（支持更多格式）
     try:
         import soundfile as sf  # type: ignore
 
@@ -307,16 +303,20 @@ def _build_error_out(*, request_id: str, trace_id: str, code: str, message: str)
         "ok": False,
         "request_id": request_id,
         "trace_id": trace_id,
-        "error": {"code": normalize_error_code(code), "message": str(message)},
+        "error": {"code": str(code), "message": str(message)},
     }
 
 
 def _resolve_style_and_target(*, prompt_text: str, llm_api_key: str) -> tuple[dict[str, Any], str, float]:
     parsed_prompt = llm_parse_prompt(prompt_text, api_key_override=(llm_api_key or None))
     style_id = str(parsed_prompt.get("style_id") or "natural_chat")
-    target_center = style_target_center_db(style_id)
-    if not isinstance(target_center, (int, float)):
-        target_center = -47.0
+    target_center_map = {
+        "natural_chat": -47.0,
+        "clear_bright": -44.0,
+        "warm_close": -40.0,
+        "radio_host": -42.0,
+    }
+    target_center = target_center_map.get(style_id, -47.0)
     return parsed_prompt, style_id, float(target_center)
 
 
@@ -1060,16 +1060,16 @@ def _emit_ab_judge_completed(
 
 def _ab_judge_error_code(message: str) -> str:
     if message.startswith("ab_judge_missing_api_key"):
-        return normalize_error_code("ab_judge_missing_api_key")
+        return "ab_judge_missing_api_key"
     if message.startswith("ab_judge_gateway_error"):
-        return normalize_error_code("ab_judge_gateway_error")
+        return "ab_judge_gateway_error"
     if message.startswith("ab_judge_http_error"):
-        return normalize_error_code("ab_judge_http_error")
+        return "ab_judge_http_error"
     if message.startswith("ab_judge_network_error"):
-        return normalize_error_code("ab_judge_network_error")
+        return "ab_judge_network_error"
     if message.startswith("ab_judge_parse_failed"):
-        return normalize_error_code("ab_judge_parse_failed")
-    return normalize_error_code("ab_judge_failed")
+        return "ab_judge_parse_failed"
+    return "ab_judge_failed"
 
 
 def _build_ab_judge_success_response(
@@ -1113,7 +1113,7 @@ def make_ab_judge_result(
 
     if not str(prompt or "").strip() or not before_bytes or not after_bytes:
         return err_builder(
-            code=normalize_error_code("ab_judge_invalid_request"),
+            code="ab_judge_invalid_request",
             message="ab_judge_invalid_request: prompt and audio files are required",
             request_id=request_id,
             trace_id=trace_id,
