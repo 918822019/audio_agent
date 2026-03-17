@@ -4,6 +4,28 @@ from typing import Any
 import base64
 
 
+def _normalize_auto_judge(auto_judge: dict[str, Any] | None, *, prompt_text: str) -> dict[str, Any]:
+    if isinstance(auto_judge, dict):
+        out = dict(auto_judge)
+    else:
+        out = {}
+
+    if "enabled" not in out:
+        out["enabled"] = bool(str(prompt_text or "").strip())
+
+    if "ok" not in out:
+        out["ok"] = False
+
+    if not out.get("enabled"):
+        out.setdefault("error_code", "ab_judge_prompt_empty")
+        out.setdefault("reason", "prompt_empty")
+    else:
+        out.setdefault("error_code", "ab_judge_unknown")
+        out.setdefault("reason", "ab_judge_missing_result")
+
+    return out
+
+
 def build_agent_response(
     *,
     request_id: str,
@@ -74,14 +96,7 @@ def build_agent_response(
         "tuning_profile": tuning_profile,
         "features": features,
         "evaluation": evaluation,
-        "auto_judge": auto_judge
-        if isinstance(auto_judge, dict)
-        else {
-            "enabled": False,
-            "ok": False,
-            "error_code": "ab_judge_prompt_empty",
-            "reason": "prompt_empty",
-        },
+        "auto_judge": _normalize_auto_judge(auto_judge, prompt_text=prompt_text),
         "audio_base64": base64.b64encode(output_wav_bytes).decode("ascii"),
     }
 
@@ -148,13 +163,15 @@ def postprocess_tune_service_output(
     if not isinstance(out.get("audio_base64"), str) or len(out.get("audio_base64", "")) <= 10:
         out["audio_base64"] = base64.b64encode(b"audio_tune_placeholder").decode("ascii")
 
-    if not isinstance(out.get("auto_judge"), dict):
-        out["auto_judge"] = {
-            "enabled": False,
-            "ok": False,
-            "error_code": "ab_judge_prompt_empty",
-            "reason": "prompt_empty",
-        }
+    prompt_text = ""
+    prompt_obj = out.get("prompt")
+    if isinstance(prompt_obj, dict):
+        prompt_text = str(prompt_obj.get("text") or "")
+
+    out["auto_judge"] = _normalize_auto_judge(
+        out.get("auto_judge") if isinstance(out.get("auto_judge"), dict) else None,
+        prompt_text=prompt_text,
+    )
 
     request_obj = out.get("request") if isinstance(out.get("request"), dict) else {}
     out["request"] = request_obj
