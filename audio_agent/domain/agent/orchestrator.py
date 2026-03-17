@@ -7,8 +7,40 @@ import numpy as np
 import time
 
 
-# 模块级日志记录器，用于调试时输出运行信息（当前文件中未显式调用，保留便于扩展）
 logger = logging.getLogger(__name__)
+
+
+# =========================
+# Agent 架构分层（阅读导航）
+# =========================
+# L0 数据层:
+#   - BestState / CounterState / RuntimeState
+#
+# L1 基础能力层:
+#   - _to_float / _compute_combined_score / _relative_improve
+#   - _profile_changed_significantly / _call_numeric_step_compat
+#   - _ensure_thought / _compute_step_elapsed_ms
+#
+# L2 可观测性层:
+#   - _collect_upload_tune_step_event / _finalize_step_and_collect_event
+#
+# L3 策略与控制层:
+#   - _early_stop_decision / _stop_iteration
+#   - _init_runtime / _evaluate_current_step / _update_best_and_counters / _append_history
+#
+# L4 Agent Pipeline 阶段层:
+#   - _stage_evaluate_and_track   (Observe + Evaluate)
+#   - _stage_try_early_stop       (Policy Gate 1)
+#   - _select_next_profile        (Plan)
+#   - _stage_decide_next_profile  (Policy Gate 2 / Safety)
+#   - _stage_apply_decision       (Act)
+#   - _finalize_run               (Finalize)
+#
+# L5 对外编排入口:
+#   - run_agent_tuning_core
+#
+# 整体循环可理解为 OODA:
+#   Observe -> Orient/Evaluate -> Decide -> Act -> (next step)
 
 
 @dataclass
@@ -560,7 +592,7 @@ def _stage_evaluate_and_track(
     extract_features_fn: Callable[[np.ndarray, int], dict[str, Any]],
     evaluate_step_fn: Callable[[dict[str, Any], float], dict[str, Any]],
 ) -> dict[str, Any]:
-    # 阶段 1：评估当前 profile，并更新最佳点与计数，再落 history
+    # 阶段 1：Observe + Evaluate + Track
     applied, features, evaluation, combined_score = _evaluate_current_step(
         audio_data=audio_data,
         profile=profile,
@@ -613,7 +645,7 @@ def _stage_try_early_stop(
     step_min_ms: int,
     domain_events: list[dict[str, Any]],
 ) -> str | None:
-    # 阶段 2：检查是否满足提前停止条件
+    # 阶段 2：Policy Gate（早停闸门）
     early_stop = _early_stop_decision(
         evaluation=evaluation,
         good_small_fluct_count=counters.good_small_fluct_count,
@@ -654,7 +686,7 @@ def _select_next_profile(
     numeric_step_fn: Callable[..., dict[str, float]],
     llm_step_fn: Callable[..., dict[str, Any]],
 ) -> dict[str, Any]:
-    # 阶段 3A：选择下一步 profile（优先 LLM，必要时回退 numeric）
+    # 阶段 3A：Plan（候选动作生成：LLM 优先，numeric 兜底）
     if llm_enabled and llm_cooldown_left <= 0:
         try:
             llm_result = llm_step_fn(
@@ -676,7 +708,6 @@ def _select_next_profile(
                 "cooldown_consumed": False,
             }
         except Exception:
-            # LLM 调用异常：直接回退数值策略，标记异常错误码
             return {
                 "next_profile": _call_numeric_step_compat(
                     numeric_step_fn, profile, features, target_center, history
@@ -690,7 +721,6 @@ def _select_next_profile(
                 "cooldown_consumed": False,
             }
 
-    # LLM 不可用或处于冷却：走 numeric
     next_profile = _call_numeric_step_compat(
         numeric_step_fn, profile, features, target_center, history
     )
@@ -728,7 +758,7 @@ def _stage_decide_next_profile(
     numeric_step_fn: Callable[..., dict[str, float]],
     llm_step_fn: Callable[..., dict[str, Any]],
 ) -> dict[str, Any]:
-    # 阶段 3B：对选择结果做二次处理（thought 补全、计数器与冷却状态更新）
+    # 阶段 3B：Decide（策略闸门 + 安全护栏）
     selection = _select_next_profile(
         llm_enabled=llm_enabled,
         llm_cooldown_left=counters.llm_cooldown_left,
@@ -743,17 +773,14 @@ def _stage_decide_next_profile(
         llm_step_fn=llm_step_fn,
     )
 
-    # LLM 异常回退计数；累计过多触发冷却
     if selection["used_exception_fallback"]:
         counters.llm_invalid_count += 1
         if counters.llm_invalid_count >= 2:
             counters.llm_cooldown_left = 2
 
-    # 若本步消耗了冷却，则减少剩余冷却步数
     if selection["cooldown_consumed"]:
         counters.llm_cooldown_left -= 1
 
-    # 规范 thought 并同步写入 history
     step_thought = _ensure_thought(
         selection["step_thought"],
         llm_used=selection["step_llm_used"],
@@ -763,14 +790,12 @@ def _stage_decide_next_profile(
     history[-1]["llm_used"] = selection["step_llm_used"]
     selection["step_thought"] = step_thought
 
-    # 处理 LLM 逻辑层错误码（非异常抛出路径）
     llm_error_code = selection["llm_error_code"]
     if llm_error_code in llm_invalid_error_codes:
         counters.llm_invalid_count += 1
         if counters.llm_invalid_count >= 2:
             counters.llm_cooldown_left = 2
     elif selection["step_llm_used"]:
-        # LLM 正常工作时清零 invalid 计数，避免历史脏状态长期影响
         counters.llm_invalid_count = 0
 
     return selection
@@ -794,7 +819,7 @@ def _stage_apply_decision(
     numeric_step_fn: Callable[..., dict[str, float]],
     selection: dict[str, Any],
 ) -> dict[str, Any]:
-    # 阶段 4：应用“下一步决策”，可能更新 profile，也可能触发停止
+    # 阶段 4：Act（执行动作，更新世界状态）
     step_thought = selection["step_thought"]
     step_llm_used = selection["step_llm_used"]
     llm_tool_name = selection["llm_tool_name"]
@@ -802,7 +827,6 @@ def _stage_apply_decision(
     llm_error_code = selection["llm_error_code"]
     next_profile = selection["next_profile"]
 
-    # LLM 主动 finish：立即停止
     if llm_enabled and llm_tool_name == "finish":
         stop_reason = _stop_iteration(
             actions=actions,
@@ -829,7 +853,6 @@ def _stage_apply_decision(
         )
         return {"profile": profile, "stop_reason": stop_reason, "stopped": True}
 
-    # 若下一步 profile 没有显著变化，可能收敛停止，也可能首步强制回退 numeric
     changed = _profile_changed_significantly(profile, next_profile)
     if not changed:
         if step == 1:
@@ -868,7 +891,6 @@ def _stage_apply_decision(
                 )
                 return {"profile": forced_numeric, "stop_reason": None, "stopped": False}
 
-        # 非首步或强制 numeric 也无变化：判定收敛/到达参数极限
         action_name = "stop_no_profile_change"
         stop_reason = "profile_converged"
         error_db = evaluation.get("error_db")
@@ -899,7 +921,6 @@ def _stage_apply_decision(
         )
         return {"profile": profile, "stop_reason": stop_reason, "stopped": True}
 
-    # 有效更新：记录 action 并收尾本步
     action_name = llm_tool_name if llm_enabled and step_llm_used else "numeric_update"
     actions.append(
         {
@@ -937,7 +958,7 @@ def _stage_apply_decision(
 
 
 def _finalize_run(runtime: RuntimeState) -> dict[str, Any]:
-    # 若最后一步不是最佳步，则回滚到最佳快照，保证输出最优可用
+    # Finalize：若最后一步不是最佳步，则回滚到最佳快照，保证输出最优可用
     if runtime.best.step > 0 and runtime.best.step != len(runtime.history):
         runtime.actions.append(
             {
@@ -960,7 +981,6 @@ def _finalize_run(runtime: RuntimeState) -> dict[str, Any]:
         if runtime.best.evaluation is not None:
             runtime.final_evaluation = runtime.best.evaluation
 
-    # 写入流程完成事件
     total_elapsed_ms = (time.perf_counter() - runtime.started_at) * 1000.0
     runtime.domain_events.append(
         {
@@ -984,7 +1004,6 @@ def _finalize_run(runtime: RuntimeState) -> dict[str, Any]:
         }
     )
 
-    # 返回核心输出（含 agent_debug 与 domain_events 供上层使用）
     return {
         "applied_audio": runtime.applied,
         "profile": runtime.profile,
@@ -1026,8 +1045,8 @@ def run_agent_tuning_core(
     llm_step_fn: Callable[..., dict[str, Any]],
     default_profile_fn: Callable[[], dict[str, float]],
 ) -> dict[str, Any]:
-    # 主流程：
-    # 初始化 -> 每步评估 -> 早停判断 -> 决策下一步 -> 应用决策 -> 最终收口
+    # 编排入口（Orchestrator）：
+    # Init -> Observe/Evaluate -> PolicyGate -> Plan/Decide -> Act -> Finalize
     runtime = _init_runtime(
         audio_data=audio_data,
         samplerate=samplerate,
@@ -1042,10 +1061,8 @@ def run_agent_tuning_core(
     )
 
     for step in range(1, runtime.steps + 1):
-        # 记录本步起始时间，用于 step_min_ms 约束和统计
         step_started_at = time.perf_counter()
 
-        # 1) 评估当前参数并跟踪最佳状态
         step_state = _stage_evaluate_and_track(
             step=step,
             audio_data=audio_data,
@@ -1066,7 +1083,6 @@ def run_agent_tuning_core(
         runtime.final_features = features
         runtime.final_evaluation = evaluation
 
-        # 2) 尝试提前停止
         maybe_stop = _stage_try_early_stop(
             step=step,
             combined_score=combined_score,
@@ -1082,7 +1098,6 @@ def run_agent_tuning_core(
             runtime.stop_reason = maybe_stop
             break
 
-        # 3) 决定下一步 profile（LLM 或 numeric）
         selection = _stage_decide_next_profile(
             style_id=style_id,
             target_center=target_center,
@@ -1098,7 +1113,6 @@ def run_agent_tuning_core(
             llm_step_fn=llm_step_fn,
         )
 
-        # 4) 应用决策（可能更新 profile，也可能中止）
         applied_decision = _stage_apply_decision(
             step=step,
             llm_enabled=runtime.llm_enabled,
@@ -1121,5 +1135,4 @@ def run_agent_tuning_core(
             runtime.stop_reason = applied_decision["stop_reason"]
             break
 
-    # 5) 统一收尾并返回
     return _finalize_run(runtime)
