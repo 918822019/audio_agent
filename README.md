@@ -34,20 +34,65 @@ python examples/run_backend.py
 
 ---
 
+## 2.5 项目架构优化（2026-03-18）
+
+#### 🎯 结构改进
+
+- ✅ **后端**: 以 `audio_agent/extensions/` 作为扩展主目录（LLM 模型代理、请求工具）
+- ✅ **前端**: 模块化重组为 `frontend/{controls, services, styles, panels}`
+- ✅ **工具**: 新增 `audio_agent/utils/` 放置通用工具函数
+- ✅ **配置**: 新增 `audio_agent/types.py` 集中管理共享类型定义
+
+#### 🔄 迁移说明
+
+**原目录 → 新目录**:
+
+- `fandai/` → `audio_agent/extensions/llm_models/` (LLM 模型代理服务)
+- `audio_agent/request/` → `audio_agent/extensions/request_tools/` (AB 评测、调优工具)
+- 根目录 `extensions/` → **兼容层（shim）**，仅用于历史导入兼容
+- `audio_agent/domain/` → **保留**（当前编排流程仍依赖）
+
+**非 Python 资产归档**:
+
+- `audio_agent/extensions/assets/llm_models/`：示例音频、配置脚本、模型说明文档
+- `audio_agent/extensions/assets/request_tools/`：请求工具相关样例输出音频
+- 根目录 `extensions/` 仅保留 Python 兼容转发文件
+
+**结构校验命令**:
+
+- `python tools/validate_structure.py`
+
+**导入路径更新** (如有自定义代码):
+
+```python
+# 旧 → 新
+from fandai.fandai import ...
+  ↓
+from audio_agent.extensions.llm_models.fandai import ...
+
+from audio_agent.request.ab_judge import ...
+  ↓
+from audio_agent.extensions.request_tools.ab_judge import ...
+```
+
+👉 详见 [ARCHITECTURE_MIGRATION.md](ARCHITECTURE_MIGRATION.md)
+
+---
+
 ## 3. 文档阅读顺序（推荐）
 
 > 文档较多，请按下面顺序阅读，避免跳读导致重复信息负担。
 
-1) `docs/getting-started.md`  
+1. `docs/getting-started.md`  
    快速上手与常见命令（最少必要信息）
 
-2) `docs/docs_and_examples_guide.md`  
-   文档与示例导航中枢（看全貌、找入口）
+2. `examples/README.md`  
+   官方示例导航（**→ 新增：强烈推荐新手优先阅读**)
 
-3) `docs/agent_architecture.md`  
+3. `docs/agent_architecture.md`  
    架构分层与调用关系
 
-4) 领域文档（按需）  
+4. 领域文档（按需）
    - `docs/hardware.md`
    - `docs/analysis.md`
    - `docs/decision.md`
@@ -55,11 +100,11 @@ python examples/run_backend.py
    - `docs/event_schema.md`
    - `docs/error_codes.md`
 
-5) 开发与维护  
+5. 开发与维护
    - `docs/development.md`
-   - `docs/project_structure.md`
+   - `docs/architecture_migration.md` (**→ 新增：架构迁移细节**)
 
-6) 计划与进度  
+6. 计划与进度
    - `docs/plan.md`
    - `docs/plan_completed.md`
    - `docs/plan_pending.md`

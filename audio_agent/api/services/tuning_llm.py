@@ -5,6 +5,7 @@ import json
 import os
 import time
 import wave
+import base64
 import urllib.error
 import urllib.request
 import logging
@@ -614,7 +615,11 @@ def run_audio_tune(
                 )
             _log_info(
                 "run_audio_tune_orchestrator_ok result_keys=%s",
-                list(result.keys()) if isinstance(result, dict) else type(result).__name__,
+                (
+                    list(result.keys())
+                    if isinstance(result, dict)
+                    else type(result).__name__
+                ),
             )
         except Exception as e:
             logger.exception("run_audio_tune.orchestrator_failed")
@@ -651,6 +656,60 @@ def run_audio_tune(
                 min_step_ms=int(min_step_ms),
                 total_elapsed=float(total_elapsed),
             )
+
+        if isinstance(out, dict):
+            prompt_for_judge = str(prompt_text or "").strip()
+            if prompt_for_judge:
+                try:
+                    after_b64 = out.get("audio_base64")
+                    after_bytes = (
+                        base64.b64decode(after_b64)
+                        if isinstance(after_b64, str) and after_b64.strip()
+                        else b""
+                    )
+                except Exception:
+                    after_bytes = b""
+
+                auto_result = make_ab_judge_result(
+                    prompt=prompt_for_judge,
+                    before_bytes=raw,
+                    after_bytes=after_bytes,
+                    mime_type="audio/wav",
+                    llm_api_key=api_key_for_step,
+                    request_id=request_id,
+                    trace_id=trace_id,
+                    notify_fn=api_events.notify,
+                    err_builder=_build_error_out,
+                )
+
+                if isinstance(auto_result, dict) and auto_result.get("ok") is True:
+                    out["auto_judge"] = {
+                        "enabled": True,
+                        "ok": True,
+                        "winner": auto_result.get("winner"),
+                        "confidence": auto_result.get("confidence"),
+                        "reason": auto_result.get("reason"),
+                        "scores": auto_result.get("scores"),
+                        "elapsed_ms": auto_result.get("elapsed_ms"),
+                        "model": auto_result.get("model"),
+                        "api_url": auto_result.get("api_url"),
+                    }
+                else:
+                    err_obj = (
+                        auto_result.get("error")
+                        if isinstance(auto_result, dict)
+                        and isinstance(auto_result.get("error"), dict)
+                        else {}
+                    )
+                    code = str(err_obj.get("code") or "ab_judge_failed")
+                    message = str(err_obj.get("message") or "").strip()
+                    out["auto_judge"] = {
+                        "enabled": True,
+                        "ok": False,
+                        "error_code": code,
+                        "reason": code,
+                        "error_detail": message,
+                    }
 
         _log_info(
             "run_audio_tune_out_built ok=%s mode=%s keys=%s",
@@ -743,89 +802,34 @@ def run_audio_tune(
                 provider_error,
             )
 
-            if reason == "ab_judge_missing_result":
-                _log_warning(
-                    "auto_judge_missing_result_degraded error_code=%s reason=%s error_detail=%s provider_error=%s",
-                    error_code,
-                    reason,
-                    error_detail,
-                    provider_error,
-                )
-                _trace_emit(
-                    request_id=request_id,
-                    trace_id=trace_id,
-                    root_span=root_span,
-                    span=SPAN_AUTO_JUDGE_DEGRADED,
-                    parent_span=root_span,
-                    stage="summary",
-                    status="ok",
-                    kind="summary",
-                    fields={
-                        "error_code": error_code,
-                        "reason": reason,
-                    },
-                    io={
-                        "out": {
-                            "degraded": True,
-                            "continue_main_tune": True,
-                        }
-                    },
-                )
-            else:
-                _log_error(
-                    "auto_judge_failed_raised error_code=%s reason=%s error_detail=%s provider_error=%s",
-                    error_code,
-                    reason,
-                    error_detail,
-                    provider_error,
-                )
-                _trace_emit(
-                    request_id=request_id,
-                    trace_id=trace_id,
-                    root_span=root_span,
-                    span=SPAN_AUTO_JUDGE_RAISE_ERROR,
-                    parent_span=root_span,
-                    stage="summary",
-                    status="error",
-                    kind="summary",
-                    fields={
-                        "error_code": error_code,
-                        "reason": reason,
-                    },
-                    io={
-                        "out": {
-                            "degraded": False,
-                            "continue_main_tune": False,
-                        }
-                    },
-                )
-
-                _trace_emit(
-                    request_id=request_id,
-                    trace_id=trace_id,
-                    root_span=root_span,
-                    span=root_span,
-                    stage="summary",
-                    status="error",
-                    kind="summary",
-                    fields={
-                        "error_code": error_code,
-                        "reason": reason,
-                    },
-                    io={
-                        "out": {
-                            "ok": False,
-                            "error_code": error_code,
-                        }
-                    },
-                )
-
-                return _build_error_out(
-                    request_id=request_id,
-                    trace_id=trace_id,
-                    code=error_code,
-                    message=message,
-                )
+            _log_warning(
+                "auto_judge_failed_degraded error_code=%s reason=%s error_detail=%s provider_error=%s",
+                error_code,
+                reason,
+                error_detail,
+                provider_error,
+            )
+            _trace_emit(
+                request_id=request_id,
+                trace_id=trace_id,
+                root_span=root_span,
+                span=SPAN_AUTO_JUDGE_DEGRADED,
+                parent_span=root_span,
+                stage="summary",
+                status="ok",
+                kind="summary",
+                fields={
+                    "error_code": error_code,
+                    "reason": reason,
+                },
+                io={
+                    "out": {
+                        "degraded": True,
+                        "continue_main_tune": True,
+                        "message": message,
+                    }
+                },
+            )
 
         _trace_emit(
             request_id=request_id,

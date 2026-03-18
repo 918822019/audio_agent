@@ -10,7 +10,9 @@ from audio_agent.api.tune.response_builder import postprocess_tune_service_outpu
 from audio_agent.api import events as api_events
 
 
-def _emit_trace(request_id: str, trace_id: str, span: str, stage: str, status: str, **fields: Any) -> None:
+def _emit_trace(
+    request_id: str, trace_id: str, span: str, stage: str, status: str, **fields: Any
+) -> None:
     """
     发送统一 trace 事件（service 层）。
 
@@ -39,13 +41,17 @@ def _emit_trace(request_id: str, trace_id: str, span: str, stage: str, status: s
     - 该函数是 service 层最底层 trace 发送器；
     - 上层函数通过 _trace_start/_trace_end_ok/_trace_end_error 复用。
     """
+    # 复制一份字段，避免修改外部传入的可变映射。
     payload_fields = dict(fields)
 
-    # io 字段单独提取，避免和普通字段混在一起
+    # io 字段作为输入/输出摘要单独存放，便于前端或追踪系统直观展示。
+    # 如果调用方未传 io，则使用空字典；同时校验类型，保证后续调用不会抛出异常。
     io_payload = payload_fields.pop("io", {})
     if not isinstance(io_payload, dict):
         io_payload = {}
 
+    # 构造 trace 事件并通知上层事件系统。api_events.build_trace_event
+    # 会把这些字段标准化为统一的 trace 结构（包括 source/span/stage/status 等）。
     api_events.notify(
         api_events.build_trace_event(
             request_id=request_id,
@@ -81,7 +87,10 @@ def _trace_start(
     - **fields:
       额外结构化字段，如 mode/mime_type 等。
     """
+    # 使用 perf_counter 提供高精度的相对时间戳，用于测量耗时（而非系统时间）。
     started = time.perf_counter()
+
+    # 发送开始事件：trace 的 io.in 部分记录输入摘要，其他字段可由调用者传入。
     _emit_trace(
         request_id,
         trace_id,
@@ -114,6 +123,8 @@ def _trace_end_ok(
     - **fields:
       可附加额外结构化字段。
     """
+    # 计算耗时并发送结束事件。将输出摘要写入 trace.io.out，其他结构化字段
+    # （例如 elapsed_ms、error）写入 fields 便于后续聚合和告警。
     _emit_trace(
         request_id,
         trace_id,
@@ -141,6 +152,7 @@ def _trace_end_error(
     - error:
       捕获到的异常对象，将被转成字符串写入 fields.error。
     """
+    # 发生异常时将异常字符串化存入 fields.error，仍然上报耗时，方便定位慢失败场景。
     _emit_trace(
         request_id,
         trace_id,
@@ -177,13 +189,17 @@ def _build_tune_service_io(
     - filename:
       上传文件名（用于快速定位请求来源）。
     """
+    # 这里只记录输入摘要（长度、开关、是否提供 key、文件名），避免把敏感或过大的内容写入 trace。
     return {
         "mode": mode,
         "max_steps": max_steps,
         "min_step_ms": min_step_ms,
+        # 只记录 prompt 长度，避免将全文写入日志导致隐私或日志膨胀问题。
         "prompt_len": len(str(prompt or "")),
         "use_llm": use_llm,
+        # 仅记录 API key 是否存在，不记录具体值。
         "llm_api_key_present": bool(str(llm_api_key or "").strip()),
+        # 上传对象可能是 werkzeug/FileStorage 或类似对象，尝试读取 filename 属性用于排查。
         "filename": getattr(upload_file, "filename", "<unknown>"),
     }
 
@@ -199,6 +215,7 @@ def safe_json_float(value: Any):
     作用：
     - 防止 NaN/Inf 在 JSON 序列化或前端展示时引发异常。
     """
+    # 将任意数值转为 Python float，若为 NaN/Inf 则返回 None，以免 JSON 序列化或前端出现问题。
     val = float(value)
     return val if np.isfinite(val) else None
 
@@ -215,6 +232,7 @@ def clamp_int(value: Any, default: int, min_v: int, max_v: int) -> int:
     - min_v/max_v:
       安全范围边界。
     """
+    # 尝试把外部不可信输入转为整数，出错时使用默认值；最后钳制到安全范围内。
     try:
         parsed = int(value)
     except Exception:
@@ -236,10 +254,14 @@ def extract_stream_params(payload: dict) -> dict:
     - loops:
       循环次数，范围 [1, 20]
     """
+    # 规范化流参数，并应用安全边界，防止用户传入极端值导致内存/CPU 问题。
     return {
         "samplerate": clamp_int(payload.get("samplerate", 48000), 48000, 8000, 192000),
         "channels": clamp_int(payload.get("channels", 1), 1, 1, 2),
-        "frames_per_block": clamp_int(payload.get("frames_per_block", 4800), 4800, 256, 96000),
+        # frames_per_block 决定单次读取大小，过大可能占用大量内存，过小又影响统计稳定性。
+        "frames_per_block": clamp_int(
+            payload.get("frames_per_block", 4800), 4800, 256, 96000
+        ),
         "loops": clamp_int(payload.get("loops", 5), 5, 1, 20),
     }
 
@@ -276,16 +298,24 @@ def collect_stream_metrics(stream, frames_per_block: int, loops: int, samplerate
     peak_values = []
 
     for _ in range(loops):
+        # stream.read 可能返回原始数组，也可能返回 (data, overflow_flag) 这类元组，兼容两种情况。
         chunk = stream.read(frames_per_block)
         data = chunk[0] if isinstance(chunk, tuple) else chunk
+
+        # 保证转为一维的 float64 numpy 数组，方便后续分析函数统一处理。
         arr = np.asarray(data, dtype=np.float64).reshape(-1)
 
+        # 使用 analysis.dynamics 提供的工具计算 rms/peak，随后用 safe_json_float 过滤 NaN/Inf
         rms_value = safe_json_float(rms_db(arr))
         peak_value = safe_json_float(peak_db(arr))
+
+        # 计算频段能量，band_levels_db 返回 dict，例如 {'low': -10.0, 'mid': -30.0, ...}
         bands = band_levels_db(arr, samplerate=samplerate)
         band_values = {k: safe_json_float(v) for k, v in bands.items()}
 
-        iterations.append({"rms_db": rms_value, "peak_db": peak_value, "bands_db": band_values})
+        iterations.append(
+            {"rms_db": rms_value, "peak_db": peak_value, "bands_db": band_values}
+        )
         rms_values.append(rms_value)
         peak_values.append(peak_value)
 
@@ -307,11 +337,13 @@ def build_summary(rms_values: list, peak_values: list, elapsed_ms: float) -> dic
     备注：
     - 若无有效值，avg_* 返回 None。
     """
+    # 过滤掉 None（表示不可用的采样结果），再计算平均值。若所有值均为 None，则返回 None。
     finite_rms = [v for v in rms_values if v is not None]
     finite_peak = [v for v in peak_values if v is not None]
     return {
         "avg_rms_db": (safe_json_float(np.mean(finite_rms)) if finite_rms else None),
         "avg_peak_db": (safe_json_float(np.mean(finite_peak)) if finite_peak else None),
+        # 保证 elapsed_ms 为 float 类型，方便 JSON 序列化和前端显示。
         "elapsed_ms": float(elapsed_ms),
     }
 
@@ -320,6 +352,7 @@ def style_from_prompt(prompt: str) -> dict:
     """
     兼容导出：通过 services 层转发 prompt 风格解析。
     """
+    # 将解析请求转发到底层 LLM 服务；service 层保留一层代理，便于未来做缓存/鉴权/限流。
     return tuning_llm.parse_style_from_prompt(prompt)
 
 
@@ -327,6 +360,7 @@ def llm_parse_prompt(prompt: str, api_key_override: str | None = None) -> dict:
     """
     兼容导出：通过 services 层转发 LLM prompt 解析。
     """
+    # 统一入口，允许上层覆盖 API key（仅用于特殊调试场景）。
     return tuning_llm.llm_parse_prompt(prompt=prompt, api_key_override=api_key_override)
 
 
@@ -364,7 +398,10 @@ def run_audio_tune(
     返回：
     - dict: 标准化后的调优结果对象。
     """
+    # Service 层 span 标识，用于链路追踪系统聚合调用链路。
     span = "tuning_service.run_audio_tune"
+
+    # 发送 start trace，并记录输入摘要（使用 _build_tune_service_io 避免敏感信息泄露）。
     started = _trace_start(
         request_id=request_id,
         trace_id=trace_id,
@@ -381,6 +418,7 @@ def run_audio_tune(
         ),
     )
     try:
+        # 调用底层 LLM-run 流程执行实际调优逻辑；传入 request/trace id 以便下层继续上报链路信息。
         out = tuning_llm.run_audio_tune(
             upload_file=upload_file,
             mode=mode,
@@ -394,6 +432,8 @@ def run_audio_tune(
             logger=logger,
         )
 
+        # 对下层返回的结果做统一化处理：填充默认字段、校验结构、生成历史摘要等，
+        # 使上层调用者可直接消费稳定的输出格式。
         out = postprocess_tune_service_output(
             out=out,
             request_id=request_id,
@@ -403,6 +443,7 @@ def run_audio_tune(
             max_steps=max_steps,
         )
 
+        # 上报成功结束 trace，并在 io.out 中包含若干摘要字段以便快速排查。
         _trace_end_ok(
             request_id=request_id,
             trace_id=trace_id,
@@ -418,6 +459,7 @@ def run_audio_tune(
         )
         return out
     except Exception as e:
+        # 失败时务必记录 error trace，随后向上抛出异常由 handler 层统一处理（返回给客户端或重试）。
         _trace_end_error(
             request_id=request_id,
             trace_id=trace_id,
@@ -467,7 +509,10 @@ def make_ab_judge_result(
     返回：
     - dict: AB 评测结果对象。
     """
+    # AB 评测的 service span
     span = "tuning_service.make_ab_judge_result"
+
+    # 上报开始 trace，并记录输入大小/mime/是否提供 key 等关键信息，便于排查大文件或错误格式。
     started = _trace_start(
         request_id=request_id,
         trace_id=trace_id,
@@ -482,6 +527,7 @@ def make_ab_judge_result(
         },
     )
     try:
+        # 转发到 LLM 层进行 AB 判定。notify_fn 用于异步上报中间事件，err_builder 用于统一构建错误对象。
         out = tuning_llm.make_ab_judge_result(
             prompt=prompt,
             before_bytes=before_bytes,
@@ -494,6 +540,7 @@ def make_ab_judge_result(
             err_builder=err_builder,
         )
 
+        # 上报结束 trace，io.out 包含判定结果摘要（胜者、置信度、耗时等）。
         _trace_end_ok(
             request_id=request_id,
             trace_id=trace_id,

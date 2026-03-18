@@ -350,7 +350,9 @@ def _build_responses_body(
         "input": [
             {
                 "role": "system",
-                "content": [{"type": "text", "text": "你是专业音频调音师，只输出 JSON。"}],
+                "content": [
+                    {"type": "text", "text": "你是专业音频调音师，只输出 JSON。"}
+                ],
             },
             {
                 "role": "user",
@@ -449,7 +451,9 @@ def _build_prompt_fallback_result(
 def _resolve_prompt_style_id(
     parsed: dict[str, Any], style_target_center_db: dict[str, float] | None
 ) -> str:
-    style_id = str(parsed.get("style_id") or parsed.get("parsed_style_id") or "natural_chat")
+    style_id = str(
+        parsed.get("style_id") or parsed.get("parsed_style_id") or "natural_chat"
+    )
     if style_target_center_db and style_id not in style_target_center_db:
         return "natural_chat"
     return style_id
@@ -462,11 +466,22 @@ def llm_parse_prompt(
     api_key_override: str | None = None,
 ) -> dict[str, Any]:
     style_target_center_db = style_target_center_db or {}
-    fallback_fn = style_fallback_fn or (lambda _p: {"style_id": "natural_chat", "confidence": 0.0, "reason": "keyword_fallback", "matched": [], "scores": {}, "llm_trace": []})
+    fallback_fn = style_fallback_fn or (
+        lambda _p: {
+            "style_id": "natural_chat",
+            "confidence": 0.0,
+            "reason": "keyword_fallback",
+            "matched": [],
+            "scores": {},
+            "llm_trace": [],
+        }
+    )
 
     model_name = os.environ.get("LLM_MODEL", "gpt-4o-mini")
     api_key = str(api_key_override or "").strip()
-    api_url = os.environ.get("LLM_API_URL", "https://api.openai.com/v1/chat/completions")
+    api_url = os.environ.get(
+        "LLM_API_URL", "https://api.openai.com/v1/chat/completions"
+    )
 
     if not api_key or not str(prompt or "").strip():
         return _build_prompt_fallback_result(
@@ -482,7 +497,7 @@ def llm_parse_prompt(
 
     system_msg = (
         "Map prompt to one style_id from: natural_chat, clear_bright, warm_close, radio_host. "
-        "Return JSON only: {\"style_id\":\"...\",\"confidence\":0~1,\"reason\":\"...\",\"matched\":[],\"scores\":{}}"
+        'Return JSON only: {"style_id":"...","confidence":0~1,"reason":"...","matched":[],"scores":{}}'
     )
     payload = {
         "model": model_name,
@@ -512,9 +527,22 @@ def llm_parse_prompt(
             "style_id": style_id,
             "confidence": float(parsed.get("confidence") or 0.0),
             "reason": str(parsed.get("reason") or "llm_parsed"),
-            "matched": parsed.get("matched") if isinstance(parsed.get("matched"), list) else [],
-            "scores": parsed.get("scores") if isinstance(parsed.get("scores"), dict) else {},
-            "llm_trace": [{"attempted": True, "source": "llm", "reason": "llm_success", "elapsed_ms": _elapsed_ms(started), "model": model_name, "api_url": api_url}],
+            "matched": (
+                parsed.get("matched") if isinstance(parsed.get("matched"), list) else []
+            ),
+            "scores": (
+                parsed.get("scores") if isinstance(parsed.get("scores"), dict) else {}
+            ),
+            "llm_trace": [
+                {
+                    "attempted": True,
+                    "source": "llm",
+                    "reason": "llm_success",
+                    "elapsed_ms": _elapsed_ms(started),
+                    "model": model_name,
+                    "api_url": api_url,
+                }
+            ],
         }
     except urllib.error.HTTPError as exc:
         return _build_prompt_fallback_result(
@@ -574,7 +602,9 @@ def _resolve_llm_step_config(
     }
 
 
-def _build_llm_attempt_plan(api_url: str, response_api_url: str) -> list[tuple[str, str]]:
+def _build_llm_attempt_plan(
+    api_url: str, response_api_url: str
+) -> list[tuple[str, str]]:
     attempts: list[tuple[str, str]] = []
     seen: set[tuple[str, str]] = set()
 
@@ -924,7 +954,19 @@ def llm_step_agent_profile(
         tool_name = str(parsed.get("tool") or "").strip()
         tool_args = parsed.get("args") if isinstance(parsed.get("args"), dict) else {}
 
-        if not tool_name and parsed.get("args"):
+        if not tool_args and isinstance(parsed, dict):
+            legacy_keys = (
+                "gain_db",
+                "compressor_ratio",
+                "compressor_threshold_db",
+                "eq_low_db",
+                "eq_presence_db",
+            )
+            legacy_args = {key: parsed[key] for key in legacy_keys if key in parsed}
+            if legacy_args:
+                tool_args = legacy_args
+
+        if not tool_name and tool_args:
             tool_name = "adjust_all"
 
         _log_debug(
@@ -1101,7 +1143,9 @@ def llm_ab_judge_audio_pair(
         or os.environ.get("OPENAI_API_KEY")
         or os.environ.get("LLM_API_KEY")
     )
-    api_url = os.environ.get("AB_JUDGE_API_URL", "https://modelservice.jdcloud.com/v1/messages")
+    api_url = os.environ.get(
+        "AB_JUDGE_API_URL", "https://modelservice.jdcloud.com/v1/messages"
+    )
     timeout = int(os.environ.get("AB_JUDGE_TIMEOUT", "120"))
 
     if not api_key:
@@ -1134,7 +1178,11 @@ def llm_ab_judge_audio_pair(
         "winner": str(parsed.get("winner") or "tie"),
         "confidence": float(parsed.get("confidence") or 0.0),
         "reason": str(parsed.get("reason") or ""),
-        "scores": parsed.get("scores") if isinstance(parsed.get("scores"), dict) else {"before": 0.0, "after": 0.0},
+        "scores": (
+            parsed.get("scores")
+            if isinstance(parsed.get("scores"), dict)
+            else {"before": 0.0, "after": 0.0}
+        ),
         "elapsed_ms": 0.0,
         "model": model_name,
         "api_url": api_url,

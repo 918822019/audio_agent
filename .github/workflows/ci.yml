@@ -21,6 +21,9 @@ jobs:
           pip install -r requirements.txt || true
           pip install -e . || true
           pip install pytest black flake8 || true
+      - name: Validate structure
+        run: |
+          python tools/validate_structure.py
       - name: Run tests
         run: |
           # run formatter/linter checks then tests

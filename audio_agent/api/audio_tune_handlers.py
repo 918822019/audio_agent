@@ -13,6 +13,7 @@ from fastapi import UploadFile
 from audio_agent.api import events as api_events
 from audio_agent.api.services import tuning_service as tune_service
 from audio_agent.api.services.error_utils import build_error, normalize_error_code
+
 # 模块级说明：
 # 本模块负责实现 /audio/tune 和 /audio/ab_judge 两个 HTTP endpoint 的处理逻辑（handler 层），
 # 主要职责：
@@ -55,6 +56,7 @@ class TuneQueryContext:
     - io_in:
       入口输入摘要，用于 trace start 的 io.in。
     """
+
     req_id: str
     trc_id: str
     requested_mode: str
@@ -143,18 +145,26 @@ class _TraceSession:
         )
 
 
-def _log_info(msg: str, *args: Any, request_id: str | None = None, trace_id: str | None = None):
+def _log_info(
+    msg: str, *args: Any, request_id: str | None = None, trace_id: str | None = None
+):
     """
     统一 info 日志入口，自动补 request_id/trace_id 到 extra。
     """
-    logger.info(msg, *args, extra={"request_id": request_id or "-", "trace_id": trace_id or "-"})
+    logger.info(
+        msg, *args, extra={"request_id": request_id or "-", "trace_id": trace_id or "-"}
+    )
 
 
-def _log_exception(msg: str, *args: Any, request_id: str | None = None, trace_id: str | None = None):
+def _log_exception(
+    msg: str, *args: Any, request_id: str | None = None, trace_id: str | None = None
+):
     """
     统一 exception 日志入口，保留 traceback 并补链路上下文。
     """
-    logger.exception(msg, *args, extra={"request_id": request_id or "-", "trace_id": trace_id or "-"})
+    logger.exception(
+        msg, *args, extra={"request_id": request_id or "-", "trace_id": trace_id or "-"}
+    )
 
 
 @contextmanager
@@ -214,7 +224,13 @@ def _trace_span(
     try:
         yield
         elapsed_ms = round((time.perf_counter() - started) * 1000.0, 2)
-        _log_info("trace_end span=%s elapsed_ms=%s", span, elapsed_ms, request_id=request_id, trace_id=trace_id)
+        _log_info(
+            "trace_end span=%s elapsed_ms=%s",
+            span,
+            elapsed_ms,
+            request_id=request_id,
+            trace_id=trace_id,
+        )
 
         if trace is not None:
             trace.emit(
@@ -376,7 +392,9 @@ def _build_query_context(
     )
 
 
-def _emit_tune_chain_summary(*, req_id: str, trc_id: str, payload: dict[str, Any]) -> None:
+def _emit_tune_chain_summary(
+    *, req_id: str, trc_id: str, payload: dict[str, Any]
+) -> None:
     """
     发送 tune_chain_summary 汇总事件。
     """
@@ -391,7 +409,9 @@ def _emit_tune_chain_summary(*, req_id: str, trc_id: str, payload: dict[str, Any
     )
 
 
-def _build_tune_success_summary_payload(*, q: TuneQueryContext, out: dict[str, Any]) -> dict[str, Any]:
+def _build_tune_success_summary_payload(
+    *, q: TuneQueryContext, out: dict[str, Any]
+) -> dict[str, Any]:
     """
     构建成功汇总 payload。
 
@@ -399,8 +419,12 @@ def _build_tune_success_summary_payload(*, q: TuneQueryContext, out: dict[str, A
     - q: 请求上下文（入参与入口时间等）
     - out: service 返回对象
     """
-    agent_debug = out.get("agent_debug") if isinstance(out.get("agent_debug"), dict) else {}
-    evaluation = out.get("evaluation") if isinstance(out.get("evaluation"), dict) else {}
+    agent_debug = (
+        out.get("agent_debug") if isinstance(out.get("agent_debug"), dict) else {}
+    )
+    evaluation = (
+        out.get("evaluation") if isinstance(out.get("evaluation"), dict) else {}
+    )
 
     return {
         "ok": True,
@@ -416,7 +440,9 @@ def _build_tune_success_summary_payload(*, q: TuneQueryContext, out: dict[str, A
         "best_score": out.get("best_score"),
         "llm_invalid_count": agent_debug.get("llm_invalid_count"),
         "forced_numeric_count": agent_debug.get("forced_numeric_count"),
-        "total_elapsed_ms": round((time.perf_counter() - q.endpoint_started) * 1000.0, 2),
+        "total_elapsed_ms": round(
+            (time.perf_counter() - q.endpoint_started) * 1000.0, 2
+        ),
     }
 
 
@@ -439,7 +465,9 @@ def _build_tune_error_summary_payload(
         "requested_mode": q.requested_mode,
         "resolved_mode": q.resolved_mode,
         "service_ok": False,
-        "total_elapsed_ms": round((time.perf_counter() - q.endpoint_started) * 1000.0, 2),
+        "total_elapsed_ms": round(
+            (time.perf_counter() - q.endpoint_started) * 1000.0, 2
+        ),
     }
 
     if isinstance(out, dict):
@@ -462,7 +490,9 @@ def _build_tune_error_summary_payload(
     return payload
 
 
-def _emit_tune_final_summary_trace(*, trace: _TraceSession, out: dict[str, Any]) -> None:
+def _emit_tune_final_summary_trace(
+    *, trace: _TraceSession, out: dict[str, Any]
+) -> None:
     """
     发送 endpoint summary trace（成功分支）。
     """
@@ -484,12 +514,22 @@ def _emit_tune_final_summary_trace(*, trace: _TraceSession, out: dict[str, Any])
                 "mode": out.get("mode"),
                 "history_len": len(out.get("history") or []),
                 "actions_len": len(out.get("actions") or []),
-                "history_head": api_events.summarize_for_trace((out.get("history") or [])[:3]),
-                "actions_head": api_events.summarize_for_trace((out.get("actions") or [])[:3]),
+                "history_head": api_events.summarize_for_trace(
+                    (out.get("history") or [])[:3]
+                ),
+                "actions_head": api_events.summarize_for_trace(
+                    (out.get("actions") or [])[:3]
+                ),
                 "features": api_events.summarize_for_trace(out.get("features") or {}),
-                "evaluation": api_events.summarize_for_trace(out.get("evaluation") or {}),
-                "tuning_profile": api_events.summarize_for_trace(out.get("tuning_profile") or {}),
-                "auto_judge": api_events.summarize_for_trace(out.get("auto_judge") or {}),
+                "evaluation": api_events.summarize_for_trace(
+                    out.get("evaluation") or {}
+                ),
+                "tuning_profile": api_events.summarize_for_trace(
+                    out.get("tuning_profile") or {}
+                ),
+                "auto_judge": api_events.summarize_for_trace(
+                    out.get("auto_judge") or {}
+                ),
                 "has_audio_base64": isinstance(out.get("audio_base64"), str),
                 "audio_base64_len": len(out.get("audio_base64") or ""),
             }
@@ -521,7 +561,7 @@ def _run_tune_service(
     """
     return tune_service.run_audio_tune(
         upload_file=file,
-        mode=q.resolved_mode,
+        mode=q.requested_mode,
         max_steps=max_steps,
         min_step_ms=min_step_ms,
         prompt=prompt,
@@ -533,7 +573,9 @@ def _run_tune_service(
     )
 
 
-def _handle_tune_success(*, q: TuneQueryContext, trace: _TraceSession, out: dict[str, Any]) -> dict[str, Any]:
+def _handle_tune_success(
+    *, q: TuneQueryContext, trace: _TraceSession, out: dict[str, Any]
+) -> dict[str, Any]:
     """
     成功分支收尾：
     1) 打 summary 日志
@@ -570,7 +612,9 @@ def _handle_tune_success(*, q: TuneQueryContext, trace: _TraceSession, out: dict
     return out
 
 
-def _handle_tune_service_error(*, q: TuneQueryContext, trace: _TraceSession, out: dict[str, Any]) -> dict[str, Any]:
+def _handle_tune_service_error(
+    *, q: TuneQueryContext, trace: _TraceSession, out: dict[str, Any]
+) -> dict[str, Any]:
     """
     service 返回 ok=False 的分支收尾。
     """
@@ -600,7 +644,9 @@ def _handle_tune_service_error(*, q: TuneQueryContext, trace: _TraceSession, out
     return out
 
 
-def _handle_tune_exception(*, q: TuneQueryContext, trace: _TraceSession, err: Exception) -> dict[str, Any]:
+def _handle_tune_exception(
+    *, q: TuneQueryContext, trace: _TraceSession, err: Exception
+) -> dict[str, Any]:
     """
     handler 捕获到未预期异常时的统一错误出口。
     """
@@ -610,7 +656,12 @@ def _handle_tune_exception(*, q: TuneQueryContext, trace: _TraceSession, err: Ex
     # - 发送 chain_summary 事件用于后端聚合告警；
     # - 最终返回一个由 build_error 构造的结构化错误对象（包含 request_id/trace_id），供 HTTP 层直接返回。
     tb = traceback.format_exc()
-    _log_info("audio_tune_failed_with_traceback\n%s", tb, request_id=q.req_id, trace_id=q.trc_id)
+    _log_info(
+        "audio_tune_failed_with_traceback\n%s",
+        tb,
+        request_id=q.req_id,
+        trace_id=q.trc_id,
+    )
 
     trace.emit(
         span="audio_tune_endpoint",
@@ -628,7 +679,12 @@ def _handle_tune_exception(*, q: TuneQueryContext, trace: _TraceSession, err: Ex
         payload=_build_tune_error_summary_payload(q=q, error=str(err)),
     )
 
-    return build_error(code="audio_tune_failed", message=str(err), request_id=q.req_id, trace_id=q.trc_id)
+    return build_error(
+        code="audio_tune_failed",
+        message=str(err),
+        request_id=q.req_id,
+        trace_id=q.trc_id,
+    )
 
 
 def handle_audio_tune_endpoint(
@@ -826,14 +882,18 @@ async def handle_audio_ab_judge_endpoint(
                         "winner": (out or {}).get("winner"),
                         "confidence": (out or {}).get("confidence"),
                         "elapsed_ms": (out or {}).get("elapsed_ms"),
-                        "scores": api_events.summarize_for_trace((out or {}).get("scores") or {}),
+                        "scores": api_events.summarize_for_trace(
+                            (out or {}).get("scores") or {}
+                        ),
                         "reason_preview": str((out or {}).get("reason") or "")[:240],
                     }
                 },
             )
             return out
         except Exception as e:
-            _log_exception("audio_ab_judge_endpoint_failed", request_id=req_id, trace_id=trc_id)
+            _log_exception(
+                "audio_ab_judge_endpoint_failed", request_id=req_id, trace_id=trc_id
+            )
 
             trace.emit(
                 span="audio_ab_judge_endpoint",
@@ -845,6 +905,11 @@ async def handle_audio_ab_judge_endpoint(
                 io={"out": {"ok": False, "error": str(e)}},
             )
 
-            return build_error(code="ab_judge_failed", message=str(e), request_id=req_id, trace_id=trc_id)
+            return build_error(
+                code="ab_judge_failed",
+                message=str(e),
+                request_id=req_id,
+                trace_id=trc_id,
+            )
         finally:
             api_events.clear_trace_context()

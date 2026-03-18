@@ -1064,7 +1064,10 @@ def build_upstream_request(
     if "temperature" in body:
         payload["temperature"] = body.get("temperature")
     if "max_tokens" in body:
-        payload["max_output_tokens"] = body.get("max_tokens")
+        try:
+            payload["max_output_tokens"] = min(int(body.get("max_tokens") or 512), 512)
+        except (TypeError, ValueError):
+            payload["max_output_tokens"] = 512
     if "top_p" in body:
         payload["top_p"] = body.get("top_p")
     return "/responses", payload, stream

@@ -3,7 +3,7 @@ import json
 import pytest
 from fastapi.testclient import TestClient
 
-codexfandai = pytest.importorskip("fandai.codexfandai")
+codexfandai = pytest.importorskip("audio_agent.extensions.llm_models.codexfandai")
 
 
 class FakeResponse:

@@ -1,11 +1,15 @@
 import json
 import pytest
 
-claudefandai = pytest.importorskip("claudefandai")
+claudefandai = pytest.importorskip("audio_agent.extensions.llm_models.claudefandai")
 build_upstream_request = claudefandai.build_upstream_request
 make_claude_stream_state = claudefandai.make_claude_stream_state
-transform_non_stream_response_for_client = claudefandai.transform_non_stream_response_for_client
-transform_responses_event_to_claude_events = claudefandai.transform_responses_event_to_claude_events
+transform_non_stream_response_for_client = (
+    claudefandai.transform_non_stream_response_for_client
+)
+transform_responses_event_to_claude_events = (
+    claudefandai.transform_responses_event_to_claude_events
+)
 
 
 def test_build_upstream_request_maps_claude_tools_and_history():

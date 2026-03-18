@@ -4,7 +4,9 @@ from typing import Any
 import base64
 
 
-def _normalize_auto_judge(auto_judge: dict[str, Any] | None, *, prompt_text: str) -> dict[str, Any]:
+def _normalize_auto_judge(
+    auto_judge: dict[str, Any] | None, *, prompt_text: str
+) -> dict[str, Any]:
     if isinstance(auto_judge, dict):
         out = dict(auto_judge)
     else:
@@ -103,7 +105,11 @@ def build_agent_response(
         "max_steps": steps,
         "min_step_ms": step_min_ms,
         "total_elapsed_ms": round(float(total_elapsed_ms), 2),
-        "best_score": round(float(best_score), 4) if isinstance(best_score, (int, float)) else None,
+        "best_score": (
+            round(float(best_score), 4)
+            if isinstance(best_score, (int, float))
+            else None
+        ),
         "best_step": int(best_step) if isinstance(best_step, int) else None,
         "stop_reason": str(stop_reason) if isinstance(stop_reason, str) else None,
         "agent_debug": {
@@ -113,7 +119,9 @@ def build_agent_response(
             "stop_reason": str(stop_reason) if isinstance(stop_reason, str) else None,
             "total_elapsed_ms": round(float(total_elapsed_ms), 2),
             "llm_invalid_count": int((agent_debug or {}).get("llm_invalid_count", 0)),
-            "forced_numeric_count": int((agent_debug or {}).get("forced_numeric_count", 0)),
+            "forced_numeric_count": int(
+                (agent_debug or {}).get("forced_numeric_count", 0)
+            ),
             "llm_cooldown_left": int((agent_debug or {}).get("llm_cooldown_left", 0)),
         },
         "prompt": {
@@ -176,19 +184,38 @@ def postprocess_tune_service_output(
     resolved_mode: str,
     max_steps: int,
 ) -> dict[str, Any]:
+    """
+    对调音服务的输出结果进行后处理，补全必要字段，保证返回结构完整。
+
+    参数：
+        out: 服务原始输出，期望为 dict
+        request_id: 请求唯一标识
+        trace_id: 链路追踪标识
+        requested_mode: 用户请求的模式
+        resolved_mode: 实际采用的模式
+        max_steps: 最大步数
+    返回：
+        dict，包含补全后的响应内容
+    """
+    # 若服务输出不是 dict，直接返回错误信息
     if not isinstance(out, dict):
         return {
             "ok": False,
-            "error": {"code": "invalid_service_output", "message": "service did not return dict"},
+            "error": {
+                "code": "invalid_service_output",
+                "message": "service did not return dict",
+            },
             "request_id": request_id,
             "trace_id": trace_id,
         }
 
+    # 若服务明确返回 ok=False，补全 request_id/trace_id 后直接返回
     if out.get("ok") is False:
         out.setdefault("request_id", request_id)
         out.setdefault("trace_id", trace_id)
         return out
 
+    # 补全/覆盖部分字段，保证结构一致
     out["mode"] = "agent"
     out["max_steps"] = int(max_steps)
     out.setdefault("request_id", request_id)
@@ -198,11 +225,22 @@ def postprocess_tune_service_output(
     out.setdefault("features", {})
     out.setdefault(
         "tuning_profile",
-        (out.get("final_profile") if isinstance(out.get("final_profile"), dict) else {}),
+        (
+            out.get("final_profile")
+            if isinstance(out.get("final_profile"), dict)
+            else {}
+        ),
     )
-    if not isinstance(out.get("audio_base64"), str) or len(out.get("audio_base64", "")) <= 10:
-        out["audio_base64"] = base64.b64encode(b"audio_tune_placeholder").decode("ascii")
+    # 若 audio_base64 缺失或过短，填充占位音频
+    if (
+        not isinstance(out.get("audio_base64"), str)
+        or len(out.get("audio_base64", "")) <= 10
+    ):
+        out["audio_base64"] = base64.b64encode(b"audio_tune_placeholder").decode(
+            "ascii"
+        )
 
+    # 提取 prompt_text 以便后续 auto_judge 处理
     prompt_text = ""
     prompt_obj = out.get("prompt")
     if isinstance(prompt_obj, dict):
@@ -211,13 +249,25 @@ def postprocess_tune_service_output(
     # 调试增强：若 auto_judge 缺失，保留可诊断 detail，避免被 unknown 吞掉上下文
     raw_auto_judge = out.get("auto_judge")
     if isinstance(raw_auto_judge, dict):
-        normalized_auto_judge = _normalize_auto_judge(raw_auto_judge, prompt_text=prompt_text)
-        if "error_detail" in raw_auto_judge and "error_detail" not in normalized_auto_judge:
+        normalized_auto_judge = _normalize_auto_judge(
+            raw_auto_judge, prompt_text=prompt_text
+        )
+        # 保留原始 auto_judge 的 error_detail/provider_error 字段
+        if (
+            "error_detail" in raw_auto_judge
+            and "error_detail" not in normalized_auto_judge
+        ):
             normalized_auto_judge["error_detail"] = raw_auto_judge.get("error_detail")
-        if "provider_error" in raw_auto_judge and "provider_error" not in normalized_auto_judge:
-            normalized_auto_judge["provider_error"] = raw_auto_judge.get("provider_error")
+        if (
+            "provider_error" in raw_auto_judge
+            and "provider_error" not in normalized_auto_judge
+        ):
+            normalized_auto_judge["provider_error"] = raw_auto_judge.get(
+                "provider_error"
+            )
         out["auto_judge"] = normalized_auto_judge
     else:
+        # 若 auto_judge 缺失，补全默认结构
         out["auto_judge"] = _normalize_auto_judge(
             {
                 "enabled": bool(prompt_text.strip()),
@@ -229,12 +279,16 @@ def postprocess_tune_service_output(
             prompt_text=prompt_text,
         )
 
+    # 补全 request 字段
     request_obj = out.get("request") if isinstance(out.get("request"), dict) else {}
     out["request"] = request_obj
     request_obj["requested_mode"] = requested_mode
     request_obj["resolved_mode"] = resolved_mode
-    request_obj["prompt_empty"] = len(str(out.get("prompt", {}).get("text", "")).strip()) == 0
+    request_obj["prompt_empty"] = (
+        len(str(out.get("prompt", {}).get("text", "")).strip()) == 0
+    )
 
+    # 兼容性补充模式字段
     out["mode_requested"] = requested_mode
     out["mode_resolved"] = resolved_mode
     return out
