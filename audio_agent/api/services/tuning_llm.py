@@ -9,13 +9,17 @@ import base64
 import urllib.error
 import urllib.request
 import logging
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from typing import Any, Callable, cast
 
 import numpy as np
 
 from audio_agent.api import events as api_events
+from audio_agent.domain.agent.design import AgentRunRequest, AgentRuntimeDesign
+from audio_agent.api.tune.contracts import STYLE_TARGET_CENTER_DB
 from audio_agent.api.tune import llm_adapter
+from audio_agent.api.tune import llm_parse_http
+from audio_agent.api.tune import trace_logging
 from audio_agent.api.tune.prompt_parser import (
     style_from_prompt as parse_style_from_prompt,
 )
@@ -59,28 +63,29 @@ SPAN_LLM_PARSE_ROOT = "tuning_llm.llm_parse_prompt"
 SPAN_LLM_PARSE_HTTP = "llm_parse_prompt.http_call"
 SPAN_LLM_PARSE_PARSE_RESPONSE = "llm_parse_prompt.parse_response"
 
-
-def _current_trace_ids() -> tuple[str, str]:
-    try:
-        req_id, trc_id = api_events.get_trace_context()
-        return str(req_id or "-"), str(trc_id or "-")
-    except Exception:
-        return "-", "-"
+FIT_GOOD_MAX_ERROR_DB = 1.5
+FIT_OK_MAX_ERROR_DB = 4.0
+WAV_SAMPLE_WIDTH_BYTES_PCM16 = 2
+API_KEY_MASK_MIN_LEN = 8
+AB_JUDGE_ERROR_PREFIX_CODE_PAIRS: tuple[tuple[str, str], ...] = (
+    ("ab_judge_missing_api_key", "ab_judge_missing_api_key"),
+    ("ab_judge_gateway_error", "ab_judge_gateway_error"),
+    ("ab_judge_http_error", "ab_judge_http_error"),
+    ("ab_judge_network_error", "ab_judge_network_error"),
+    ("ab_judge_parse_failed", "ab_judge_parse_failed"),
+)
 
 
 def _log_info(msg: str, *args: Any) -> None:
-    req_id, trc_id = _current_trace_ids()
-    logger.info(msg, *args, extra={"request_id": req_id, "trace_id": trc_id})
+    trace_logging.log_info(logger, msg, *args)
 
 
 def _log_warning(msg: str, *args: Any) -> None:
-    req_id, trc_id = _current_trace_ids()
-    logger.warning(msg, *args, extra={"request_id": req_id, "trace_id": trc_id})
+    trace_logging.log_warning(logger, msg, *args)
 
 
 def _log_error(msg: str, *args: Any) -> None:
-    req_id, trc_id = _current_trace_ids()
-    logger.error(msg, *args, extra={"request_id": req_id, "trace_id": trc_id})
+    trace_logging.log_error(logger, msg, *args)
 
 
 def _to_mono_float64(audio: np.ndarray) -> np.ndarray:
@@ -111,7 +116,7 @@ def _wav_bytes_from_float64(audio: np.ndarray, samplerate: int) -> bytes:
     buf = io.BytesIO()
     with wave.open(buf, "wb") as wf:
         wf.setnchannels(1)
-        wf.setsampwidth(2)
+        wf.setsampwidth(WAV_SAMPLE_WIDTH_BYTES_PCM16)
         wf.setframerate(int(samplerate))
         wf.writeframes(pcm.tobytes())
     return buf.getvalue()
@@ -152,9 +157,9 @@ def _evaluate_step(features: dict[str, Any], target_center: float) -> dict[str, 
 
     error_db = float(target_center) - float(rms_db)
     abs_err = abs(error_db)
-    if abs_err <= 1.5:
+    if abs_err <= FIT_GOOD_MAX_ERROR_DB:
         fit = "good"
-    elif abs_err <= 4.0:
+    elif abs_err <= FIT_OK_MAX_ERROR_DB:
         fit = "ok"
     else:
         fit = "warn"
@@ -168,10 +173,8 @@ def _evaluate_step(features: dict[str, Any], target_center: float) -> dict[str, 
 def _emit_event_compat(
     event_type: str, request_id: str, trace_id: str, payload: dict[str, Any]
 ) -> None:
-    try:
-        from audio_agent.api import events as api_events_local
-
-        api_events_local.notify(
+    with suppress(Exception):
+        api_events.notify(
             {
                 "event_type": event_type,
                 "request_id": request_id,
@@ -180,8 +183,6 @@ def _emit_event_compat(
                 "payload": payload,
             }
         )
-    except Exception:
-        pass
 
 
 def _read_upload_bytes(upload_file) -> bytes:
@@ -189,10 +190,8 @@ def _read_upload_bytes(upload_file) -> bytes:
         return bytes(upload_file)
 
     if hasattr(upload_file, "file") and upload_file.file is not None:
-        try:
+        with suppress(Exception):
             upload_file.file.seek(0)
-        except Exception:
-            pass
         data = upload_file.file.read()
         if isinstance(data, (bytes, bytearray)):
             return bytes(data)
@@ -215,7 +214,7 @@ def _decode_audio_bytes(raw: bytes) -> tuple[np.ndarray, int]:
             sw = int(wf.getsampwidth())
             n = int(wf.getnframes())
             frames = wf.readframes(n)
-        if sw != 2:
+        if sw != WAV_SAMPLE_WIDTH_BYTES_PCM16:
             raise RuntimeError("unsupported_wav_sampwidth")
         audio_i16 = np.frombuffer(frames, dtype=np.int16)
         if ch > 1:
@@ -341,13 +340,7 @@ def _resolve_style_and_target(
         prompt_text, api_key_override=(llm_api_key or None)
     )
     style_id = str(parsed_prompt.get("style_id") or "natural_chat")
-    target_center_map = {
-        "natural_chat": -47.0,
-        "clear_bright": -44.0,
-        "warm_close": -40.0,
-        "radio_host": -42.0,
-    }
-    target_center = target_center_map.get(style_id, -47.0)
+    target_center = STYLE_TARGET_CENTER_DB.get(style_id, -47.0)
     return parsed_prompt, style_id, float(target_center)
 
 
@@ -365,7 +358,7 @@ def _run_orchestrator(
     trace_id: str,
     filename: str,
 ) -> dict[str, Any]:
-    return orchestrator.run_agent_tuning(
+    request = AgentRunRequest(
         audio_data=audio,
         samplerate=sr,
         style_id=style_id,
@@ -377,6 +370,8 @@ def _run_orchestrator(
         request_id=request_id,
         trace_id=trace_id,
         filename=filename,
+    )
+    design = AgentRuntimeDesign(
         apply_profile_fn=profile_optimizer.apply_agent_profile,
         extract_features_fn=_extract_features,
         evaluate_step_fn=_evaluate_step,
@@ -395,6 +390,7 @@ def _run_orchestrator(
         default_profile_fn=profile_optimizer.default_agent_profile,
         emit_event_fn=_emit_event_compat,
     )
+    return orchestrator.run_agent_tuning_with_design(request=request, design=design)
 
 
 def _build_agent_tune_success_out(
@@ -575,6 +571,10 @@ def run_audio_tune(
             "yes",
             "on",
         }
+        # 确保 .env 文件已加载，再回退到环境变量——
+        # server 启动时不一定通过 python-dotenv 加载 .env，
+        # llm_adapter.maybe_load_env_file() 会惰性补充。
+        llm_adapter.maybe_load_env_file()
         api_key_for_step = str(llm_api_key or "").strip() or os.environ.get(
             "LLM_API_KEY", ""
         )
@@ -693,6 +693,9 @@ def run_audio_tune(
                         "elapsed_ms": auto_result.get("elapsed_ms"),
                         "model": auto_result.get("model"),
                         "api_url": auto_result.get("api_url"),
+                        "evaluation_mode": auto_result.get("evaluation_mode"),
+                        "evaluation_note": auto_result.get("evaluation_note"),
+                        "audio_input_error": auto_result.get("audio_input_error"),
                     }
                 else:
                     err_obj = (
@@ -709,6 +712,10 @@ def run_audio_tune(
                         "error_code": code,
                         "reason": code,
                         "error_detail": message,
+                        "evaluation_mode": auto_result.get("evaluation_mode"),
+                        "evaluation_note": auto_result.get("evaluation_note"),
+                        "audio_input_error": auto_result.get("audio_input_error"),
+                        "text_fallback_error": auto_result.get("text_fallback_error"),
                     }
 
         _log_info(
@@ -923,70 +930,6 @@ def _style_fallback_with_trace(
     return fallback
 
 
-def _extract_text_from_messages_response(data: JsonDict) -> str | None:
-    output = _as_json_list(data.get("output"))
-    if not output:
-        return None
-    for item in output:
-        item_dict = _as_json_dict(item)
-        if item_dict is None:
-            continue
-        content = item_dict.get("content")
-        if isinstance(content, str) and content.strip():
-            return content.strip()
-        content_list = _as_json_list(content)
-        if content_list:
-            for part in content_list:
-                part_dict = _as_json_dict(part)
-                if part_dict is None:
-                    continue
-                txt = part_dict.get("text")
-                if isinstance(txt, str) and txt.strip():
-                    return txt.strip()
-    return None
-
-
-def _parse_openai_style_response(raw: str) -> JsonDict | None:
-    try:
-        data = _as_json_dict(json.loads(raw))
-        if data is None:
-            return None
-
-        choices = _as_json_list(data.get("choices"))
-        if choices:
-            first = _as_json_dict(choices[0])
-            if first is not None:
-                message = _as_json_dict(first.get("message"))
-                if message is not None:
-                    content = message.get("content")
-                    if isinstance(content, str) and content.strip():
-                        inner = _as_json_dict(json.loads(content))
-                        if inner is not None:
-                            return inner
-                    if isinstance(content, dict):
-                        txt = content.get("text")
-                        if isinstance(txt, str) and txt.strip():
-                            inner = _as_json_dict(json.loads(txt))
-                            if inner is not None:
-                                return inner
-
-        msg_text = _extract_text_from_messages_response(data)
-        if isinstance(msg_text, str) and msg_text.strip():
-            inner = _as_json_dict(json.loads(msg_text))
-            if inner is not None:
-                return inner
-
-        output_text = data.get("output_text")
-        if isinstance(output_text, str) and output_text.strip():
-            inner = _as_json_dict(json.loads(output_text))
-            if inner is not None:
-                return inner
-
-        return None
-    except Exception:
-        return None
-
-
 def _build_llm_parse_success(
     *,
     prompt: str,
@@ -1037,7 +980,7 @@ def _build_llm_parse_success(
 
 def _mask_api_key_for_log(api_key: str) -> str:
     key = str(api_key or "")
-    if len(key) <= 8:
+    if len(key) <= API_KEY_MASK_MIN_LEN:
         return "***"
     return f"{key[:4]}...{key[-4:]}"
 
@@ -1051,39 +994,6 @@ def _http_error_body_preview(exc: urllib.error.HTTPError, limit: int = 1200) -> 
     if len(s) > limit:
         return s[: limit - 1] + "…"
     return s
-
-
-def _infer_api_style_from_url(url: str) -> str:
-    u = str(url or "").lower()
-    if "/chat/completions" in u:
-        return "chat_completions"
-    if "/responses" in u or "/v1/messages" in u:
-        return "responses"
-    return "chat_completions"
-
-
-def _build_prompt_parse_payload(
-    *, style: str, model_name: str, system_msg: str, user_msg: str
-) -> JsonDict:
-    if style == "responses":
-        return {
-            "model": model_name,
-            "input": [
-                {"role": "system", "content": [{"type": "text", "text": system_msg}]},
-                {"role": "user", "content": [{"type": "text", "text": user_msg}]},
-            ],
-            "temperature": 0.2,
-            "max_output_tokens": 10240,
-        }
-    return {
-        "model": model_name,
-        "messages": [
-            {"role": "system", "content": system_msg},
-            {"role": "user", "content": user_msg},
-        ],
-        "temperature": 0.2,
-        "max_tokens": 10240,
-    }
 
 
 def llm_parse_prompt(
@@ -1101,7 +1011,7 @@ def llm_parse_prompt(
     ).strip()
     response_api_url = os.environ.get("LLM_API_Response", "").strip()
 
-    req_id, trc_id = _current_trace_ids()
+    req_id, trc_id = trace_logging.current_trace_ids()
     root_span = SPAN_LLM_PARSE_ROOT
 
     with _trace_span(
@@ -1169,7 +1079,7 @@ def llm_parse_prompt(
             seen.add(key)
             attempts.append(key)
 
-        primary_style = _infer_api_style_from_url(api_url)
+        primary_style = llm_parse_http.infer_api_style_from_url(api_url)
         _add_attempt(primary_style, api_url)
         if response_api_url:
             _add_attempt("responses", response_api_url)
@@ -1191,7 +1101,7 @@ def llm_parse_prompt(
         last_error_code = "llm_http_error"
 
         for idx, (style, url) in enumerate(attempts, start=1):
-            payload = _build_prompt_parse_payload(
+            payload = llm_parse_http.build_prompt_parse_payload(
                 style=style,
                 model_name=model_name,
                 system_msg=system_msg,
@@ -1245,7 +1155,7 @@ def llm_parse_prompt(
                     parent_span=root_span,
                     kind="compute",
                 ):
-                    parsed = _parse_openai_style_response(raw)
+                    parsed = llm_parse_http.parse_openai_style_response(raw)
 
                 elapsed_ms = round((time.perf_counter() - started) * 1000.0, 2)
                 if not isinstance(parsed, dict):
@@ -1376,16 +1286,15 @@ def _emit_ab_judge_started(
     prompt: str,
 ) -> None:
     notify_fn(
-        {
-            "event_type": "ab_judge_started",
-            "request_id": request_id,
-            "trace_id": trace_id,
-            "source": "api.server",
-            "payload": {
+        _build_server_event(
+            event_type="ab_judge_started",
+            request_id=request_id,
+            trace_id=trace_id,
+            payload={
                 "mime_type": mime_type,
                 "prompt_len": len(prompt),
             },
-        }
+        )
     )
 
 
@@ -1397,28 +1306,51 @@ def _emit_ab_judge_completed(
     payload: JsonDict,
 ) -> None:
     notify_fn(
-        {
-            "event_type": "ab_judge_completed",
-            "request_id": request_id,
-            "trace_id": trace_id,
-            "source": "api.server",
-            "payload": payload,
-        }
+        _build_server_event(
+            event_type="ab_judge_completed",
+            request_id=request_id,
+            trace_id=trace_id,
+            payload=payload,
+        )
     )
 
 
+def _build_server_event(
+    *, event_type: str, request_id: str, trace_id: str, payload: JsonDict
+) -> JsonDict:
+    return {
+        "event_type": event_type,
+        "request_id": request_id,
+        "trace_id": trace_id,
+        "source": "api.server",
+        "payload": payload,
+    }
+
+
 def _ab_judge_error_code(message: str) -> str:
-    if message.startswith("ab_judge_missing_api_key"):
-        return "ab_judge_missing_api_key"
-    if message.startswith("ab_judge_gateway_error"):
-        return "ab_judge_gateway_error"
-    if message.startswith("ab_judge_http_error"):
-        return "ab_judge_http_error"
-    if message.startswith("ab_judge_network_error"):
-        return "ab_judge_network_error"
-    if message.startswith("ab_judge_parse_failed"):
-        return "ab_judge_parse_failed"
+    msg = str(message or "")
+    for prefix, code in AB_JUDGE_ERROR_PREFIX_CODE_PAIRS:
+        if msg.startswith(prefix):
+            return code
     return "ab_judge_failed"
+
+
+def _extract_ab_judge_meta(message: str) -> JsonDict:
+    meta: JsonDict = {}
+    for part in str(message or "").split("|"):
+        chunk = part.strip()
+        if "=" not in chunk:
+            continue
+        key, value = chunk.split("=", 1)
+        key = key.strip()
+        if key in {
+            "evaluation_mode",
+            "evaluation_note",
+            "audio_input_error",
+            "text_fallback_error",
+        }:
+            meta[key] = value.strip()
+    return meta
 
 
 def _build_ab_judge_success_response(
@@ -1443,6 +1375,9 @@ def _build_ab_judge_success_response(
         "elapsed_ms": elapsed_ms,
         "model": judge.get("model"),
         "api_url": judge.get("api_url"),
+        "evaluation_mode": judge.get("evaluation_mode"),
+        "evaluation_note": judge.get("evaluation_note"),
+        "audio_input_error": judge.get("audio_input_error"),
     }
 
 
@@ -1458,8 +1393,6 @@ def make_ab_judge_result(
     notify_fn: NotifyFn,
     err_builder: ErrBuilderFn,
 ) -> JsonDict:
-    import base64
-
     if not str(prompt or "").strip() or not before_bytes or not after_bytes:
         return err_builder(
             code="ab_judge_invalid_request",
@@ -1508,11 +1441,13 @@ def make_ab_judge_result(
         message = str(exc)
         code = _ab_judge_error_code(message)
         detail_preview = message[:800]
+        meta = _extract_ab_judge_meta(message)
         _log_error(
             "ab_judge_failed error_code=%s message=%s detail_preview=%s",
             code,
             message,
             detail_preview,
+            **meta,
         )
         _emit_ab_judge_completed(
             notify_fn=notify_fn,

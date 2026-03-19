@@ -19,6 +19,9 @@
 
   function renderAutoJudge(autoJudge) {
     if (!autoJudge) return '';
+    const modelLabel = autoJudge.model
+      ? `自动 AB 评价（${escapeHtml(autoJudge.model)}）`
+      : '自动 AB 评价';
     if (autoJudge.ok === true) {
       const winner = autoJudge.winner || 'tie';
       const confidence = (typeof autoJudge.confidence === 'number')
@@ -30,18 +33,26 @@
         : (winner === 'before' ? '⚠️ 调优前更好' : '➖ 两者相当');
       return `
 <div style="margin-top:10px; padding:10px 12px; background:#ecfdf3; border:1px solid #a7f3d0; border-radius:8px; color:#065f46;">
-  <div style="font-weight:600;">自动 AB 评价（Gemini 2.5 Pro）</div>
+  <div style="font-weight:600;">${modelLabel}</div>
   <div style="margin-top:4px;">结论：${escapeHtml(winnerText)}</div>
   <div>置信度：${escapeHtml(confidence)}</div>
   <div>评分：before=${escapeHtml(scores.before != null ? scores.before : 'n/a')}，after=${escapeHtml(scores.after != null ? scores.after : 'n/a')}</div>
   <div>说明：${escapeHtml(autoJudge.reason || '无')}</div>
 </div>`;
     }
+    const code = autoJudge.error_code || 'unknown';
+    const detail = autoJudge.error_detail || autoJudge.message || '';
+    const friendly = code === 'ab_judge_parse_failed'
+      ? '模型未返回有效评分，请重试。'
+      : (code === 'ab_judge_http_error'
+        ? '模型服务请求失败，请稍后重试。'
+        : '自动 AB 评价未完成。');
     return `
 <div style="margin-top:10px; padding:10px 12px; background:#fffbeb; border:1px solid #fde68a; border-radius:8px; color:#92400e;">
-  <div style="font-weight:600;">自动 AB 评价</div>
-  <div style="margin-top:4px;">未完成：${escapeHtml(autoJudge.error_code || 'unknown')}</div>
-  <div>${escapeHtml(autoJudge.message || '')}</div>
+  <div style="font-weight:600;">${modelLabel}</div>
+  <div style="margin-top:4px;">未完成：${escapeHtml(code)}</div>
+  <div>${escapeHtml(friendly)}</div>
+  <div style="margin-top:2px; font-size:12px; color:#a16207;">${escapeHtml(detail)}</div>
 </div>`;
   }
 

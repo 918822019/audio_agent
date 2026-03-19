@@ -8,48 +8,65 @@
   <link rel="stylesheet" href="/static/control.css" />
 </head>
 <body>
-  <div class="user-main">
-    <header>
-      <h1>使用者平台</h1>
-      <p class="small">简洁视图：实时雷达、快速 Prompt 调优与直播实时控制</p>
-    </header>
-
-    <section class="card">
-      <h2 class="card-title"><span class="icon">📈</span><span class="text">实时匹配雷达</span></h2>
-      <hr class="card-divider" />
-      <div class="radar-wrap">
-        <canvas id="radar-canvas" width="600" height="420"></canvas>
-        <div class="radar-legend" id="radar-legend"></div>
-      </div>
-      <div class="mt-8">
-        <button id="radar-random">模拟更新</button>
+  <main class="app-shell" role="main" aria-labelledby="user-title">
+    <section class="page-topbar">
+      <div class="page-topbar-head">
+        <div>
+          <h1 id="user-title">使用者平台</h1>
+          <p class="page-subtitle">简洁运行视图：实时雷达、快速 Prompt 调优与直播实时控制。</p>
+        </div>
+        <nav class="quick-links" aria-label="页面导航">
+          <a class="quick-link" href="/">首页</a>
+          <a class="quick-link" href="/static/developer.html">开发者平台</a>
+          <a class="quick-link" href="/logs">日志面板</a>
+          <button class="quick-link quick-link-button" data-theme-toggle type="button">切换深色</button>
+        </nav>
       </div>
     </section>
 
-    <section class="card mt-12">
-      <h2 class="card-title"><span class="icon">🎛️</span><span class="text">快速调优（Prompt）</span></h2>
-      <hr class="card-divider" />
-      <div class="user-row">
-        <input id="tune-prompt" class="flex-1" placeholder="例如：温暖、磁性电台主播" />
-        <button id="tune-virtual">虚拟预览</button>
-        <button id="tune-real">真实麦克风</button>
-      </div>
-      <pre id="tune-result">未运行</pre>
-    </section>
+    <div class="user-main">
+      <section class="card">
+        <h2 class="card-title"><span class="icon">📈</span><span class="text">实时匹配雷达</span></h2>
+        <p class="help">展示关键指标匹配程度，辅助快速判断当前处理效果。</p>
+        <hr class="card-divider" />
+        <div class="radar-wrap">
+          <canvas id="radar-canvas" width="600" height="420"></canvas>
+          <div class="radar-legend" id="radar-legend"></div>
+        </div>
+        <div class="mt-8">
+          <button id="radar-random">模拟更新</button>
+        </div>
+      </section>
 
-    <section class="card mt-12">
-      <h2 class="card-title"><span class="icon">📡</span><span class="text">直播实时控制</span></h2>
-      <hr class="card-divider" />
-      <div class="user-row">
-        <label>风格
-          <select id="live-style"><option value="natural_chat">自然聊天</option><option value="clear_bright">清晰通透</option><option value="warm_close">厚重贴耳</option><option value="radio_host">电台感</option></select>
-        </label>
-        <button id="live-start">启动</button>
-        <button id="live-stop">停止</button>
-        <span id="live-status" class="badge">未运行</span>
-      </div>
-    </section>
-  </div>
+      <section class="card mt-12">
+        <h2 class="card-title"><span class="icon">🎛️</span><span class="text">快速调优（Prompt）</span></h2>
+        <p class="help">输入目标声音风格，支持虚拟预览和真实麦克风调优。</p>
+        <hr class="card-divider" />
+        <div class="user-row">
+          <input id="tune-prompt" class="flex-1" placeholder="例如：温暖、磁性电台主播" />
+          <button id="tune-virtual">虚拟预览</button>
+          <button id="tune-real">真实麦克风</button>
+        </div>
+        <div class="mt-8">
+          <pre id="tune-result">未运行</pre>
+        </div>
+      </section>
+
+      <section class="card mt-12">
+        <h2 class="card-title"><span class="icon">📡</span><span class="text">直播实时控制</span></h2>
+        <p class="help">启动后，系统会周期采样并执行小步自适应调整。</p>
+        <hr class="card-divider" />
+        <div class="user-row">
+          <label class="flex-1">风格
+            <select id="live-style"><option value="natural_chat">自然聊天</option><option value="clear_bright">清晰通透</option><option value="warm_close">厚重贴耳</option><option value="radio_host">电台感</option></select>
+          </label>
+          <button id="live-start">启动</button>
+          <button id="live-stop">停止</button>
+          <span id="live-status" class="badge">未运行</span>
+        </div>
+      </section>
+    </div>
+  </main>
 
   <script defer src="/static/control_core.js"></script>
   <script defer src="/static/ui_helpers.js"></script>
@@ -58,6 +75,7 @@
   <script defer src="/static/control_radar.js"></script>
   <script defer src="/static/tuning_shared.js"></script>
   <script defer src="/static/user_control.js"></script>
+  <script defer src="/static/theme.js"></script>
   <!-- Suggestion editor modal (simple) -->
   <div id="suggestion-editor" class="suggestion-editor-modal">
     <h3>编辑 LLM 建议</h3>

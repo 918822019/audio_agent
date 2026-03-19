@@ -1,0 +1,42 @@
+from audio_agent.api.tune.models import (
+    ABJudgeServiceResult,
+    TuneChainSummary,
+    TuneServiceResult,
+)
+
+
+def test_tune_service_result_from_dict_normalizes_missing_sections():
+    result = TuneServiceResult.from_dict({"ok": True, "history": [1, 2]})
+
+    assert result.ok is True
+    assert result.history_count == 2
+    assert result.actions_count == 0
+    assert result.request == {}
+    assert result.auto_judge == {}
+
+
+def test_ab_judge_service_result_from_dict_normalizes_numeric_fields():
+    result = ABJudgeServiceResult.from_dict(
+        {"ok": True, "winner": "after", "confidence": 0.82, "elapsed_ms": 45}
+    )
+
+    assert result.ok is True
+    assert result.winner == "after"
+    assert result.confidence == 0.82
+    assert result.elapsed_ms == 45.0
+
+
+def test_tune_chain_summary_to_payload_omits_none_values():
+    payload = TuneChainSummary(
+        ok=False,
+        endpoint="/audio/tune",
+        requested_mode="agent",
+        resolved_mode="agent",
+        service_ok=False,
+        total_elapsed_ms=12.5,
+        error_code="E_AUDIO_TUNE_FAILED",
+    ).to_payload()
+
+    assert payload["ok"] is False
+    assert payload["error_code"] == "E_AUDIO_TUNE_FAILED"
+    assert "steps" not in payload

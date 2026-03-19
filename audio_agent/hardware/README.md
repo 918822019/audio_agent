@@ -19,5 +19,5 @@ PYTHONPATH=$PWD python examples/list_devices.py
 
 ## 详细文档
 
-- 模块说明：`docs/hardware.md`
-- 架构说明：`docs/agent_architecture.md`
+- 模块与架构总览：`docs/架构与模块.md`
+- 运行与调试入口：`docs/getting-started.md`

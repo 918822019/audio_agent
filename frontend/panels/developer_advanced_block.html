@@ -2,90 +2,102 @@
   <summary>高级排障与治理（按需展开）</summary>
 
   <section class="advanced-group">
-    <h3 class="advanced-group-title">只读信息</h3>
+    <h3 class="advanced-group-title">诊断与只读信息</h3>
 
-    <div id="capabilities" class="card">
-      <h2 class="card-title"><span class="icon">🧩</span><span class="text">硬件能力</span></h2>
-      <p class="help">展示当前硬件后端能力与可用设备信息，便于确认设备支持与配置。</p>
-      <hr class="card-divider" />
-      <pre id="capabilities-json">加载中...</pre>
-    </div>
+    <div class="dev-grid">
+      <div id="capabilities" class="card">
+        <h2 class="card-title"><span class="icon">🧩</span><span class="text">硬件能力</span></h2>
+        <p class="help">展示当前硬件后端能力与可用设备信息，便于确认设备支持与配置。</p>
+        <hr class="card-divider" />
+        <pre id="capabilities-json">加载中...</pre>
+      </div>
 
-    <div id="hwinfo" class="card">
-      <h2 class="card-title"><span class="icon">🖥️</span><span class="text">决策层硬件信息</span></h2>
-      <p class="help">显示决策引擎检测到的硬件配置、状态与已注册的设备信息。</p>
-      <hr class="card-divider" />
-      <pre id="hwinfo-json">加载中...</pre>
-    </div>
+      <div id="hwinfo" class="card">
+        <h2 class="card-title"><span class="icon">🖥️</span><span class="text">决策层硬件信息</span></h2>
+        <p class="help">显示决策引擎检测到的硬件配置、状态与已注册的设备信息。</p>
+        <hr class="card-divider" />
+        <pre id="hwinfo-json">加载中...</pre>
+      </div>
 
-    <div id="actions" class="card">
-      <h2 class="card-title"><span class="icon">📜</span><span class="text">已执行动作</span></h2>
-      <p class="help">列出最近由决策引擎触发或手动执行的动作；点击“刷新”获取最新记录。</p>
-      <hr class="card-divider" />
-      <button id="refresh-actions">刷新</button>
-      <ul id="actions-list"></ul>
+      <div id="actions" class="card">
+        <h2 class="card-title"><span class="icon">📜</span><span class="text">已执行动作</span></h2>
+        <p class="help">列出最近由决策引擎触发或手动执行的动作；点击“刷新”获取最新记录。</p>
+        <hr class="card-divider" />
+        <button id="refresh-actions">刷新</button>
+        <ul id="actions-list"></ul>
+      </div>
     </div>
 
   </section>
 
   <section class="advanced-group">
-    <h3 class="advanced-group-title">可写操作</h3>
+    <h3 class="advanced-group-title">动作执行</h3>
 
-    <div id="execute" class="card">
-      <h2 class="card-title"><span class="icon">⚙️</span><span class="text">手动执行动作（治理参数）</span></h2>
-      <p class="help">支持 request_id / idempotency_key / timeout_ms / max_retries。</p>
-      <hr class="card-divider" />
-      <form id="execute-form">
-        <label>动作名: <input id="action-name" required /></label>
-        <label>参数(JSON): <input id="action-params" placeholder='{"foo": "bar"}' /></label>
-        <label>request_id: <input id="action-request-id" placeholder="可选，不填则后端生成" /></label>
-        <label>idempotency_key: <input id="action-idempotency-key" placeholder="可选，不填则按动作内容计算" /></label>
-        <label>timeout_ms: <input id="action-timeout-ms" type="number" value="1500" /></label>
-        <label>max_retries: <input id="action-max-retries" type="number" value="1" /></label>
-        <button type="submit">执行</button>
-      </form>
-      <pre id="exec-result"></pre>
-    </div>
+    <div class="dev-grid">
+      <div id="execute" class="card">
+        <h2 class="card-title"><span class="icon">⚙️</span><span class="text">手动执行动作（治理参数）</span></h2>
+        <p class="help">支持 request_id / idempotency_key / timeout_ms / max_retries。</p>
+        <hr class="card-divider" />
+        <form id="execute-form">
+          <label>动作名: <input id="action-name" required /></label>
+          <label>参数(JSON): <input id="action-params" placeholder='{"foo": "bar"}' /></label>
+          <label>request_id: <input id="action-request-id" placeholder="可选，不填则后端生成" /></label>
+          <label>idempotency_key: <input id="action-idempotency-key" placeholder="可选，不填则按动作内容计算" /></label>
+          <label>timeout_ms: <input id="action-timeout-ms" type="number" value="1500" /></label>
+          <label>max_retries: <input id="action-max-retries" type="number" value="1" /></label>
+          <button type="submit">执行</button>
+        </form>
+        <pre id="exec-result"></pre>
+      </div>
 
-    <div id="execute-batch" class="card">
-      <h2 class="card-title"><span class="icon">🗂️</span><span class="text">批量执行动作</span></h2>
-      <p class="help">POST /api/decision/execute，传 actions 数组，返回 partial 结果。</p>
-      <hr class="card-divider" />
-      <form id="execute-batch-form">
-        <label>actions(JSON数组)</label>
-        <textarea id="batch-actions-json" class="code-json-input code-json-input-md" aria-label="批量执行 actions JSON 数组">[
+      <div id="execute-batch" class="card">
+        <h2 class="card-title"><span class="icon">🗂️</span><span class="text">批量执行动作</span></h2>
+        <p class="help">POST /api/decision/execute，传 actions 数组，返回 partial 结果。</p>
+        <hr class="card-divider" />
+        <form id="execute-batch-form">
+          <label>actions(JSON数组)</label>
+          <textarea id="batch-actions-json" class="code-json-input code-json-input-md" aria-label="批量执行 actions JSON 数组">[
   {"name":"demo_action_1","params":{"x":1}},
   {"name":"demo_action_2","params":{"x":2}}
 ]</textarea>
-        <label>request_id: <input id="batch-request-id" placeholder="可选，批量共享请求ID" /></label>
-        <label>timeout_ms: <input id="batch-timeout-ms" type="number" value="1500" /></label>
-        <label>max_retries: <input id="batch-max-retries" type="number" value="1" /></label>
-        <button type="submit">批量执行</button>
-      </form>
-      <pre id="batch-exec-result"></pre>
+          <label>request_id: <input id="batch-request-id" placeholder="可选，批量共享请求ID" /></label>
+          <label>timeout_ms: <input id="batch-timeout-ms" type="number" value="1500" /></label>
+          <label>max_retries: <input id="batch-max-retries" type="number" value="1" /></label>
+          <button type="submit">批量执行</button>
+        </form>
+        <pre id="batch-exec-result"></pre>
+      </div>
+
     </div>
 
-    <div id="decision-circuit" class="card">
-      <h2 class="card-title"><span class="icon">🛡️</span><span class="text">熔断状态</span></h2>
-      <p class="help">查看当前决策执行熔断器状态与剩余打开时间。</p>
-      <hr class="card-divider" />
-      <button id="refresh-circuit">刷新熔断状态</button>
-      <pre id="decision-circuit-json">加载中...</pre>
-    </div>
+  </section>
 
-    <div id="decision-audit" class="card">
-      <h2 class="card-title"><span class="icon">🔎</span><span class="text">执行审计日志</span></h2>
-      <p class="help">支持按 status / action_name / request_id 筛选。</p>
-      <div class="audit-filter-grid">
-        <label>limit <input id="audit-limit" type="number" value="100" /></label>
-        <label>status <input id="audit-status" placeholder="succeeded/failed/rejected/deduplicated" /></label>
-        <label>action_name <input id="audit-action-name" placeholder="动作名" /></label>
-        <label>request_id <input id="audit-request-id" placeholder="请求ID" /></label>
+  <section class="advanced-group">
+    <h3 class="advanced-group-title">审计与治理</h3>
+
+    <div class="dev-grid">
+      <div id="decision-circuit" class="card">
+        <h2 class="card-title"><span class="icon">🛡️</span><span class="text">熔断状态</span></h2>
+        <p class="help">查看当前决策执行熔断器状态与剩余打开时间。</p>
+        <hr class="card-divider" />
+        <button id="refresh-circuit">刷新熔断状态</button>
+        <pre id="decision-circuit-json">加载中...</pre>
       </div>
-      <div class="mt-8">
-        <button id="refresh-audit">刷新审计</button>
+
+      <div id="decision-audit" class="card">
+        <h2 class="card-title"><span class="icon">🔎</span><span class="text">执行审计日志</span></h2>
+        <p class="help">支持按 status / action_name / request_id 筛选。</p>
+        <div class="audit-filter-grid">
+          <label>limit <input id="audit-limit" type="number" value="100" /></label>
+          <label>status <input id="audit-status" placeholder="succeeded/failed/rejected/deduplicated" /></label>
+          <label>action_name <input id="audit-action-name" placeholder="动作名" /></label>
+          <label>request_id <input id="audit-request-id" placeholder="请求ID" /></label>
+        </div>
+        <div class="mt-8">
+          <button id="refresh-audit">刷新审计</button>
+        </div>
+        <pre id="decision-audit-json">加载中...</pre>
       </div>
-      <pre id="decision-audit-json">加载中...</pre>
     </div>
 
   </section>

@@ -7,37 +7,51 @@
   <link rel="stylesheet" href="/static/styles.css?v=2">
 </head>
 <body class="landing-body">
-  <main class="landing-center" role="main" aria-labelledby="landing-title">
-    <header>
-      <h1 id="landing-title">Audio Agent 控制台</h1>
-      <p>选择平台：开发者用于调试与完整控制，使用者用于简洁运行时监控。</p>
-    </header>
+  <main class="landing-main" role="main" aria-labelledby="landing-title">
+    <section class="page-topbar" aria-label="平台总览">
+      <div class="page-topbar-head">
+        <div>
+          <h1 id="landing-title">Audio Agent 控制台</h1>
+          <p class="page-subtitle">统一入口：开发调试、用户操作、日志追踪均可从此快速访问。</p>
+        </div>
+        <div class="quick-links" aria-label="快捷链接">
+          <a class="quick-link" href="/static/developer.html">开发者平台</a>
+          <a class="quick-link" href="/static/user.html">使用者平台</a>
+          <a class="quick-link" href="/logs">日志面板</a>
+          <button class="quick-link quick-link-button" data-theme-toggle type="button">切换深色</button>
+        </div>
+      </div>
+    </section>
 
-    <section class="cards" aria-label="平台选择">
-      <article class="card" aria-labelledby="dev-title">
+    <section class="landing-grid" aria-label="平台选择">
+      <article class="card landing-card" aria-labelledby="dev-title">
         <h2 id="dev-title">开发者平台</h2>
-        <p>完整调试、动作历史、能力与详细测试</p>
+        <p>用于完整调试与治理操作：调优、AB 评测、实时控制、动作执行、审计与熔断状态。</p>
         <a class="button" href="/static/developer.html" aria-label="打开开发者平台页面">打开开发者平台</a>
       </article>
 
-      <article class="card" aria-labelledby="user-title">
+      <article class="card landing-card" aria-labelledby="user-title">
         <h2 id="user-title">使用者平台</h2>
-        <p>简洁界面，仅展示雷达、快速 Prompt 与实时控制</p>
+        <p>简洁运行视图：实时雷达、快速 Prompt 调优与直播控制，适合日常使用场景。</p>
         <a class="button" href="/static/user.html" aria-label="打开使用者平台页面">打开使用者平台</a>
       </article>
 
-      <article class="card" aria-labelledby="logs-title">
+      <article class="card landing-card" aria-labelledby="logs-title">
         <h2 id="logs-title">日志面板</h2>
-        <p>独立页面查看实时 WebSocket 日志与 trace 事件</p>
+        <p>独立查看实时 WebSocket 事件流，集中分析 trace/LLM/后端状态，便于快速排障。</p>
         <a class="button" href="/logs" aria-label="打开独立日志页面">打开日志面板</a>
       </article>
     </section>
 
-    <footer>
+    <footer class="card">
       <p class="landing-note">
-        说明：您也可以直接访问 <code>/static/developer.html</code>、<code>/static/user.html</code> 或 <code>/logs</code>
+        可直接访问 <code>/static/developer.html</code>、<code>/static/user.html</code> 或 <code>/logs</code>。
       </p>
+      <div class="landing-actions">
+        <span class="landing-mini">推荐顺序：开发者平台完成配置 → 使用者平台运行 → 日志面板观察事件。</span>
+      </div>
     </footer>
   </main>
+  <script defer src="/static/theme.js"></script>
 </body>
 </html>

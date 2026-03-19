@@ -9,16 +9,44 @@
     <script src="/static/fragment_include.js"></script>
   </head>
   <body>
-    <div class="container">
-      <h1>开发者平台 — Agent 控制层</h1>
+    <main class="app-shell" role="main" aria-labelledby="dev-title">
+      <section class="page-topbar">
+        <div class="page-topbar-head">
+          <div>
+            <h1 id="dev-title">开发者平台 — Agent 控制层</h1>
+            <p class="page-subtitle">完整调优、排障、治理操作入口。保留全部后端能力与调试事件观测。</p>
+          </div>
+          <nav class="quick-links" aria-label="页面导航">
+            <a class="quick-link" href="/">首页</a>
+            <a class="quick-link" href="/static/user.html">使用者平台</a>
+            <a class="quick-link" href="/logs">日志面板</a>
+            <button class="quick-link quick-link-button" data-theme-toggle type="button">切换深色</button>
+          </nav>
+        </div>
+      </section>
 
-      <script>
-        window.FragmentInclude.include('/static/developer_advanced_block.html');
-      </script>
+      <section class="container developer-layout">
+        <script>
+          window.FragmentInclude.include('/static/panels/developer_basic_block.html');
+        </script>
 
-      <script>
-        window.FragmentInclude.include('/static/developer_basic_block.html');
-      </script>
+        <script>
+          window.FragmentInclude.include('/static/panels/developer_advanced_block.html');
+        </script>
+      </section>
+
+    </main>
+
+    <div id="suggestion-editor" class="suggestion-editor-modal">
+      <h3>编辑并应用建议的调优配置</h3>
+      <p class="small">你可以在此处编辑 LLM 建议的 JSON，然后点击“应用”将其发布为当前麦克风配置。</p>
+      <textarea id="suggestion-json" class="suggestion-json-input" aria-label="编辑建议调优参数 JSON"></textarea>
+      <div class="suggestion-editor-actions">
+        <button id="suggestion-cancel">取消</button>
+        <button id="suggestion-preview">试听（预览）</button>
+        <button id="suggestion-revert">回退</button>
+        <button id="suggestion-apply">应用</button>
+      </div>
     </div>
 
     <script defer src="/static/control_core.js"></script>
@@ -33,17 +61,7 @@
     <script defer src="/static/live_control.js"></script>
     <script defer src="/static/control_radar.js"></script>
     <script defer src="/static/ab_judge.js"></script>
-
-    <div id="suggestion-editor" class="suggestion-editor-modal">
-      <h3>编辑并应用建议的调优配置</h3>
-      <p class="small">你可以在此处编辑 LLM 建议的 JSON，然后点击“应用”将其发布为当前麦克风配置。</p>
-      <textarea id="suggestion-json" class="suggestion-json-input" aria-label="编辑建议调优参数 JSON"></textarea>
-      <div class="suggestion-editor-actions">
-        <button id="suggestion-cancel">取消</button>
-        <button id="suggestion-preview">试听（预览）</button>
-        <button id="suggestion-revert">回退</button>
-        <button id="suggestion-apply">应用</button>
-      </div>
-    </div>
+    <script defer src="/static/developer_shortcuts.js"></script>
+    <script defer src="/static/theme.js"></script>
   </body>
 </html>

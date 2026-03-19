@@ -1,10 +1,6 @@
 import time
 from typing import Any
 
-import numpy as np
-
-from audio_agent.analysis.dynamics import peak_db, rms_db
-from audio_agent.analysis.metrics import band_levels_db
 from audio_agent.api.services import tuning_llm
 from audio_agent.api.tune.response_builder import postprocess_tune_service_output
 from audio_agent.api import events as api_events
@@ -204,168 +200,8 @@ def _build_tune_service_io(
     }
 
 
-def safe_json_float(value: Any):
-    """
-    将输入转换为可 JSON 安全输出的 float。
-
-    规则：
-    - 成功转换且 finite（非 NaN/Inf）：返回 float
-    - 否则返回 None
-
-    作用：
-    - 防止 NaN/Inf 在 JSON 序列化或前端展示时引发异常。
-    """
-    # 将任意数值转为 Python float，若为 NaN/Inf 则返回 None，以免 JSON 序列化或前端出现问题。
-    val = float(value)
-    return val if np.isfinite(val) else None
-
-
-def clamp_int(value: Any, default: int, min_v: int, max_v: int) -> int:
-    """
-    将任意输入解析为 int，并钳制到 [min_v, max_v]。
-
-    参数说明：
-    - value:
-      原始输入，可能来自外部请求（类型不可信）。
-    - default:
-      解析失败时的默认值。
-    - min_v/max_v:
-      安全范围边界。
-    """
-    # 尝试把外部不可信输入转为整数，出错时使用默认值；最后钳制到安全范围内。
-    try:
-        parsed = int(value)
-    except Exception:
-        parsed = default
-    return max(min_v, min(max_v, parsed))
-
-
-def extract_stream_params(payload: dict) -> dict:
-    """
-    从 payload 中提取并规范化流参数。
-
-    输出字段：
-    - samplerate:
-      采样率，范围 [8000, 192000]
-    - channels:
-      通道数，范围 [1, 2]
-    - frames_per_block:
-      每次读取帧数，范围 [256, 96000]
-    - loops:
-      循环次数，范围 [1, 20]
-    """
-    # 规范化流参数，并应用安全边界，防止用户传入极端值导致内存/CPU 问题。
-    return {
-        "samplerate": clamp_int(payload.get("samplerate", 48000), 48000, 8000, 192000),
-        "channels": clamp_int(payload.get("channels", 1), 1, 1, 2),
-        # frames_per_block 决定单次读取大小，过大可能占用大量内存，过小又影响统计稳定性。
-        "frames_per_block": clamp_int(
-            payload.get("frames_per_block", 4800), 4800, 256, 96000
-        ),
-        "loops": clamp_int(payload.get("loops", 5), 5, 1, 20),
-    }
-
-
-def collect_stream_metrics(stream, frames_per_block: int, loops: int, samplerate: int):
-    """
-    从输入流中循环采样并计算基础指标。
-
-    参数说明：
-    - stream:
-      可读音频流对象，需支持 .read(frames_per_block)。
-    - frames_per_block:
-      每次读取的帧数。
-    - loops:
-      采样次数。
-    - samplerate:
-      用于频段分析函数 band_levels_db。
-
-    返回：
-    - iterations:
-      每次采样的指标列表，每项包含：
-      {rms_db, peak_db, bands_db}
-    - rms_values:
-      所有循环的 rms_db 列表（用于聚合统计）
-    - peak_values:
-      所有循环的 peak_db 列表（用于聚合统计）
-
-    兼容细节：
-    - stream.read 可能返回 (data, overflow_flag) 或直接 data；
-      本函数统一取 data 部分。
-    """
-    iterations = []
-    rms_values = []
-    peak_values = []
-
-    for _ in range(loops):
-        # stream.read 可能返回原始数组，也可能返回 (data, overflow_flag) 这类元组，兼容两种情况。
-        chunk = stream.read(frames_per_block)
-        data = chunk[0] if isinstance(chunk, tuple) else chunk
-
-        # 保证转为一维的 float64 numpy 数组，方便后续分析函数统一处理。
-        arr = np.asarray(data, dtype=np.float64).reshape(-1)
-
-        # 使用 analysis.dynamics 提供的工具计算 rms/peak，随后用 safe_json_float 过滤 NaN/Inf
-        rms_value = safe_json_float(rms_db(arr))
-        peak_value = safe_json_float(peak_db(arr))
-
-        # 计算频段能量，band_levels_db 返回 dict，例如 {'low': -10.0, 'mid': -30.0, ...}
-        bands = band_levels_db(arr, samplerate=samplerate)
-        band_values = {k: safe_json_float(v) for k, v in bands.items()}
-
-        iterations.append(
-            {"rms_db": rms_value, "peak_db": peak_value, "bands_db": band_values}
-        )
-        rms_values.append(rms_value)
-        peak_values.append(peak_value)
-
-    return iterations, rms_values, peak_values
-
-
-def build_summary(rms_values: list, peak_values: list, elapsed_ms: float) -> dict:
-    """
-    构建流采样汇总信息。
-
-    输出字段：
-    - avg_rms_db:
-      有效 rms 均值（过滤 None）
-    - avg_peak_db:
-      有效 peak 均值（过滤 None）
-    - elapsed_ms:
-      总耗时（毫秒）
-
-    备注：
-    - 若无有效值，avg_* 返回 None。
-    """
-    # 过滤掉 None（表示不可用的采样结果），再计算平均值。若所有值均为 None，则返回 None。
-    finite_rms = [v for v in rms_values if v is not None]
-    finite_peak = [v for v in peak_values if v is not None]
-    return {
-        "avg_rms_db": (safe_json_float(np.mean(finite_rms)) if finite_rms else None),
-        "avg_peak_db": (safe_json_float(np.mean(finite_peak)) if finite_peak else None),
-        # 保证 elapsed_ms 为 float 类型，方便 JSON 序列化和前端显示。
-        "elapsed_ms": float(elapsed_ms),
-    }
-
-
-def style_from_prompt(prompt: str) -> dict:
-    """
-    兼容导出：通过 services 层转发 prompt 风格解析。
-    """
-    # 将解析请求转发到底层 LLM 服务；service 层保留一层代理，便于未来做缓存/鉴权/限流。
-    return tuning_llm.parse_style_from_prompt(prompt)
-
-
-def llm_parse_prompt(prompt: str, api_key_override: str | None = None) -> dict:
-    """
-    兼容导出：通过 services 层转发 LLM prompt 解析。
-    """
-    # 统一入口，允许上层覆盖 API key（仅用于特殊调试场景）。
-    return tuning_llm.llm_parse_prompt(prompt=prompt, api_key_override=api_key_override)
-
-
 def run_audio_tune(
-    upload_file,
+    upload_file: Any,
     mode: str,
     max_steps: int,
     min_step_ms: int,
@@ -374,8 +210,8 @@ def run_audio_tune(
     llm_api_key: str,
     request_id: str,
     trace_id: str,
-    logger,
-) -> dict:
+    logger: Any,
+) -> dict[str, Any]:
     """
     音频调优 service 入口（供 handler 调用）。
 
@@ -478,9 +314,9 @@ def make_ab_judge_result(
     llm_api_key: str,
     request_id: str,
     trace_id: str,
-    notify_fn,
-    err_builder,
-) -> dict:
+    notify_fn: Any,
+    err_builder: Any,
+) -> dict[str, Any]:
     """
     AB 评测 service 入口（供 handler 调用）。
 

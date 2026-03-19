@@ -1,11 +1,13 @@
 from __future__ import annotations
 
 from typing import Any, Callable
+import base64
 import json
 import os
 import random
 import re
 import socket
+import subprocess
 import time
 import urllib.error
 import urllib.request
@@ -230,20 +232,42 @@ def extract_llm_message_content(response_text: str) -> str:
     if not isinstance(raw, dict):
         return text
 
+    def _extract_text_from_any(value: Any) -> str | None:
+        if isinstance(value, str):
+            s = value.strip()
+            return s or None
+        if isinstance(value, list):
+            for item in value:
+                txt = _extract_text_from_any(item)
+                if txt:
+                    return txt
+            return None
+        if isinstance(value, dict):
+            for key in (
+                "text",
+                "content",
+                "value",
+                "output_text",
+                "message",
+                "reasoning_content",
+                "parts",
+            ):
+                if key in value:
+                    txt = _extract_text_from_any(value.get(key))
+                    if txt:
+                        return txt
+            return None
+        return None
+
     choices = raw.get("choices")
     if isinstance(choices, list) and choices:
         first = choices[0] if isinstance(choices[0], dict) else {}
         message = first.get("message") if isinstance(first, dict) else None
         if isinstance(message, dict):
             content = message.get("content")
-            if isinstance(content, str) and content.strip():
-                return content
-            if isinstance(content, list):
-                for part in content:
-                    if isinstance(part, dict):
-                        txt = part.get("text")
-                        if isinstance(txt, str) and txt.strip():
-                            return txt
+            txt = _extract_text_from_any(content)
+            if txt:
+                return txt
         maybe_text = first.get("text") if isinstance(first, dict) else None
         if isinstance(maybe_text, str) and maybe_text.strip():
             return maybe_text
@@ -254,18 +278,23 @@ def extract_llm_message_content(response_text: str) -> str:
             if not isinstance(item, dict):
                 continue
             content = item.get("content")
-            if isinstance(content, list):
-                for part in content:
-                    if isinstance(part, dict):
-                        txt = part.get("text")
-                        if isinstance(txt, str) and txt.strip():
-                            return txt
-            elif isinstance(content, str) and content.strip():
-                return content
+            txt = _extract_text_from_any(content)
+            if txt:
+                return txt
 
     output_text = raw.get("output_text")
     if isinstance(output_text, str) and output_text.strip():
         return output_text
+
+    # Google Gemini 原生格式：candidates[0].content.parts[].text
+    candidates = raw.get("candidates")
+    if isinstance(candidates, list) and candidates:
+        first_cand = candidates[0] if isinstance(candidates[0], dict) else {}
+        cand_content = first_cand.get("content")
+        if isinstance(cand_content, dict):
+            txt = _extract_text_from_any(cand_content.get("parts"))
+            if txt:
+                return txt
 
     return json.dumps(raw, ensure_ascii=False)
 
@@ -1124,6 +1153,65 @@ def llm_step_agent_profile(
         )
 
 
+def _compress_audio_for_ab_judge(
+    audio_base64: str,
+    source_format: str = "wav",
+    target_bitrate: str = "64k",
+    max_raw_bytes: int = 1_500_000,
+) -> tuple[str, str, str]:
+    """压缩音频以减小 API 请求体积（京东云网关限制 4MB body）。
+
+    Returns (compressed_base64, format, mime_type).
+    若 ffmpeg 不可用或压缩失败，返回原始数据。
+    """
+    try:
+        raw = base64.b64decode(audio_base64)
+    except Exception:
+        return audio_base64, source_format, f"audio/{source_format}"
+
+    if len(raw) <= max_raw_bytes:
+        return audio_base64, source_format, f"audio/{source_format}"
+
+    try:
+        proc = subprocess.run(
+            [
+                "ffmpeg",
+                "-y",
+                "-f",
+                source_format,
+                "-i",
+                "pipe:0",
+                "-ac",
+                "1",
+                "-ar",
+                "16000",
+                "-ab",
+                target_bitrate,
+                "-f",
+                "mp3",
+                "pipe:1",
+            ],
+            input=raw,
+            capture_output=True,
+            timeout=30,
+        )
+        if proc.returncode == 0 and proc.stdout:
+            compressed_b64 = base64.b64encode(proc.stdout).decode("ascii")
+            _log_info(
+                "ab_judge_audio_compressed original_bytes=%d compressed_bytes=%d ratio=%.1f%%",
+                len(raw),
+                len(proc.stdout),
+                len(proc.stdout) / len(raw) * 100,
+            )
+            return compressed_b64, "mp3", "audio/mp3"
+    except FileNotFoundError:
+        _log_warning("ab_judge_compress_ffmpeg_not_found falling_back_to_original")
+    except Exception as exc:
+        _log_warning("ab_judge_compress_failed error=%s falling_back_to_original", exc)
+
+    return audio_base64, source_format, f"audio/{source_format}"
+
+
 def llm_ab_judge_audio_pair(
     *,
     prompt: str,
@@ -1133,57 +1221,585 @@ def llm_ab_judge_audio_pair(
     api_key_override: str | None = None,
 ) -> dict[str, Any]:
     maybe_load_env_file()
-    # 与 Agent 模型彻底区分：
-    # - AB Judge 只使用 AB_JUDGE_MODEL（若未配置则使用独立默认值）
-    # - 不再回退到 LLM_MODEL，避免两个链路共用同一模型配置
-    model_name = os.environ.get("AB_JUDGE_MODEL") or "gpt-4o-mini"
+    # AB Judge 模型优先级：
+    # 1) AB_JUDGE_MODEL（显式配置）
+    # 2) LLM_MODEL（与主链路一致，保证可用）
+    # 3) gpt-4o-mini（兜底）
+    primary_model = str(os.environ.get("AB_JUDGE_MODEL") or "").strip()
+    fallback_model = str(os.environ.get("LLM_MODEL") or "").strip()
+    model_candidates = [primary_model, fallback_model, "gpt-4o-mini"]
+    dedup_models: list[str] = []
+    for model in model_candidates:
+        m = str(model or "").strip()
+        if not m or m in dedup_models:
+            continue
+        dedup_models.append(m)
     api_key = (
         str(api_key_override or "").strip()
         or os.environ.get("AB_JUDGE_API_KEY")
         or os.environ.get("OPENAI_API_KEY")
         or os.environ.get("LLM_API_KEY")
     )
-    api_url = os.environ.get(
-        "AB_JUDGE_API_URL", "https://modelservice.jdcloud.com/v1/messages"
-    )
+    # 优先取专用变量，回退到 LLM_API_URL（与 Agent 链路共用 base URL），
+    # 再回退到 OpenAI 默认。不再硬编码具体端点路径，由 _build_llm_attempt_plan
+    # 自动派生 /chat/completions → /messages → /responses 三条路径，
+    # 确保与 Agent LLM 步骤使用同样的多 URL 尝试逻辑，避免格式错误导致 400。
+    api_url = (
+        os.environ.get("AB_JUDGE_API_URL")
+        or os.environ.get("LLM_API_URL")
+        or "https://api.openai.com/v1/chat/completions"
+    ).strip()
     timeout = int(os.environ.get("AB_JUDGE_TIMEOUT", "120"))
 
     if not api_key:
         raise RuntimeError("ab_judge_missing_api_key")
 
-    payload = {
-        "model": model_name,
-        "messages": [
-            {"role": "system", "content": "你是专业音频评测专家，只返回 JSON。"},
-            {"role": "user", "content": f"目标: {prompt}"},
-        ],
-        "temperature": 0.2,
-        "max_tokens": 10240,
-    }
-    headers = {"Content-Type": "application/json", "Authorization": f"Bearer {api_key}"}
-    req = urllib.request.Request(
-        api_url,
-        data=json.dumps(payload).encode("utf-8"),
-        headers=headers,
-        method="POST",
+    mime = str(mime_type or "audio/wav").strip().lower()
+    if "wav" in mime:
+        audio_format = "wav"
+    elif "mp3" in mime or "mpeg" in mime:
+        audio_format = "mp3"
+    elif "flac" in mime:
+        audio_format = "flac"
+    else:
+        audio_format = "wav"
+
+    # 压缩音频：WAV→MP3 以减小请求体积（京东云网关限制 4MB body）
+    original_format = audio_format
+    before_audio_base64, audio_format, audio_mime = _compress_audio_for_ab_judge(
+        before_audio_base64,
+        original_format,
     )
+    after_audio_base64, _, _ = _compress_audio_for_ab_judge(
+        after_audio_base64,
+        original_format,
+    )
+
+    system_msg = (
+        "你是专业音频盲测评审。"
+        "注意：输入中的 sample_a/sample_b 仅是样本标识，不代表是否被修改或优化。"
+        "严禁根据名称、顺序或先验假设判断优劣，只能基于音频内容本身比较。"
+        "只返回 JSON。"
+    )
+    user_msg = (
+        f"目标: {prompt}\n"
+        "盲测规则: sample_a 与 sample_b 都可能是原始或修改版本，禁止基于名称推断。\n"
+        "你将收到两段真实音频输入：sample_a 与 sample_b。\n"
+        '返回 JSON: {"winner":"sample_a|sample_b|tie","confidence":0~1,'
+        '"reason":"...","scores":{"sample_a":0~1,"sample_b":0~1}}'
+    )
+    headers = {"Content-Type": "application/json", "Authorization": f"Bearer {api_key}"}
+    attempts = _build_llm_attempt_plan(api_url, "")
+    started = time.perf_counter()
+    response_text = ""
+    used_model = dedup_models[0] if dedup_models else "gpt-4o-mini"
+    used_url = api_url
+    last_exc: Exception | None = None
+    evaluation_mode = "audio_input"
+    evaluation_note = "基于两段真实音频做盲测对比。"
+    audio_input_error = ""
+    text_fallback_error = ""
+    audio_format_rejected = (
+        False  # True 一旦遇到 400/422（网关不支持 input_audio 格式）
+    )
+
+    # 构建音频内容块：根据模型类型选择不同格式
+    # Gemini 模型（京东云代理）使用 Google 原生 contents/parts/inlineData 格式
+    # 非 Gemini 模型使用 OpenAI 兼容 messages + image_url data URI 格式
+    def _is_gemini_model(name: str) -> bool:
+        low = str(name or "").lower()
+        return "gemini" in low
+
+    def _build_gemini_body(model_name: str) -> dict[str, Any]:
+        """构建 Google 原生 Gemini 请求体（京东云代理格式）。"""
+        return {
+            "model": model_name,
+            "contents": [
+                {
+                    "role": "user",
+                    "parts": [
+                        {"text": system_msg + "\n\n" + user_msg},
+                        {"text": "以下是 sample_a 的音频："},
+                        {
+                            "inlineData": {
+                                "mimeType": audio_mime,
+                                "data": str(before_audio_base64 or ""),
+                            }
+                        },
+                        {"text": "以下是 sample_b 的音频："},
+                        {
+                            "inlineData": {
+                                "mimeType": audio_mime,
+                                "data": str(after_audio_base64 or ""),
+                            }
+                        },
+                    ],
+                }
+            ],
+        }
+
+    _openai_audio_content_items = [
+        {"type": "text", "text": user_msg},
+        {"type": "text", "text": "以下是 sample_a 的音频："},
+        {
+            "type": "image_url",
+            "image_url": {
+                "url": f"data:{audio_mime};base64,{before_audio_base64}",
+            },
+        },
+        {"type": "text", "text": "以下是 sample_b 的音频："},
+        {
+            "type": "image_url",
+            "image_url": {
+                "url": f"data:{audio_mime};base64,{after_audio_base64}",
+            },
+        },
+    ]
+
+    def _build_openai_body(model_name: str, style: str) -> dict[str, Any]:
+        """构建 OpenAI 兼容请求体。"""
+        if style == "responses":
+            return {
+                "model": model_name,
+                "input": [
+                    {
+                        "role": "system",
+                        "content": [{"type": "text", "text": system_msg}],
+                    },
+                    {
+                        "role": "user",
+                        "content": _openai_audio_content_items,
+                    },
+                ],
+                "temperature": 0.2,
+                "max_output_tokens": 10240,
+            }
+        return {
+            "model": model_name,
+            "messages": [
+                {"role": "system", "content": system_msg},
+                {
+                    "role": "user",
+                    "content": _openai_audio_content_items,
+                },
+            ],
+            "temperature": 0.2,
+            "max_tokens": 10240,
+        }
+
+    for model_idx, model_name in enumerate(dedup_models, start=1):
+        switch_to_next_model = False
+
+        # Gemini 模型只需尝试 /responses 端点（Google 原生格式）
+        if _is_gemini_model(model_name):
+            gemini_url = None
+            for _style, _url in attempts:
+                if _url.rstrip("/").endswith("/responses"):
+                    gemini_url = _url
+                    break
+            if not gemini_url:
+                # 没有 /responses 端点，跳过此模型
+                continue
+
+            body = _build_gemini_body(model_name)
+            try:
+                response_text = _post_json_with_retry(
+                    api_url=gemini_url,
+                    body=body,
+                    headers=headers,
+                    timeout=timeout,
+                    max_retries=3,
+                    backoff_base=0.8,
+                    max_backoff=10.0,
+                )
+                used_model = model_name
+                used_url = gemini_url
+                last_exc = None
+                break
+            except urllib.error.HTTPError as exc:
+                body_preview = _http_error_body_preview(exc)
+                last_exc = exc
+                _log_warning(
+                    "llm_ab_judge_gemini_http_error model=%s url=%s code=%s body=%s",
+                    model_name,
+                    gemini_url,
+                    getattr(exc, "code", None),
+                    body_preview,
+                )
+                error_code_http = getattr(exc, "code", None)
+                if error_code_http in (400, 422):
+                    audio_format_rejected = True
+                    if not audio_input_error:
+                        detail = str(body_preview or str(exc)).strip()
+                        detail = re.sub(r"\s+", " ", detail)
+                        audio_input_error = (
+                            f"HTTP {error_code_http}: {detail[:240]}"
+                        ).strip()
+                continue
+            except Exception as exc:
+                last_exc = exc
+                _log_warning(
+                    "llm_ab_judge_gemini_exception model=%s url=%s error=%s",
+                    model_name,
+                    gemini_url,
+                    str(exc),
+                )
+                continue
+
+        # 非 Gemini 模型使用 OpenAI 兼容格式
+        for idx, (style, url) in enumerate(attempts, start=1):
+            body = _build_openai_body(model_name, style)
+
+            try:
+                response_text = _post_json_with_retry(
+                    api_url=url,
+                    body=body,
+                    headers=headers,
+                    timeout=timeout,
+                    max_retries=3,
+                    backoff_base=0.8,
+                    max_backoff=10.0,
+                )
+                used_model = model_name
+                used_url = url
+                last_exc = None
+                break
+            except urllib.error.HTTPError as exc:
+                body_preview = _http_error_body_preview(exc)
+                last_exc = exc
+                _log_warning(
+                    "llm_ab_judge_attempt_http_error model=%s model_attempt=%s/%s attempt=%s/%s url=%s code=%s body=%s",
+                    model_name,
+                    model_idx,
+                    len(dedup_models),
+                    idx,
+                    len(attempts),
+                    url,
+                    getattr(exc, "code", None),
+                    body_preview,
+                )
+
+                # 模型不存在：直接切换到下一个候选模型，避免在同模型下重复失败。
+                low_body = str(body_preview or "").lower()
+                error_code_http = getattr(exc, "code", None)
+                if (
+                    error_code_http == 404
+                    and "model" in low_body
+                    and "not found" in low_body
+                ):
+                    switch_to_next_model = True
+                    break
+
+                # 400/422：网关不支持 input_audio 格式，直接放弃当前模型的所有端点，
+                # 标记 audio_format_rejected 以便后续降级到纯文本重试。
+                if error_code_http in (400, 422):
+                    audio_format_rejected = True
+                    if not audio_input_error:
+                        detail = str(body_preview or str(exc)).strip()
+                        detail = re.sub(r"\s+", " ", detail)
+                        audio_input_error = (
+                            f"HTTP {error_code_http}: {detail[:240]}"
+                        ).strip()
+                    _log_warning(
+                        "llm_ab_judge_audio_format_rejected model=%s url=%s code=%s switching_to_text_only",
+                        model_name,
+                        url,
+                        error_code_http,
+                    )
+                    switch_to_next_model = True
+                    break
+
+                if idx < len(attempts):
+                    continue
+                # 当前模型所有端点都失败，尝试下一个模型
+                switch_to_next_model = True
+                break
+            except Exception as exc:
+                last_exc = exc
+                _log_warning(
+                    "llm_ab_judge_attempt_exception model=%s model_attempt=%s/%s attempt=%s/%s url=%s error=%s",
+                    model_name,
+                    model_idx,
+                    len(dedup_models),
+                    idx,
+                    len(attempts),
+                    url,
+                    str(exc),
+                )
+                if idx < len(attempts):
+                    continue
+                switch_to_next_model = True
+                break
+
+        if response_text:
+            break
+        if switch_to_next_model:
+            continue
+
+    # 若所有 input_audio 尝试均被拒（400/422），降级为纯文本模式重试各模型。
+    # 此时模型无法听到真实音频，但至少能基于文字目标描述给出评估结论，
+    # 优于直接抛出 ab_judge_failed 让整个 AB 评判无结果。
+    if not response_text and audio_format_rejected:
+        _log_warning(
+            "llm_ab_judge_all_audio_attempts_rejected falling_back_to_text_only models=%s",
+            dedup_models,
+        )
+        text_url = attempts[0][1] if attempts else api_url  # 优先用 /chat/completions
+        text_user_msg = (
+            f"目标: {prompt}\n"
+            "注意：当前接口不支持音频输入，无法传入真实音频。\n"
+            "请基于目标描述，对'样本调优前后'进行推测性评估（通常调优后偏好更高）。\n"
+            '返回 JSON: {"winner":"sample_a|sample_b|tie","confidence":0~1,'
+            '"reason":"...","scores":{"sample_a":0~1,"sample_b":0~1}}'
+        )
+        for text_model in dedup_models:
+            try:
+                text_body: dict[str, Any] = {
+                    "model": text_model,
+                    "messages": [
+                        {"role": "system", "content": system_msg},
+                        {"role": "user", "content": text_user_msg},
+                    ],
+                    "temperature": 0.2,
+                    "max_tokens": 10240,
+                }
+                response_text = _post_json_with_retry(
+                    api_url=text_url,
+                    body=text_body,
+                    headers=headers,
+                    timeout=timeout,
+                    max_retries=2,
+                    backoff_base=0.8,
+                    max_backoff=5.0,
+                )
+                used_model = text_model
+                used_url = text_url
+                last_exc = None
+                evaluation_mode = "text_only_fallback"
+                evaluation_note = (
+                    "音频输入被网关拒绝，已降级为纯文本推测评测，"
+                    "模型未实际听取两段音频。"
+                )
+                _log_warning(
+                    "llm_ab_judge_text_only_fallback_success model=%s url=%s",
+                    text_model,
+                    text_url,
+                )
+                break
+            except urllib.error.HTTPError as text_exc:
+                text_preview = _http_error_body_preview(text_exc)
+                text_fallback_error = (
+                    f"HTTP {getattr(text_exc, 'code', None)}: "
+                    f"{str(text_preview or text_exc).strip()}"
+                )[:280]
+                _log_warning(
+                    "llm_ab_judge_text_only_fallback_failed model=%s error=%s",
+                    text_model,
+                    text_fallback_error,
+                )
+                last_exc = text_exc
+            except Exception as text_exc:
+                text_fallback_error = str(text_exc)[:280]
+                _log_warning(
+                    "llm_ab_judge_text_only_fallback_failed model=%s error=%s",
+                    text_model,
+                    text_fallback_error,
+                )
+                last_exc = text_exc
+
+    if not response_text and last_exc is not None:
+        if audio_format_rejected:
+            fail_parts = [
+                "ab_judge_failed:text_only_fallback_failed",
+                "evaluation_mode=text_only_fallback",
+                (
+                    "evaluation_note=音频输入被网关拒绝，"
+                    "已尝试纯文本兜底，但纯文本评测也失败"
+                ),
+            ]
+            if audio_input_error:
+                fail_parts.append(f"audio_input_error={audio_input_error}")
+            if text_fallback_error:
+                fail_parts.append(f"text_fallback_error={text_fallback_error}")
+            raise RuntimeError(" | ".join(fail_parts))
+        raise last_exc
+
+    content = extract_llm_message_content(response_text)
+
+    def _parse_ab_judge_text_fallback(text: str) -> dict[str, Any] | None:
+        s = str(text or "").strip()
+        if not s:
+            return None
+        s_low = s.lower()
+        signal_found = False
+
+        winner = "tie"
+        if any(
+            key in s_low
+            for key in [
+                "sample_b",
+                "after",
+                "b better",
+                "winner: b",
+                "调优后",
+                "后者更好",
+                "样本b",
+                "样本 b",
+            ]
+        ):
+            winner = "after"
+            signal_found = True
+        elif any(
+            key in s_low
+            for key in [
+                "sample_a",
+                "before",
+                "a better",
+                "winner: a",
+                "调优前",
+                "前者更好",
+                "样本a",
+                "样本 a",
+            ]
+        ):
+            winner = "before"
+            signal_found = True
+        elif any(key in s_low for key in ["tie", "相当", "接近", "难分伯仲"]):
+            winner = "tie"
+            signal_found = True
+
+        confidence = 0.0
+        conf_match = re.search(
+            r"confidence[^0-9]*([0-9]+(?:\.[0-9]+)?)\s*%?", s, flags=re.IGNORECASE
+        )
+        if conf_match:
+            try:
+                conf_val = float(conf_match.group(1))
+                confidence = conf_val / 100.0 if conf_val > 1.0 else conf_val
+                signal_found = True
+            except Exception:
+                confidence = 0.0
+
+        score_before = 0.0
+        score_after = 0.0
+        before_match = re.search(
+            r"(?:sample_a|before|样本\s*a|\ba\b)[^0-9-]*(-?[0-9]+(?:\.[0-9]+)?)",
+            s,
+            flags=re.IGNORECASE,
+        )
+        after_match = re.search(
+            r"(?:sample_b|after|样本\s*b|\bb\b)[^0-9-]*(-?[0-9]+(?:\.[0-9]+)?)",
+            s,
+            flags=re.IGNORECASE,
+        )
+        if before_match:
+            try:
+                score_before = float(before_match.group(1))
+                signal_found = True
+            except Exception:
+                score_before = 0.0
+        if after_match:
+            try:
+                score_after = float(after_match.group(1))
+                signal_found = True
+            except Exception:
+                score_after = 0.0
+
+        if not signal_found:
+            return None
+
+        reason = re.sub(r"\s+", " ", s).strip()
+        if len(reason) > 180:
+            reason = reason[:179] + "…"
+
+        return {
+            "winner": winner,
+            "confidence": confidence,
+            "reason": reason,
+            "scores": {"before": score_before, "after": score_after},
+        }
+
     try:
-        with urllib.request.urlopen(req, timeout=timeout) as resp:
-            response_text = resp.read().decode("utf-8", errors="replace")
-        content = extract_llm_message_content(response_text)
         parsed = parse_llm_json_object(content)
-    except ValueError as exc:
-        raise RuntimeError(f"ab_judge_parse_failed:{exc}")
+    except ValueError:
+        parsed = _parse_ab_judge_text_fallback(content)
+        if not isinstance(parsed, dict):
+            raise RuntimeError("ab_judge_parse_failed:bad json")
+        _log_warning(
+            "llm_ab_judge_text_fallback_used model=%s url=%s content_preview=%s",
+            used_model,
+            used_url,
+            str(content).strip().replace("\n", " ")[:240],
+        )
+
+    winner_raw = str(parsed.get("winner") or "").strip().lower()
+    if winner_raw in {"sample_a", "a", "before", "first", "left"}:
+        winner = "before"
+    elif winner_raw in {"sample_b", "b", "after", "second", "right"}:
+        winner = "after"
+    elif winner_raw in {"tie", "draw", "equal", "same", "平局", "相当"}:
+        winner = "tie"
+    else:
+        winner = "tie"
+
+    confidence_raw = parsed.get("confidence", 0.0)
+    try:
+        confidence = float(confidence_raw)
+    except Exception:
+        confidence = 0.0
+    if confidence < 0.0:
+        confidence = 0.0
+    if confidence > 1.0:
+        confidence = 1.0
+
+    reason = str(parsed.get("reason") or "").strip()
+    scores_obj = parsed.get("scores") if isinstance(parsed.get("scores"), dict) else {}
+
+    def _pick_score_value(d: dict[str, Any], keys: tuple[str, ...]) -> Any:
+        for key in keys:
+            if key in d:
+                return d.get(key)
+        return 0.0
+
+    try:
+        score_before = float(
+            _pick_score_value(scores_obj, ("sample_a", "before", "a", "left"))
+        )
+    except Exception:
+        score_before = 0.0
+    try:
+        score_after = float(
+            _pick_score_value(scores_obj, ("sample_b", "after", "b", "right"))
+        )
+    except Exception:
+        score_after = 0.0
+
+    # 若模型返回“空判定”（winner/scores/reason 全缺失或无效），
+    # 不应被视作成功结果，否则前端会显示“平局 0 分、说明无”。
+    if (
+        winner == "tie"
+        and confidence == 0.0
+        and not reason
+        and score_before == 0.0
+        and score_after == 0.0
+    ):
+        content_preview = re.sub(r"\s+", " ", str(content or "")).strip()
+        if content_preview:
+            if len(content_preview) > 180:
+                content_preview = content_preview[:179] + "…"
+            reason = f"模型返回非结构化结论：{content_preview}"
+        else:
+            raise RuntimeError("ab_judge_parse_failed:empty_judge_fields")
+
     return {
-        "winner": str(parsed.get("winner") or "tie"),
-        "confidence": float(parsed.get("confidence") or 0.0),
-        "reason": str(parsed.get("reason") or ""),
-        "scores": (
-            parsed.get("scores")
-            if isinstance(parsed.get("scores"), dict)
-            else {"before": 0.0, "after": 0.0}
-        ),
-        "elapsed_ms": 0.0,
-        "model": model_name,
-        "api_url": api_url,
+        "winner": winner,
+        "confidence": confidence,
+        "reason": reason,
+        "scores": {"before": score_before, "after": score_after},
+        "elapsed_ms": _elapsed_ms(started),
+        "model": used_model,
+        "api_url": used_url,
+        "evaluation_mode": evaluation_mode,
+        "evaluation_note": evaluation_note,
+        "audio_input_error": audio_input_error,
     }

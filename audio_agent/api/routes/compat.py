@@ -6,7 +6,9 @@ from typing import Any
 from fastapi import APIRouter, Body
 
 from audio_agent.api.state import _err, _record_action
-from audio_agent.api.tune.prompt_parser import style_from_prompt as parse_style_from_prompt
+from audio_agent.api.tune.prompt_parser import (
+    style_from_prompt as parse_style_from_prompt,
+)
 
 # =========================================================
 # 兼容路由（compat）
@@ -149,9 +151,13 @@ async def decision_execute(payload: dict[str, Any] = Body(default={})):
     idem_key = str(payload.get("idempotency_key") or "")
 
     single_name = str(payload.get("name") or "").strip()
-    single_params = payload.get("params") if isinstance(payload.get("params"), dict) else {}
+    single_params = (
+        payload.get("params") if isinstance(payload.get("params"), dict) else {}
+    )
 
-    batch_actions = payload.get("actions") if isinstance(payload.get("actions"), list) else None
+    batch_actions = (
+        payload.get("actions") if isinstance(payload.get("actions"), list) else None
+    )
 
     exec_inst = _executor()
     if exec_inst is None:
@@ -176,7 +182,10 @@ async def decision_execute(payload: dict[str, Any] = Body(default={})):
                 results.append(
                     {
                         "ok": False,
-                        "error": {"code": "invalid_action_item", "message": "action item must be dict"},
+                        "error": {
+                            "code": "invalid_action_item",
+                            "message": "action item must be dict",
+                        },
                     }
                 )
                 failed += 1
@@ -188,7 +197,10 @@ async def decision_execute(payload: dict[str, Any] = Body(default={})):
                 results.append(
                     {
                         "ok": False,
-                        "error": {"code": "invalid_action_item", "message": "action.name is required"},
+                        "error": {
+                            "code": "invalid_action_item",
+                            "message": "action.name is required",
+                        },
                     }
                 )
                 failed += 1
@@ -238,7 +250,11 @@ async def decision_execute(payload: dict[str, Any] = Body(default={})):
             "request_id": request_id,
             "trace_id": trace_id,
             "results": results,
-            "summary": {"total": len(batch_actions), "succeeded": succeeded, "failed": failed},
+            "summary": {
+                "total": len(batch_actions),
+                "succeeded": succeeded,
+                "failed": failed,
+            },
         }
 
     # -----------------------------------------------------
@@ -314,7 +330,9 @@ async def decision_audit(request_id: str = "", limit: int = 20):
 
     raw_logs = []
     try:
-        raw_logs = exec_inst.get_audit_logs(limit=max(1, min(int(limit or 20), 200)), request_id=request_id or None)
+        raw_logs = exec_inst.get_audit_logs(
+            limit=max(1, min(int(limit or 20), 200)), request_id=request_id or None
+        )
     except Exception:
         raw_logs = []
 
@@ -325,9 +343,13 @@ async def decision_audit(request_id: str = "", limit: int = 20):
         logs.append(
             _build_audit_item(
                 request_id=str(item.get("request_id") or request_id or ""),
-                trace_id=str(item.get("trace_id") or item.get("request_id") or request_id or ""),
+                trace_id=str(
+                    item.get("trace_id") or item.get("request_id") or request_id or ""
+                ),
                 status=str(item.get("status") or "succeeded"),
-                action=item.get("action") if isinstance(item.get("action"), dict) else {},
+                action=(
+                    item.get("action") if isinstance(item.get("action"), dict) else {}
+                ),
                 attempts=int(item.get("attempts") or 1),
                 timeout_ms=int(item.get("timeout_ms") or 1000),
                 max_retries=int(item.get("max_retries") or 0),
@@ -406,7 +428,10 @@ async def auto_tune(payload: dict[str, Any] = Body(default={})):
     final_amplitude = max(amplitude * 2.0, 0.01)
 
     try:
-        server_mod._record_action("auto_adjust_virtual_amplitude", {"style_id": style_id, "amplitude": final_amplitude})
+        server_mod._record_action(
+            "auto_adjust_virtual_amplitude",
+            {"style_id": style_id, "amplitude": final_amplitude},
+        )
     except Exception:
         pass
 
@@ -414,7 +439,10 @@ async def auto_tune(payload: dict[str, Any] = Body(default={})):
     if applied:
         try:
             server_mod._rebuild_controller("virtual", {"amplitude": final_amplitude})
-            server_mod._record_action("apply_virtual_style_backend", {"style_id": style_id, "amplitude": final_amplitude})
+            server_mod._record_action(
+                "apply_virtual_style_backend",
+                {"style_id": style_id, "amplitude": final_amplitude},
+            )
         except Exception:
             pass
 
@@ -485,17 +513,27 @@ async def mic_auto_tune(payload: dict[str, Any] = Body(default={})):
     last_summary = {"avg_rms_db": -60.0, "avg_peak_db": -30.0}
 
     for i in range(max(1, max_steps)):
-        run = server_mod._run_mic_test({"loops": loops, "frames_per_block": frames_per_block, "profile": dict(profile)})
+        run = server_mod._run_mic_test(
+            {
+                "loops": loops,
+                "frames_per_block": frames_per_block,
+                "profile": dict(profile),
+            }
+        )
         summary = run.get("summary") if isinstance(run, dict) else {}
         if isinstance(summary, dict):
             last_summary = summary
         rms = float(last_summary.get("avg_rms_db", -60.0))
         if rms < -56.0:
             profile["gain_db"] = float(profile.get("gain_db", 0.0)) + 1.0
-        history.append({"step": i + 1, "summary": dict(last_summary), "profile": dict(profile)})
+        history.append(
+            {"step": i + 1, "summary": dict(last_summary), "profile": dict(profile)}
+        )
 
     try:
-        server_mod._record_action("mic_auto_tune", {"style_id": style_id, "profile": dict(profile)})
+        server_mod._record_action(
+            "mic_auto_tune", {"style_id": style_id, "profile": dict(profile)}
+        )
     except Exception:
         pass
 
@@ -504,7 +542,13 @@ async def mic_auto_tune(payload: dict[str, Any] = Body(default={})):
         "style": {"id": style_id},
         "history": history,
         "tuning_profile": profile,
-        "evaluation": {"fit": "good" if float(last_summary.get("avg_rms_db", -60.0)) >= -58.0 else "warn"},
+        "evaluation": {
+            "fit": (
+                "good"
+                if float(last_summary.get("avg_rms_db", -60.0)) >= -58.0
+                else "warn"
+            )
+        },
     }
 
 
@@ -533,7 +577,9 @@ async def mic_auto_tune_by_prompt(payload: dict[str, Any] = Body(default={})):
     return out
 
 
-@router.post("/api/hardware/mic_auto_tune_from_wav", summary="兼容WAV麦克风自动调优接口")
+@router.post(
+    "/api/hardware/mic_auto_tune_from_wav", summary="兼容WAV麦克风自动调优接口"
+)
 async def mic_auto_tune_from_wav(payload: dict[str, Any] = Body(default={})):
     """
     兼容“从 WAV 文件模拟麦克风自动调优”接口。
@@ -545,17 +591,28 @@ async def mic_auto_tune_from_wav(payload: dict[str, Any] = Body(default={})):
     server_mod = _server_mod()
     style_id = str(payload.get("style_id") or "natural_chat")
     run = server_mod._run_wav_mic_test(dict(payload))
-    summary = run.get("summary") if isinstance(run, dict) and isinstance(run.get("summary"), dict) else {}
+    summary = (
+        run.get("summary")
+        if isinstance(run, dict) and isinstance(run.get("summary"), dict)
+        else {}
+    )
     return {
         "ok": True,
         "style": {"id": style_id},
         "history": [{"step": 1, "summary": summary}],
         "tuning_profile": {"gain_db": 1.0},
-        "evaluation": {"fit": "good" if float(summary.get("avg_rms_db", -60.0)) >= -58.0 else "warn"},
+        "evaluation": {
+            "fit": (
+                "good" if float(summary.get("avg_rms_db", -60.0)) >= -58.0 else "warn"
+            )
+        },
     }
 
 
-@router.post("/api/hardware/mic_auto_tune_from_wav_by_prompt", summary="兼容WAV麦克风自动调优接口")
+@router.post(
+    "/api/hardware/mic_auto_tune_from_wav_by_prompt",
+    summary="兼容WAV麦克风自动调优接口",
+)
 async def mic_auto_tune_from_wav_by_prompt(payload: dict[str, Any] = Body(default={})):
     """
     兼容“按 prompt 的 WAV 麦克风自动调优”。
@@ -578,3 +635,86 @@ async def mic_auto_tune_from_wav_by_prompt(payload: dict[str, Any] = Body(defaul
         "llm_trace": parsed.get("llm_trace") or [],
     }
     return out
+
+
+@router.get("/api/decision/capabilities", summary="硬件能力探测")
+async def decision_capabilities():
+    """
+    返回当前运行时平台的硬件能力描述。
+
+    数据来源：mcp.hardware_capabilities.get_hardware_capabilities()
+    前端（actions.js / developer_advanced_block.html）展示此数据。
+    """
+    from audio_agent.mcp.hardware_capabilities import get_hardware_capabilities
+
+    try:
+        caps = get_hardware_capabilities()
+    except Exception as e:
+        caps = {"error": str(e)}
+    return {"ok": True, "capabilities": caps}
+
+
+@router.get("/api/decision/hw_info", summary="硬件探测信息")
+async def decision_hw_info():
+    """
+    返回当前 controller 的硬件探测信息。
+
+    数据来源：controller.probe_info()（优先 decision.hw_info > 缓存 > 实时探测）
+    前端（actions.js / developer_advanced_block.html）展示此数据。
+    """
+    server_mod = _server_mod()
+    ctrl = getattr(server_mod, "controller", None)
+    try:
+        hw_info = ctrl.probe_info() if ctrl is not None else {}
+    except Exception as e:
+        hw_info = {"error": str(e)}
+    return {"ok": True, "hw_info": hw_info}
+
+
+@router.get("/api/hardware/live_control", summary="实时控制状态")
+async def live_control_status():
+    """
+    返回当前实时控制运行状态。
+
+    数据结构：{"running": bool, "style_id": str, "interval": float}
+    前端（live_shared.js）用 running 字段来渲染运行状态徽标。
+    """
+    server_mod = _server_mod()
+    state = getattr(server_mod, "_state", {})
+    lc = state.get("live_control") if isinstance(state, dict) else {}
+    return {
+        "ok": True,
+        "running": bool((lc or {}).get("running", False)),
+        "style_id": str((lc or {}).get("style_id", "natural_chat")),
+        "interval": float((lc or {}).get("interval", 2.0)),
+    }
+
+
+@router.post("/api/hardware/live_control/start", summary="启动实时控制")
+async def live_control_start(payload: dict[str, Any] = Body(default={})):
+    """
+    启动实时控制循环。
+
+    输入字段：
+    - style_id: 风格 ID（默认 natural_chat）
+    - interval: 轮询间隔秒数（默认 2.0）
+    """
+    server_mod = _server_mod()
+    state = getattr(server_mod, "_state", {})
+    if isinstance(state, dict) and "live_control" in state:
+        state["live_control"]["running"] = True
+        state["live_control"]["style_id"] = str(
+            payload.get("style_id") or "natural_chat"
+        )
+        state["live_control"]["interval"] = float(payload.get("interval") or 2.0)
+    return {"ok": True, "running": True}
+
+
+@router.post("/api/hardware/live_control/stop", summary="停止实时控制")
+async def live_control_stop():
+    """停止实时控制循环。"""
+    server_mod = _server_mod()
+    state = getattr(server_mod, "_state", {})
+    if isinstance(state, dict) and "live_control" in state:
+        state["live_control"]["running"] = False
+    return {"ok": True, "running": False}

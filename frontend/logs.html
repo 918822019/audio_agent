@@ -4,141 +4,24 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>实时日志面板</title>
-    <style>
-      :root {
-        --bg: #0b1020;
-        --panel: #121a2b;
-        --panel-2: #0f1727;
-        --text: #dbe7ff;
-        --muted: #8ea3d1;
-        --ok: #22c55e;
-        --warn: #f59e0b;
-        --err: #ef4444;
-        --line: #24314f;
-      }
-      * { box-sizing: border-box; }
-      body {
-        margin: 0;
-        background: linear-gradient(180deg, #0a0f1f 0%, #0b1020 100%);
-        color: var(--text);
-        font-family: ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
-      }
-      .container {
-        max-width: 1200px;
-        margin: 0 auto;
-        padding: 20px;
-      }
-      .header {
-        display: flex;
-        align-items: center;
-        justify-content: space-between;
-        gap: 12px;
-        margin-bottom: 14px;
-      }
-      .title {
-        margin: 0;
-        font-size: 20px;
-        font-weight: 700;
-      }
-      .sub {
-        color: var(--muted);
-        font-size: 12px;
-        margin-top: 4px;
-      }
-      .actions {
-        display: flex;
-        align-items: center;
-        gap: 8px;
-        flex-wrap: wrap;
-      }
-      .btn, select {
-        background: #18233c;
-        border: 1px solid #2b3b62;
-        color: var(--text);
-        border-radius: 8px;
-        height: 34px;
-        padding: 0 12px;
-        font-size: 13px;
-      }
-      .btn {
-        cursor: pointer;
-      }
-      .status {
-        font-size: 12px;
-        padding: 6px 10px;
-        border-radius: 999px;
-        border: 1px solid #2b3b62;
-        background: #18233c;
-      }
-      .panel {
-        background: var(--panel);
-        border: 1px solid var(--line);
-        border-radius: 12px;
-        overflow: hidden;
-      }
-      .panel-head {
-        display: flex;
-        justify-content: space-between;
-        align-items: center;
-        padding: 10px 12px;
-        background: var(--panel-2);
-        border-bottom: 1px solid var(--line);
-      }
-      .meta {
-        font-size: 12px;
-        color: var(--muted);
-      }
-      .log-body {
-        height: calc(100vh - 190px);
-        min-height: 380px;
-        overflow: auto;
-        padding: 10px 12px;
-        font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace;
-        font-size: 12px;
-        line-height: 1.45;
-        white-space: pre-wrap;
-        word-break: break-word;
-      }
-      .line {
-        padding: 4px 0;
-        border-bottom: 1px dashed rgba(142, 163, 209, 0.12);
-      }
-      .line:last-child { border-bottom: none; }
-      .line.info { color: #c7d7ff; }
-      .line.warn { color: #ffd38a; }
-      .line.error { color: #ff9b9b; }
-      .tag {
-        display: inline-block;
-        min-width: 44px;
-        text-align: center;
-        margin-right: 8px;
-        padding: 1px 6px;
-        border-radius: 6px;
-        font-size: 10px;
-        border: 1px solid #32466f;
-        color: #9fb4e6;
-      }
-      .empty {
-        color: var(--muted);
-        padding: 24px 0;
-      }
-      a.link {
-        color: #9ec3ff;
-        text-decoration: none;
-      }
-      a.link:hover { text-decoration: underline; }
-    </style>
+    <link rel="stylesheet" href="/static/styles.css" />
+    <link rel="stylesheet" href="/static/control.css" />
   </head>
-  <body>
-    <div class="container">
-      <div class="header">
+  <body class="logs-page">
+    <main class="logs-shell" role="main" aria-labelledby="logs-page-title">
+      <section class="logs-topbar">
+        <div class="logs-head-row">
         <div>
-          <h1 class="title">独立日志面板</h1>
-          <div class="sub">实时接收 <code>/ws/agent</code> 事件，结构化展示 trace / LLM / 后端日志事件</div>
+            <h1 id="logs-page-title" class="logs-title">独立日志面板</h1>
+            <div class="logs-sub">实时接收 <code>/ws/agent</code> 事件，结构化展示 trace / LLM / 后端日志事件</div>
         </div>
-        <div class="actions">
-          <span id="ws-status" class="status">连接中</span>
-          <select id="level-filter">
+          <div class="logs-actions">
+            <a class="logs-link" href="/">首页</a>
+            <a class="logs-link" href="/static/developer.html">开发者平台</a>
+            <a class="logs-link" href="/static/user.html">使用者平台</a>
+            <button class="quick-link quick-link-button" data-theme-toggle type="button">切换深色</button>
+            <span id="ws-status" class="logs-status">连接中</span>
+          <select id="level-filter" aria-label="日志级别筛选">
             <option value="all">全部级别</option>
             <option value="info">仅信息</option>
             <option value="warn">仅警告</option>
@@ -146,20 +29,20 @@
           </select>
           <button id="pause-btn" class="btn">暂停滚动</button>
           <button id="clear-btn" class="btn">清空</button>
-          <a class="link" href="/static/developer.html">返回开发者页面</a>
+          </div>
         </div>
-      </div>
+      </section>
 
-      <div class="panel">
-        <div class="panel-head">
-          <div class="meta">实时事件流</div>
-          <div id="counter" class="meta">0 / 0</div>
+      <section class="logs-panel">
+        <div class="logs-panel-head">
+          <div class="logs-meta">实时事件流</div>
+          <div id="counter" class="logs-meta">0 / 0</div>
         </div>
-        <div id="log-body" class="log-body">
-          <div class="empty">正在等待日志事件...</div>
+        <div id="log-body" class="logs-body">
+          <div class="logs-empty">正在等待日志事件...</div>
         </div>
-      </div>
-    </div>
+      </section>
+    </main>
 
     <script>
       (function () {
@@ -229,13 +112,13 @@
           elCounter.textContent = `${visible.length} / ${rows.length}`;
 
           if (visible.length === 0) {
-            elBody.innerHTML = '<div class="empty">当前筛选条件下无日志</div>';
+            elBody.innerHTML = '<div class="logs-empty">当前筛选条件下无日志</div>';
             return;
           }
 
           elBody.innerHTML = visible.map(r => {
             const t = new Date(r.ts).toLocaleTimeString();
-            return `<div class="line ${r.level}"><span class="tag">${r.level}</span>[${t}] ${esc(r.text)}</div>`;
+            return `<div class="logs-line ${r.level}"><span class="logs-tag">${r.level}</span>[${t}] ${esc(r.text)}</div>`;
           }).join("");
 
           if (!paused) {
@@ -311,5 +194,6 @@
         connect();
       })();
     </script>
+    <script defer src="/static/theme.js"></script>
   </body>
 </html>

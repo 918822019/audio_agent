@@ -4,6 +4,7 @@ from typing import Any, Callable
 import logging
 import numpy as np
 
+from audio_agent.domain.agent.design import AgentRunRequest, AgentRuntimeDesign
 from audio_agent.domain.agent.orchestrator import run_agent_tuning_core
 
 
@@ -31,14 +32,7 @@ def run_agent_tuning(
     default_profile_fn: Callable[[], dict[str, float]],
     emit_event_fn: Callable[..., None],
 ) -> dict[str, Any]:
-    logger.info(
-        "run_agent_tuning(api wrapper) start request_id=%s trace_id=%s filename=%s",
-        request_id,
-        trace_id,
-        filename,
-    )
-
-    out = run_agent_tuning_core(
+    request = AgentRunRequest(
         audio_data=audio_data,
         samplerate=samplerate,
         style_id=style_id,
@@ -47,12 +41,47 @@ def run_agent_tuning(
         min_step_ms=min_step_ms,
         use_llm=use_llm,
         request_api_key=request_api_key,
+        request_id=request_id,
+        trace_id=trace_id,
+        filename=filename,
+    )
+    design = AgentRuntimeDesign(
         apply_profile_fn=apply_profile_fn,
         extract_features_fn=extract_features_fn,
         evaluate_step_fn=evaluate_step_fn,
         numeric_step_fn=numeric_step_fn,
         llm_step_fn=llm_step_fn,
         default_profile_fn=default_profile_fn,
+        emit_event_fn=emit_event_fn,
+    )
+    return run_agent_tuning_with_design(request=request, design=design)
+
+
+def run_agent_tuning_with_design(
+    *, request: AgentRunRequest, design: AgentRuntimeDesign
+) -> dict[str, Any]:
+    logger.info(
+        "run_agent_tuning(api wrapper) start request_id=%s trace_id=%s filename=%s",
+        request.request_id,
+        request.trace_id,
+        request.filename,
+    )
+
+    out = run_agent_tuning_core(
+        audio_data=request.audio_data,
+        samplerate=request.samplerate,
+        style_id=request.style_id,
+        target_center=request.target_center,
+        max_steps=request.max_steps,
+        min_step_ms=request.min_step_ms,
+        use_llm=request.use_llm,
+        request_api_key=request.request_api_key,
+        apply_profile_fn=design.apply_profile_fn,
+        extract_features_fn=design.extract_features_fn,
+        evaluate_step_fn=design.evaluate_step_fn,
+        numeric_step_fn=design.numeric_step_fn,
+        llm_step_fn=design.llm_step_fn,
+        default_profile_fn=design.default_profile_fn,
     )
 
     for evt in out.get("domain_events", []):
@@ -62,10 +91,10 @@ def run_agent_tuning(
         payload = evt.get("payload")
         if not isinstance(event_type, str):
             continue
-        emit_event_fn(
+        design.emit_event_fn(
             event_type=event_type,
-            request_id=request_id,
-            trace_id=trace_id,
+            request_id=request.request_id,
+            trace_id=request.trace_id,
             payload=payload if isinstance(payload, dict) else {},
         )
 

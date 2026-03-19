@@ -11,10 +11,20 @@
 - 其它脚本（如 run_app.py / serve_frontend.py）仅用于特定调试或演示场景，不作为默认启动方式。
 """
 
+import sys
+from pathlib import Path
+
 import uvicorn
 
 
+def _ensure_project_root_on_path() -> None:
+    project_root = Path(__file__).resolve().parents[1]
+    if str(project_root) not in sys.path:
+        sys.path.insert(0, str(project_root))
+
+
 def main() -> None:
+    _ensure_project_root_on_path()
     uvicorn.run(
         "audio_agent.api.server:app",
         host="127.0.0.1",

@@ -1,96 +1,122 @@
 <details class="section-fold" id="dev-basic-section" open>
   <summary>日常调优与实时控制（常用）</summary>
 
-  <div id="dev-tuning" class="card">
-    <h2 class="card-title"><span class="icon">🎛️</span><span class="text">大模型调优（预配置）</span></h2>
-    <p class="help">在开播前，使用 Prompt 调用自动调优流程（可耗时），建议先使用虚拟预览，再对真实麦克风执行调优。</p>
+  <div class="card dev-shortcuts-card">
+    <h2 class="card-title"><span class="icon">⌨️</span><span class="text">快捷操作</span></h2>
+    <p class="help">仅在开发者页生效。输入框聚焦时自动停用，避免影响录入。</p>
     <hr class="card-divider" />
-    <label>LLM API Key: <input id="llm-api-key" type="password" placeholder="在页面填写，不写入 .env" /></label>
-    <label>Prompt: <input id="tune-prompt" placeholder="例如：温暖、磁性电台主播" /></label>
-    <div class="inline-actions mt-6">
-      <button id="tune-virtual">虚拟预览并调优</button>
-      <button id="tune-real">对真实麦克风调优</button>
+    <div class="shortcut-chip-list" aria-label="快捷键说明">
+      <span class="shortcut-chip"><strong>Alt + 1</strong> 虚拟预览</span>
+      <span class="shortcut-chip"><strong>Alt + 2</strong> 真实调优</span>
+      <span class="shortcut-chip"><strong>Alt + L</strong> 启动实时控制</span>
+      <span class="shortcut-chip"><strong>Alt + Shift + L</strong> 停止实时控制</span>
+      <span class="shortcut-chip"><strong>Alt + R</strong> 雷达模拟更新</span>
+      <span class="shortcut-chip"><strong>Alt + A</strong> 刷新动作列表</span>
+      <span class="shortcut-chip"><strong>Alt + C</strong> 刷新熔断状态</span>
+      <span class="shortcut-chip"><strong>Alt + D</strong> 刷新审计</span>
     </div>
-    <pre id="tune-result"></pre>
   </div>
 
-  <div id="dev-ab-judge" class="card">
-    <h2 class="card-title"><span class="icon">🧪</span><span class="text">AB 听感评测（Gemini 2.5 Pro）</span></h2>
-    <p class="help">上传“调整前/调整后”两段音频，结合 Prompt 让模型判定哪个更符合目标（文件直传，不使用 base64 传输）。</p>
-    <hr class="card-divider" />
-    <form id="ab-judge-form">
-      <label>目标 Prompt:
-        <input id="ab-prompt" placeholder="例如：更有御姐气场、低沉稳重、贴耳有掌控力" />
-      </label>
-      <div class="form-row">
-        <label class="flex-1">调整前音频:
-          <input type="file" id="ab-before-file" accept="audio/*" />
-        </label>
-        <label class="flex-1">调整后音频:
-          <input type="file" id="ab-after-file" accept="audio/*" />
-        </label>
+  <div class="dev-workflow-grid">
+    <section class="dev-workflow-col" aria-label="调优与控制">
+      <h3 class="advanced-group-title">调优与控制</h3>
+
+      <div id="dev-tuning" class="card">
+        <h2 class="card-title"><span class="icon">🎛️</span><span class="text">大模型调优（预配置）</span></h2>
+        <p class="help">在开播前，使用 Prompt 调用自动调优流程（可耗时），建议先使用虚拟预览，再对真实麦克风执行调优。</p>
+        <hr class="card-divider" />
+        <label>LLM API Key: <input id="llm-api-key" type="password" placeholder="在页面填写，不写入 .env" /></label>
+        <label>Prompt: <input id="tune-prompt" placeholder="例如：温暖、磁性电台主播" /></label>
+        <div class="inline-actions mt-6">
+          <button id="tune-virtual">虚拟预览并调优</button>
+          <button id="tune-real">对真实麦克风调优</button>
+        </div>
+        <pre id="tune-result"></pre>
       </div>
-      <div class="form-row">
-        <input id="ab-mime-type" class="form-input" value="audio/wav" placeholder="mime_type，例如 audio/wav" />
-        <input id="ab-llm-api-key" class="form-input" type="password" placeholder="可选：评测 API Key（优先于环境变量）" />
-        <button type="submit" id="ab-judge-submit" class="primary-btn">开始 AB 评测</button>
+
+      <div id="dev-ab-judge" class="card">
+        <h2 class="card-title"><span class="icon">🧪</span><span class="text">AB 听感评测（Gemini 2.5 Pro）</span></h2>
+        <p class="help">上传“调整前/调整后”两段音频，结合 Prompt 让模型判定哪个更符合目标（文件直传，不使用 base64 传输）。</p>
+        <hr class="card-divider" />
+        <form id="ab-judge-form">
+          <label>目标 Prompt:
+            <input id="ab-prompt" placeholder="例如：更有御姐气场、低沉稳重、贴耳有掌控力" />
+          </label>
+          <div class="form-row">
+            <label class="flex-1">调整前音频:
+              <input type="file" id="ab-before-file" accept="audio/*" />
+            </label>
+            <label class="flex-1">调整后音频:
+              <input type="file" id="ab-after-file" accept="audio/*" />
+            </label>
+          </div>
+          <div class="form-row">
+            <input id="ab-mime-type" class="form-input" value="audio/wav" placeholder="mime_type，例如 audio/wav" />
+            <input id="ab-llm-api-key" class="form-input" type="password" placeholder="可选：评测 API Key（优先于环境变量）" />
+            <button type="submit" id="ab-judge-submit" class="primary-btn">开始 AB 评测</button>
+          </div>
+        </form>
+        <div id="ab-judge-progress" class="hidden mt-8">评测中...</div>
+        <div id="ab-judge-result" class="result-card"></div>
       </div>
-    </form>
-    <div id="ab-judge-progress" class="hidden mt-8">评测中...</div>
-    <div id="ab-judge-result" class="result-card"></div>
-  </div>
 
-  <div id="dev-live-control" class="card">
-    <h2 class="card-title"><span class="icon">📡</span><span class="text">直播小模型实时控制</span></h2>
-    <p class="help">启动后端后台循环，周期性采样并进行小步自适应调整（不会替换完整配置）。</p>
-    <hr class="card-divider" />
-    <label>Style: <select id="live-style"><option value="natural_chat">自然聊天</option><option value="clear_bright">清晰通透</option><option value="warm_close">厚重贴耳</option><option value="radio_host">电台感</option></select></label>
-    <div class="inline-actions mt-6">
-      <button id="live-start">启动实时控制</button>
-      <button id="live-stop">停止实时控制</button>
-      <span id="live-status" class="badge">未运行</span>
-    </div>
-  </div>
-
-  <div id="dev-log" class="card">
-    <h2 class="card-title"><span class="icon">🧪</span><span class="text">开发调试日志</span></h2>
-    <p class="help">统一展示前端请求、WebSocket 状态与后端调度事件，含 retry/open_circuit 可视化。</p>
-    <hr class="card-divider" />
-    <div class="inline-status-row">
-      <span>WS:</span>
-      <span id="ws-status" class="badge">连接中</span>
-    </div>
-    <pre id="dev-panel-log">初始化中...</pre>
-  </div>
-
-  <div id="dev-audio-tune-section" class="card mt-2em">
-    <h2 class="card-title"><span class="icon">🎵</span><span class="text">音频调优（上传音频，下载结果）</span></h2>
-    <hr class="card-divider" />
-    <form id="audio-tune-form">
-      <div class="form-row">
-        <input id="audio-tune-prompt" class="form-input" placeholder="例如：温暖、贴耳、电台主持感" />
-        <label class="small inline-check"><input type="checkbox" id="audio-tune-use-llm" checked /> 使用LLM解析Prompt</label>
+      <div id="dev-live-control" class="card">
+        <h2 class="card-title"><span class="icon">📡</span><span class="text">直播小模型实时控制</span></h2>
+        <p class="help">启动后端后台循环，周期性采样并进行小步自适应调整（不会替换完整配置）。</p>
+        <hr class="card-divider" />
+        <label>Style: <select id="live-style"><option value="natural_chat">自然聊天</option><option value="clear_bright">清晰通透</option><option value="warm_close">厚重贴耳</option><option value="radio_host">电台感</option></select></label>
+        <div class="inline-actions mt-6">
+          <button id="live-start">启动实时控制</button>
+          <button id="live-stop">停止实时控制</button>
+          <span id="live-status" class="badge">未运行</span>
+        </div>
       </div>
-      <div class="form-row">
-        <input type="file" id="audio-file-input" class="file-input" accept="audio/*" required aria-label="上传待调优音频文件" />
-        <input id="audio-tune-llm-api-key" type="password" placeholder="可选：在此填写 LLM API Key" class="form-input" />
-        <button type="submit" class="primary-btn">上传并调优</button>
-      </div>
-    </form>
-    <div id="audio-tune-progress" class="hidden mt-1em">处理中...</div>
-    <div id="audio-tune-result" class="result-card"></div>
-  </div>
 
-  <div id="dev-radar" class="card">
-    <h2 class="card-title"><span class="icon">📈</span><span class="text">实时匹配雷达</span></h2>
-    <p class="help">展示多个关键指标（存在感、温暖度、动态、响度）的匹配程度。点击“模拟更新”查看动画效果。</p>
-    <hr class="card-divider" />
-    <div class="radar-wrap">
-      <canvas id="radar-canvas" width="480" height="360"></canvas>
-      <div class="radar-legend" id="radar-legend"></div>
-    </div>
-    <div class="mt-8">
-      <button id="radar-random">模拟更新</button>
-    </div>
+      <div id="dev-audio-tune-section" class="card mt-2em">
+        <h2 class="card-title"><span class="icon">🎵</span><span class="text">音频调优（上传音频，下载结果）</span></h2>
+        <hr class="card-divider" />
+        <form id="audio-tune-form">
+          <div class="form-row">
+            <input id="audio-tune-prompt" class="form-input" placeholder="例如：温暖、贴耳、电台主持感" />
+            <label class="small inline-check"><input type="checkbox" id="audio-tune-use-llm" checked /> 使用LLM解析Prompt</label>
+          </div>
+          <div class="form-row">
+            <input type="file" id="audio-file-input" class="file-input" accept="audio/*" required aria-label="上传待调优音频文件" />
+            <input id="audio-tune-llm-api-key" type="password" placeholder="可选：在此填写 LLM API Key" class="form-input" />
+            <button type="submit" class="primary-btn">上传并调优</button>
+          </div>
+        </form>
+        <div id="audio-tune-progress" class="hidden mt-1em">处理中...</div>
+        <div id="audio-tune-result" class="result-card"></div>
+      </div>
+    </section>
+
+    <section class="dev-workflow-col" aria-label="监控与观测">
+      <h3 class="advanced-group-title">监控与观测</h3>
+
+      <div id="dev-radar" class="card">
+        <h2 class="card-title"><span class="icon">📈</span><span class="text">实时匹配雷达</span></h2>
+        <p class="help">展示多个关键指标（存在感、温暖度、动态、响度）的匹配程度。点击“模拟更新”查看动画效果。</p>
+        <hr class="card-divider" />
+        <div class="radar-wrap">
+          <canvas id="radar-canvas" width="480" height="360"></canvas>
+          <div class="radar-legend" id="radar-legend"></div>
+        </div>
+        <div class="mt-8">
+          <button id="radar-random">模拟更新</button>
+        </div>
+      </div>
+
+      <div id="dev-log" class="card">
+        <h2 class="card-title"><span class="icon">🧪</span><span class="text">开发调试日志</span></h2>
+        <p class="help">统一展示前端请求、WebSocket 状态与后端调度事件，含 retry/open_circuit 可视化。</p>
+        <hr class="card-divider" />
+        <div class="inline-status-row">
+          <span>WS:</span>
+          <span id="ws-status" class="badge">连接中</span>
+        </div>
+        <pre id="dev-panel-log">初始化中...</pre>
+      </div>
+    </section>
   </div>
 </details>
