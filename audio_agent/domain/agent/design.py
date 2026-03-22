@@ -1,3 +1,5 @@
+"""Agent 运行所需的输入与依赖抽象定义。"""
+
 from __future__ import annotations
 
 from dataclasses import dataclass
@@ -17,6 +19,8 @@ EmitEventFn = Callable[..., None]
 
 @dataclass(frozen=True)
 class AgentRunRequest:
+    """一次调参运行请求的数据载体。"""
+
     audio_data: np.ndarray
     samplerate: int
     style_id: str
@@ -33,6 +37,8 @@ class AgentRunRequest:
 
 @dataclass(frozen=True)
 class AgentRuntimeDesign:
+    """运行时依赖注入集合（DSP、评估、策略与事件上报）。"""
+
     apply_profile_fn: ApplyProfileFn
     extract_features_fn: ExtractFeaturesFn
     evaluate_step_fn: EvaluateStepFn

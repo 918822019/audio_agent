@@ -33,6 +33,12 @@ def run_agent_tuning_core(
     llm_step_fn: Callable[..., dict[str, Any]],
     default_profile_fn: Callable[[], dict[str, float]],
 ) -> dict[str, Any]:
+    """执行音频 Agent 调参主循环。
+
+    流程：初始化运行时 -> 每步评估与追踪 -> 早停判断 -> 选择下一步策略 ->
+    应用决策并更新 profile -> 汇总最终结果。
+    """
+    # 初始化运行态（初始 profile、历史记录、计数器、步长与开关等）
     runtime = init_runtime(
         audio_data=audio_data,
         samplerate=samplerate,
@@ -47,9 +53,11 @@ def run_agent_tuning_core(
         evaluate_step_fn=evaluate_step_fn,
     )
 
+    # 主迭代：每一步都会完成“评估 -> 判断是否停止 -> 生成并应用下一步决策”
     for step in range(1, runtime.steps + 1):
         step_started_at = time.perf_counter()
 
+        # 1) 按当前 profile 处理音频并计算特征/评分，同时写入历史追踪
         step_state = stage_evaluate_and_track(
             step=step,
             audio_data=audio_data,
@@ -70,6 +78,7 @@ def run_agent_tuning_core(
         runtime.final_features = features
         runtime.final_evaluation = evaluation
 
+        # 2) 早停检查（达到目标、连续无改进、步时约束等）
         maybe_stop = stage_try_early_stop(
             step=step,
             combined_score=combined_score,
@@ -85,6 +94,7 @@ def run_agent_tuning_core(
             runtime.stop_reason = maybe_stop
             break
 
+        # 3) 决定下一步 profile 来源（数值策略或 LLM 策略）
         selection = stage_decide_next_profile(
             style_id=style_id,
             target_center=target_center,
@@ -100,6 +110,7 @@ def run_agent_tuning_core(
             llm_step_fn=llm_step_fn,
         )
 
+        # 4) 应用决策，更新 profile，并在必要时触发停止
         applied_decision = stage_apply_decision(
             step=step,
             llm_enabled=runtime.llm_enabled,
@@ -122,4 +133,5 @@ def run_agent_tuning_core(
             runtime.stop_reason = applied_decision["stop_reason"]
             break
 
+    # 返回汇总结果（最佳记录、最终特征、停止原因、行为轨迹等）
     return finalize_run(runtime)

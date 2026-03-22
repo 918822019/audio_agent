@@ -1,3 +1,5 @@
+"""Agent 调参流程的通用辅助函数。"""
+
 from __future__ import annotations
 
 import time
@@ -7,6 +9,8 @@ import numpy as np
 
 
 def to_float(value: Any) -> float | None:
+    """安全转换为有限浮点数；失败或非有限值返回 None。"""
+
     try:
         v = float(value)
     except Exception:
@@ -23,6 +27,11 @@ def compute_combined_score(
     target_center: float,
     eq_target: dict[str, float] | None = None,
 ) -> float:
+    """计算综合评分（越低越好）。
+
+    由响度偏差、动态范围惩罚、峰值惩罚与 EQ 偏差惩罚构成。
+    """
+
     w_loudness = 1.0
     w_dynamic = 0.4
     w_peak = 8.0
@@ -72,6 +81,8 @@ def compute_combined_score(
 
 
 def relative_improve(prev_best: float, current: float) -> float:
+    """计算相对改进比例。"""
+
     if not np.isfinite(prev_best):
         return 1.0
     denom = max(abs(prev_best), 1e-9)
@@ -87,6 +98,8 @@ def profile_changed_significantly(
     eps_threshold_db: float = 0.05,
     eps_eq_db: float = 0.03,
 ) -> bool:
+    """判断两组 profile 参数是否有“显著变化”。"""
+
     def _f(d: dict[str, Any], k: str, default: float) -> float:
         try:
             return float(d.get(k, default))
@@ -137,6 +150,11 @@ def call_numeric_step_compat(
     target_center: float,
     history: list[dict[str, Any]],
 ) -> dict[str, float]:
+    """兼容调用数值调参函数。
+
+    优先传 `history`，若旧实现不支持该参数则自动回退旧签名。
+    """
+
     try:
         return numeric_step_fn(
             profile,
@@ -157,6 +175,8 @@ def ensure_thought(
     llm_used: bool,
     llm_tool_name: str,
 ) -> str:
+    """确保每一步都有可展示的 thought 文本。"""
+
     t = ""
     if thought is not None:
         t = str(thought).strip()
@@ -171,6 +191,8 @@ def compute_step_elapsed_ms(
     step_started_at: float,
     step_min_ms: int,
 ) -> float:
+    """计算单步耗时，并保证不低于最小时长限制。"""
+
     step_elapsed_ms = (time.perf_counter() - step_started_at) * 1000.0
     if step_min_ms > 0 and step_elapsed_ms < step_min_ms:
         time.sleep((step_min_ms - step_elapsed_ms) / 1000.0)

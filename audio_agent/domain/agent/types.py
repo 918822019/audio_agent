@@ -1,3 +1,5 @@
+"""Agent 调参运行期状态数据结构定义。"""
+
 from __future__ import annotations
 
 from dataclasses import dataclass, field
@@ -8,6 +10,8 @@ import numpy as np
 
 @dataclass
 class BestState:
+    """记录当前最优结果快照。"""
+
     score: float = float("inf")
     step: int = 0
     profile: dict[str, float] = field(default_factory=dict)
@@ -18,6 +22,8 @@ class BestState:
 
 @dataclass
 class CounterState:
+    """记录迭代过程中的计数器状态。"""
+
     no_improve_count: int = 0
     good_small_fluct_count: int = 0
     llm_invalid_count: int = 0
@@ -27,6 +33,8 @@ class CounterState:
 
 @dataclass
 class RuntimeState:
+    """调参主循环的完整运行态。"""
+
     steps: int
     step_min_ms: int
     profile: dict[str, float]
