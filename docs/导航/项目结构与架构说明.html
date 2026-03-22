@@ -1,0 +1,720 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>audio_agent 项目结构与架构说明</title>
+  <style>
+    :root {
+      --bg: #f7f8fa;
+      --card: #ffffff;
+      --text: #1f2937;
+      --muted: #6b7280;
+      --line: #e5e7eb;
+      --accent: #2563eb;
+      --ok: #065f46;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.65;
+    }
+    .wrap {
+      max-width: 1200px;
+      margin: 0 auto;
+      padding: 24px;
+    }
+    h1, h2, h3 { margin: 0 0 12px; }
+    h1 { font-size: 28px; }
+    h2 { font-size: 22px; margin-top: 28px; }
+    h3 { font-size: 18px; margin-top: 20px; }
+    p { margin: 8px 0; }
+    .muted { color: var(--muted); }
+    .grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(320px, 1fr));
+      gap: 16px;
+    }
+    .card {
+      background: var(--card);
+      border: 1px solid var(--line);
+      border-radius: 12px;
+      padding: 16px;
+    }
+    .badge {
+      display: inline-block;
+      padding: 2px 8px;
+      border-radius: 999px;
+      background: #eef2ff;
+      color: #3730a3;
+      font-size: 12px;
+      margin-left: 6px;
+      vertical-align: middle;
+    }
+    code, pre {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace;
+    }
+    pre {
+      background: #0f172a;
+      color: #e2e8f0;
+      border-radius: 10px;
+      padding: 14px;
+      overflow-x: auto;
+      font-size: 13px;
+      line-height: 1.45;
+    }
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      margin-top: 8px;
+      font-size: 14px;
+      background: var(--card);
+      border: 1px solid var(--line);
+      border-radius: 10px;
+      overflow: hidden;
+    }
+    th, td {
+      padding: 10px 12px;
+      border-bottom: 1px solid var(--line);
+      vertical-align: top;
+      text-align: left;
+    }
+    th {
+      background: #f3f4f6;
+      font-weight: 600;
+    }
+    tr:last-child td { border-bottom: none; }
+    .ok {
+      color: var(--ok);
+      font-weight: 600;
+    }
+    ul { margin: 8px 0 8px 18px; }
+  </style>
+</head>
+<body>
+  <main class="wrap">
+    <h1>audio_agent 项目结构与架构说明 <span class="badge">HTML 版</span></h1>
+    <p class="muted">本页为单文件离线说明文档，不依赖任何外部文件；打开此 HTML 即可完整阅读项目结构与架构说明。</p>
+
+    <section class="card">
+      <h2>1. 项目定位</h2>
+      <p>audio_agent 是一个“音频输入 → 指标分析 → 决策执行 → 调优输出”的工程化系统，覆盖后端 API、前端调试页面、硬件抽象和扩展工具。</p>
+      <ul>
+        <li>核心后端包：<code>audio_agent/</code></li>
+        <li>统一文档区：<code>docs/</code></li>
+        <li>运行示例区：<code>examples/</code></li>
+        <li>测试分层区：<code>tests/</code></li>
+      </ul>
+    </section>
+
+    <h2>2. 分层架构（职责视图）</h2>
+    <div class="grid">
+      <article class="card">
+        <h3>API 编排层</h3>
+        <p><code>audio_agent/api/</code></p>
+        <p>负责 HTTP/WebSocket 入口、请求上下文（request_id/trace_id）、事件发射与调优链路编排。</p>
+      </article>
+      <article class="card">
+        <h3>应用装配层</h3>
+        <p><code>audio_agent/app/</code></p>
+        <p>负责应用生命周期、依赖注入与运行时组件组装（ApplicationFactory / Application）。</p>
+      </article>
+      <article class="card">
+        <h3>决策层</h3>
+        <p><code>audio_agent/decision/</code></p>
+        <p>负责规则评估、策略选择、动作执行治理（幂等、重试、熔断、审计）。</p>
+      </article>
+      <article class="card">
+        <h3>分析层</h3>
+        <p><code>audio_agent/analysis/</code></p>
+        <p>负责频谱、动态、峰值、延迟等音频指标计算，为调优与决策提供依据。</p>
+      </article>
+      <article class="card">
+        <h3>硬件抽象层</h3>
+        <p><code>audio_agent/hardware/</code></p>
+        <p>统一设备枚举、输入流与平台后端能力，屏蔽不同平台差异。</p>
+      </article>
+      <article class="card">
+        <h3>扩展层</h3>
+        <p><code>audio_agent/extensions/</code></p>
+        <p>承载 LLM 代理与请求工具等扩展能力，根目录 <code>extensions/</code> 为兼容 shim。</p>
+      </article>
+    </div>
+
+    <section class="card">
+      <h2>3. 关键调用链路</h2>
+      <pre>客户端/脚本
+  -> API 路由 (audio_agent/api/routes)
+    -> Service 编排 (audio_agent/api/services/tuning)
+      -> 分析 (audio_agent/analysis)
+      -> 决策 (audio_agent/decision)
+      -> 硬件执行 (audio_agent/hardware)
+    -> 事件回传 (audio_agent/api/events)
+  -> 前端展示 (frontend)</pre>
+      <p class="muted">调优 canonical 路径：<code>audio_agent/api/services/tuning/*</code>；旧入口文件多为兼容转发层。</p>
+    </section>
+
+    <h2>4. 根目录主要文件与作用</h2>
+    <table>
+      <thead>
+        <tr>
+          <th>路径</th>
+          <th>作用</th>
+          <th>使用建议</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td><code>README.md</code></td>
+          <td>仓库总入口与开发命令说明</td>
+          <td><span class="ok">必读</span></td>
+        </tr>
+        <tr>
+          <td><code>requirements.txt</code> / <code>requirements-dev.txt</code></td>
+          <td>运行与开发依赖</td>
+          <td>变更依赖时同步维护</td>
+        </tr>
+        <tr>
+          <td><code>pytest.ini</code></td>
+          <td>测试配置与 marker 约定</td>
+          <td>新增测试分层时更新</td>
+        </tr>
+        <tr>
+          <td><code>mkdocs.yml</code></td>
+          <td>文档站点构建配置</td>
+          <td>文档导航变更时同步</td>
+        </tr>
+        <tr>
+          <td><code>start.sh</code></td>
+          <td>本地启动辅助脚本</td>
+          <td>与 examples 启动路径保持一致</td>
+        </tr>
+        <tr>
+          <td><code>docs/项目计划.md</code></td>
+          <td>路线图、里程碑、优先级权威文档</td>
+          <td><span class="ok">单一更新源</span></td>
+        </tr>
+        <tr>
+          <td><code>tools/_fix_compressor.py</code></td>
+          <td>历史修复脚本（工具归类）</td>
+          <td>按需运行，不作为主链路</td>
+        </tr>
+      </tbody>
+    </table>
+
+    <h2>5. 目录职责清单（高频）</h2>
+    <table>
+      <thead>
+        <tr>
+          <th>目录</th>
+          <th>职责</th>
+          <th>备注</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td><code>audio_agent/</code></td>
+          <td>主业务实现（分析、决策、硬件、API、应用装配）</td>
+          <td>新功能优先落这里</td>
+        </tr>
+        <tr>
+          <td><code>frontend/</code></td>
+          <td>调试页面、控制面板、样式与前端服务脚本</td>
+          <td>与后端事件契约联动</td>
+        </tr>
+        <tr>
+          <td><code>examples/</code></td>
+          <td>运行示例与联调入口</td>
+          <td>推荐启动：<code>examples/run_backend.py</code></td>
+        </tr>
+        <tr>
+          <td><code>tests/</code></td>
+          <td>单元/集成/契约/冒烟测试</td>
+          <td>按 marker 分层执行</td>
+        </tr>
+        <tr>
+          <td><code>docs/</code></td>
+          <td>架构、指南、迁移、排障与规划文档</td>
+          <td>文档主目录，按主题维护</td>
+        </tr>
+        <tr>
+          <td><code>tools/</code></td>
+          <td>结构校验、E2E 辅助与维护脚本</td>
+          <td>工程治理工具集</td>
+        </tr>
+        <tr>
+          <td><code>logs/</code></td>
+          <td>运行日志归档</td>
+          <td>可按日期清理/归档</td>
+        </tr>
+      </tbody>
+    </table>
+
+    <section class="card">
+      <h2>6. 新开发建议（避免走弯路）</h2>
+      <ul>
+        <li>优先改 canonical 路径，不直接扩展兼容 shim。</li>
+        <li>API 变更时同步维护：服务层 + 路由层 + 契约测试。</li>
+        <li>涉及调优策略时优先检查 <code>audio_agent/api/services/tuning/</code> 与 <code>audio_agent/domain/agent/</code>。</li>
+        <li>文档更新遵循“单一权威源”：计划类改 <code>docs/项目计划.md</code>。</li>
+      </ul>
+    </section>
+
+    <section class="card">
+      <h2>7. 文档索引（文本）</h2>
+      <ul>
+        <li><code>docs/architecture/架构与模块.md</code></li>
+        <li><code>docs/architecture/音频调优.md</code></li>
+        <li><code>docs/guides/快速开始.md</code></li>
+        <li><code>docs/项目计划.md</code></li>
+        <li><code>docs/导航/文档入口.md</code></li>
+      </ul>
+      <p class="muted">提示：本节仅提供文本路径索引，不包含可点击外部链接，确保页面完全独立。</p>
+    </section>
+
+    <section class="card">
+      <h2>8. 按任务找文件（最快定位）</h2>
+      <table>
+        <thead>
+          <tr>
+            <th>你要做的事</th>
+            <th>优先改动位置</th>
+            <th>说明</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td>新增/修改调优策略</td>
+            <td><code>audio_agent/api/services/tuning/</code><br/><code>audio_agent/domain/agent/</code></td>
+            <td>前者负责服务编排，后者负责迭代与阶段逻辑</td>
+          </tr>
+          <tr>
+            <td>调整分析指标</td>
+            <td><code>audio_agent/analysis/</code></td>
+            <td>如 FFT、动态范围、延迟估算、特征提取</td>
+          </tr>
+          <tr>
+            <td>新增决策规则/动作</td>
+            <td><code>audio_agent/decision/</code></td>
+            <td>规则评估 + 策略选择 + 执行治理</td>
+          </tr>
+          <tr>
+            <td>改接口入参/返回</td>
+            <td><code>audio_agent/api/routes/</code><br/><code>audio_agent/api/services/</code></td>
+            <td>路由层定义契约，服务层实现业务</td>
+          </tr>
+          <tr>
+            <td>改前端交互</td>
+            <td><code>frontend/</code><br/><code>frontend/controls/</code><br/><code>frontend/styles/</code></td>
+            <td>按控制脚本与样式分层，不在后端拼 UI</td>
+          </tr>
+          <tr>
+            <td>补示例/联调脚本</td>
+            <td><code>examples/</code></td>
+            <td>保持可运行、参数清晰、用途单一</td>
+          </tr>
+          <tr>
+            <td>加测试</td>
+            <td><code>tests/unit/</code> / <code>tests/integration/</code> / <code>tests/contract/</code></td>
+            <td>按测试层级放置，避免混层</td>
+          </tr>
+        </tbody>
+      </table>
+    </section>
+
+    <section class="card">
+      <h2>9. 运行模式与入口</h2>
+      <h3>9.1 常用入口</h3>
+      <pre># 推荐开发入口
+python examples/run_backend.py
+
+# 仅测试（按需）
+pytest -q
+
+# 结构校验
+python tools/validate_structure.py</pre>
+      <h3>9.2 API 典型路径</h3>
+      <ul>
+        <li><code>POST /api/audio/tune</code>：上传音频并执行调优链路</li>
+        <li><code>POST /api/audio/ab_judge</code>：两段音频 AB 评测（当前支持多轮交换聚合）</li>
+        <li><code>WS /ws/agent</code>：监听调优/动作事件</li>
+      </ul>
+    </section>
+
+    <section class="card">
+      <h2>10. 事件与错误码（工程约定）</h2>
+      <h3>10.1 事件（示例）</h3>
+      <ul>
+        <li><code>upload_tune_started / upload_tune_step / upload_tune_completed</code></li>
+        <li><code>ab_judge_started / ab_judge_completed</code></li>
+        <li><code>action_started / action_retrying / action_failed / action_executed</code></li>
+      </ul>
+      <h3>10.2 错误结构（建议）</h3>
+      <pre>{
+  "ok": false,
+  "error": {
+    "code": "audio_tune_failed",
+    "message": "..."
+  },
+  "request_id": "...",
+  "trace_id": "..."
+}</pre>
+      <p class="muted">调用方应优先按 <code>error.code</code> 和 <code>event_type</code> 做机器分支，避免依赖文案。</p>
+    </section>
+
+    <section class="card">
+      <h2>11. 测试分层与推荐执行顺序</h2>
+      <table>
+        <thead>
+          <tr>
+            <th>层级</th>
+            <th>目录</th>
+            <th>适用场景</th>
+            <th>速度</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td>Unit</td>
+            <td><code>tests/unit/</code></td>
+            <td>函数/类局部逻辑验证</td>
+            <td>快</td>
+          </tr>
+          <tr>
+            <td>Integration</td>
+            <td><code>tests/integration/</code></td>
+            <td>跨模块链路、路由到服务</td>
+            <td>中</td>
+          </tr>
+          <tr>
+            <td>Contract</td>
+            <td><code>tests/contract/</code></td>
+            <td>字段结构与兼容契约</td>
+            <td>中</td>
+          </tr>
+          <tr>
+            <td>Smoke</td>
+            <td><code>tests/smoke/</code></td>
+            <td>关键路径可用性冒烟</td>
+            <td>快/中</td>
+          </tr>
+        </tbody>
+      </table>
+      <pre># 推荐顺序：先小后大
+pytest -q tests/unit
+pytest -q tests/integration
+pytest -q tests/contract
+pytest -q</pre>
+    </section>
+
+    <section class="card">
+      <h2>12. 变更提交前检查清单</h2>
+      <ul>
+        <li>是否改在 canonical 目录，而不是兼容 shim 目录</li>
+        <li>是否补了对应层级测试（至少 unit 或 integration）</li>
+        <li>是否保持错误结构和事件字段兼容</li>
+        <li>是否同步更新文档路径与示例命令</li>
+        <li>是否执行结构校验（<code>tools/validate_structure.py</code>）</li>
+      </ul>
+    </section>
+
+    <section class="card">
+      <h2>13. 常见问题（FAQ）</h2>
+      <h3>Q1：我要改调优效果，第一站去哪？</h3>
+      <p>A：先看 <code>audio_agent/api/services/tuning/</code> 的服务编排，再看 <code>audio_agent/domain/agent/</code> 的核心迭代。</p>
+
+      <h3>Q2：我看到两个同名路径（如 extensions），改哪个？</h3>
+      <p>A：改 <code>audio_agent/extensions/</code> 主路径；根目录 <code>extensions/</code> 多为兼容层。</p>
+
+      <h3>Q3：前端页面改动需要动后端吗？</h3>
+      <p>A：通常不需要；仅当事件字段、接口契约变化时，才需要同步后端与契约测试。</p>
+
+      <h3>Q4：这个 HTML 文档是否可脱离仓库分享？</h3>
+      <p>A：可以。该文件不依赖外链、脚本或样式资源，单文件可直接打开阅读。</p>
+    </section>
+
+    <section class="card">
+      <h2>14. 运行时核心对象关系（细化）</h2>
+      <pre>ApplicationFactory
+  -> Application(生命周期/装配)
+     -> API Router + Handler
+        -> Tuning Service (业务编排)
+           -> Agent Orchestrator (迭代主循环)
+              -> Stage: evaluate -> early_stop -> decide -> apply
+           -> LLM Adapter / Numeric Step
+        -> Decision Service (规则/策略/执行)
+     -> Hardware Backend (输入流/设备控制)
+     -> Event Bus (trace/event广播)</pre>
+      <p>可以把系统理解为“装配层托管运行、服务层编排业务、领域层承载算法、基础设施层执行 I/O”。</p>
+    </section>
+
+    <section class="card">
+      <h2>15. 调优子系统分解（从请求到输出）</h2>
+      <table>
+        <thead>
+          <tr>
+            <th>阶段</th>
+            <th>输入</th>
+            <th>输出</th>
+            <th>落点</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td>请求解析</td>
+            <td>音频文件、prompt、参数</td>
+            <td>标准化上下文（request_id/trace_id）</td>
+            <td><code>audio_agent/api/routes/</code></td>
+          </tr>
+          <tr>
+            <td>服务编排</td>
+            <td>上下文 + 字节流</td>
+            <td>调优任务调用链</td>
+            <td><code>audio_agent/api/services/tuning/</code></td>
+          </tr>
+          <tr>
+            <td>特征评估</td>
+            <td>applied audio</td>
+            <td>features / evaluation / combined score</td>
+            <td><code>audio_agent/analysis/</code></td>
+          </tr>
+          <tr>
+            <td>策略决策</td>
+            <td>当前 profile + 历史</td>
+            <td>next profile / stop reason</td>
+            <td><code>audio_agent/domain/agent/</code></td>
+          </tr>
+          <tr>
+            <td>结果封装</td>
+            <td>历史、动作、最终音频</td>
+            <td>API 响应 + 事件</td>
+            <td><code>audio_agent/api/</code></td>
+          </tr>
+        </tbody>
+      </table>
+      <p class="muted">关键原则：每步都可追踪、可解释、可回滚（best step rollback）。</p>
+    </section>
+
+    <section class="card">
+      <h2>16. 决策子系统（Rule → Policy → Executor）</h2>
+      <pre>metrics/context
+  -> RuleSet.evaluate(...)       # 产生候选动作 + score/priority
+  -> Policy.select(...)          # 能力过滤/冲突消解/cooldown/截断
+  -> ActionExecutor.execute(...) # 幂等执行 + 重试 + 审计
+  -> events/history              # action_started/executed/failed</pre>
+      <ul>
+        <li>Rule 层负责“可选动作生成”，不直接做执行。</li>
+        <li>Policy 层负责“治理语义”：是否允许、执行顺序、数量上限。</li>
+        <li>Executor 层负责“副作用”：调用外部设备或服务并写审计。</li>
+      </ul>
+    </section>
+
+    <section class="card">
+      <h2>17. 硬件链路细化（采集与后端选择）</h2>
+      <table>
+        <thead>
+          <tr>
+            <th>层级</th>
+            <th>职责</th>
+            <th>关键点</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td>Hardware Interface</td>
+            <td>统一设备能力抽象</td>
+            <td>枚举设备、默认设备、输入流接口统一</td>
+          </tr>
+          <tr>
+            <td>Backend Adapter</td>
+            <td>平台实现适配</td>
+            <td>sounddevice/coreaudio/mock 等后端切换</td>
+          </tr>
+          <tr>
+            <td>Buffered Stream</td>
+            <td>回调或线程读流</td>
+            <td>优先低延迟回调，异常时回退后台读取</td>
+          </tr>
+        </tbody>
+      </table>
+    </section>
+
+    <section class="card">
+      <h2>18. 可观测性架构（Trace / Event / Error）</h2>
+      <ul>
+        <li>统一上下文：每个请求挂载 <code>request_id</code> 和 <code>trace_id</code>。</li>
+        <li>统一事件：过程态用 <code>event_type</code>，便于前端和日志系统消费。</li>
+        <li>统一错误：业务失败返回稳定 <code>error.code</code>，不依赖 message 文案解析。</li>
+      </ul>
+      <pre>trace_span(start)
+  -> service_call
+    -> domain stages
+  -> summary
+trace_span(end)</pre>
+      <p class="muted">建议在新增链路时优先补 summary 事件，保证观测闭环。</p>
+    </section>
+
+    <section class="card">
+      <h2>19. 性能与稳定性策略</h2>
+      <table>
+        <thead>
+          <tr>
+            <th>问题</th>
+            <th>当前策略</th>
+            <th>建议持续优化点</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td>单步耗时抖动</td>
+            <td>支持 <code>min_step_ms</code> 下限约束</td>
+            <td>按 profile 复杂度自适应步长</td>
+          </tr>
+          <tr>
+            <td>LLM 不稳定</td>
+            <td>异常回退 numeric + cooldown</td>
+            <td>失败分级与更细粒度熔断阈值</td>
+          </tr>
+          <tr>
+            <td>误收敛</td>
+            <td>首步无变化时强制 numeric 尝试</td>
+            <td>加入“变化方向一致性”检测</td>
+          </tr>
+          <tr>
+            <td>结果可解释性</td>
+            <td>history/actions 结构化保留</td>
+            <td>增加自动摘要字段供前端直读</td>
+          </tr>
+        </tbody>
+      </table>
+    </section>
+
+    <section class="card">
+      <h2>20. 兼容层治理规则（避免技术债扩散）</h2>
+      <ul>
+        <li>根目录 <code>extensions/</code>、旧 API shim 仅做转发，不承载新业务逻辑。</li>
+        <li>新增功能必须落 canonical 路径，并在测试中验证兼容层仍可用。</li>
+        <li>若出现双路径同名模块，文档与代码都以主路径为准，兼容层仅保留最小桥接。</li>
+      </ul>
+    </section>
+
+    <section class="card">
+      <h2>21. 架构演进建议（下一阶段）</h2>
+      <ol>
+        <li>把调优流程的“评分/停止条件”抽象为可插拔策略接口，降低耦合。</li>
+        <li>将事件 schema 明确版本化（如 <code>v1/v2</code>），提升前后端演进稳定性。</li>
+        <li>补一层“配置注册中心”，收敛散落在代码中的阈值常量。</li>
+        <li>对关键链路增加基准测试（latency/throughput）并纳入 CI 报表。</li>
+      </ol>
+    </section>
+
+    <section class="card">
+      <h2>22. 个人开发者：最小理解路径（只看这些）</h2>
+      <p>如果你只有 30 分钟，按下面顺序看即可启动并改动：</p>
+      <ol>
+        <li><strong>入口命令</strong>：<code>python examples/run_backend.py</code></li>
+        <li><strong>API 主入口</strong>：<code>audio_agent/api/routes/</code></li>
+        <li><strong>调优编排</strong>：<code>audio_agent/api/services/tuning/</code></li>
+        <li><strong>核心迭代</strong>：<code>audio_agent/domain/agent/orchestrator.py</code> 与 <code>stages.py</code></li>
+        <li><strong>验证</strong>：<code>tests/integration/</code> 里对应 API 用例</li>
+      </ol>
+      <p class="muted">其余目录先不看，等你完成第一个可运行改动再扩展。</p>
+    </section>
+
+    <section class="card">
+      <h2>23. 改动决策树（不知道改哪里时）</h2>
+      <pre>我想改“接口返回字段”
+  -> audio_agent/api/routes + api/services + tests/contract
+
+我想改“调优效果”
+  -> api/services/tuning -> domain/agent -> analysis -> tests/integration
+
+我想改“设备行为/录音输入”
+  -> audio_agent/hardware -> tests/hardware 或 integration
+
+我想改“页面展示”
+  -> frontend/*（必要时再改 API 字段）</pre>
+      <p>实践原则：<strong>先定位最靠近需求的层</strong>，不要跨层同时大改。</p>
+    </section>
+
+    <section class="card">
+      <h2>24. 一个人开发的每日 SOP（建议）</h2>
+      <table>
+        <thead>
+          <tr>
+            <th>阶段</th>
+            <th>动作</th>
+            <th>产出</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td>开始前 10 分钟</td>
+            <td>确定“今天只改一条链路”的目标，写 3 条验收标准</td>
+            <td>清晰目标与边界</td>
+          </tr>
+          <tr>
+            <td>编码中</td>
+            <td>先改服务/领域，再补最小测试，避免边写边扩散</td>
+            <td>可运行改动</td>
+          </tr>
+          <tr>
+            <td>提交前</td>
+            <td>执行局部测试 + 结构校验 + 手动跑入口</td>
+            <td>稳定提交</td>
+          </tr>
+          <tr>
+            <td>收尾</td>
+            <td>补 3 行变更记录：改了什么/为什么/如何回滚</td>
+            <td>可追溯性</td>
+          </tr>
+        </tbody>
+      </table>
+    </section>
+
+    <section class="card">
+      <h2>25. 最小变更模板（复制即用）</h2>
+      <pre>[目标]
+希望在 ____ 场景下，系统表现从 ____ 改为 ____。
+
+[改动文件]
+1) ____（主逻辑）
+2) ____（接口/契约）
+3) ____（测试）
+
+[验收]
+- 输入 ____ 时，返回 ____
+- 关键字段 ____ 保持兼容
+- 测试 ____ 通过
+
+[回滚]
+撤销以上 1~3 文件改动即可恢复。</pre>
+      <p class="muted">单人开发时，模板化能显著降低“改着改着跑偏”的概率。</p>
+    </section>
+
+    <section class="card">
+      <h2>26. 排障剧本（出现问题先走这个）</h2>
+      <ol>
+        <li>先确认入口是否正确：是否从 <code>examples/run_backend.py</code> 启动。</li>
+        <li>看日志是否有 <code>request_id/trace_id</code>，没有就先补上下文。</li>
+        <li>先跑最小集成测试定位层级（接口层 or 领域层）。</li>
+        <li>若是 LLM 相关不稳定，先验证 numeric fallback 是否触发。</li>
+        <li>修复后必须补一条回归测试，避免同类问题复发。</li>
+      </ol>
+    </section>
+
+    <section class="card">
+      <h2>27. 个人维护优先级（建议顺序）</h2>
+      <ul>
+        <li><strong>P0</strong>：入口可启动、核心 API 可用、错误结构稳定。</li>
+        <li><strong>P1</strong>：调优效果可解释（history/actions 可读），AB 评测结果可复现。</li>
+        <li><strong>P2</strong>：性能优化、文档完善、页面体验提升。</li>
+      </ul>
+      <p>一个人维护时，优先保“可运行 + 可定位 + 可回滚”，再追求“更优雅”。</p>
+    </section>
+  </main>
+</body>
+</html>

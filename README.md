@@ -188,7 +188,7 @@ SKIP_RUNTIME=1 bash tools/check_e2e.sh
 
 1. `docs/architecture/架构与模块.md`
 2. `docs/architecture/音频调优.md`
-3. `项目计划.md`
+3. `docs/项目计划.md`
 
 ### 5.3 全量导航入口
 

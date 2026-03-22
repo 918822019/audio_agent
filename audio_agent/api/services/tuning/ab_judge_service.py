@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import base64
+import time
 from typing import Any, Callable
 
 from audio_agent.api.tune import llm_adapter
@@ -16,6 +17,161 @@ AB_JUDGE_ERROR_PREFIX_CODE_PAIRS: tuple[tuple[str, str], ...] = (
     ("ab_judge_network_error", "ab_judge_network_error"),
     ("ab_judge_parse_failed", "ab_judge_parse_failed"),
 )
+
+AB_JUDGE_SWAP_ROUNDS = 10
+
+
+def _normalize_winner(value: Any) -> str:
+    raw = str(value or "").strip().lower()
+    if raw in {"before", "sample_a", "a", "first", "left"}:
+        return "before"
+    if raw in {"after", "sample_b", "b", "second", "right"}:
+        return "after"
+    if raw in {"tie", "draw", "equal", "same", "平局", "相当"}:
+        return "tie"
+    return "tie"
+
+
+def _safe_float(value: Any, default: float = 0.0) -> float:
+    try:
+        return float(value)
+    except Exception:
+        return float(default)
+
+
+def _canonicalize_judge_round(*, judge: JsonDict, swapped: bool) -> JsonDict:
+    winner_local = _normalize_winner(judge.get("winner"))
+    if swapped and winner_local == "before":
+        winner = "after"
+    elif swapped and winner_local == "after":
+        winner = "before"
+    else:
+        winner = winner_local
+
+    scores = judge.get("scores") if isinstance(judge.get("scores"), dict) else {}
+    score_local_before = _safe_float(scores.get("before", scores.get("sample_a", 0.0)))
+    score_local_after = _safe_float(scores.get("after", scores.get("sample_b", 0.0)))
+    if swapped:
+        score_before = score_local_after
+        score_after = score_local_before
+    else:
+        score_before = score_local_before
+        score_after = score_local_after
+
+    return {
+        "winner": winner,
+        "confidence": max(
+            0.0,
+            min(1.0, _safe_float(judge.get("confidence"), 0.0)),
+        ),
+        "reason": str(judge.get("reason") or ""),
+        "score_before": score_before,
+        "score_after": score_after,
+    }
+
+
+def _aggregate_judge_rounds(rounds: list[JsonDict]) -> JsonDict:
+    if not rounds:
+        return {
+            "winner": "tie",
+            "confidence": 0.0,
+            "reason": "AB 评测未获得有效轮次结果。",
+            "scores": {"before": 0.0, "after": 0.0},
+            "vote_stats": {"before": 0, "after": 0, "tie": 0},
+            "rounds": 0,
+        }
+
+    vote_stats = {"before": 0, "after": 0, "tie": 0}
+    score_before_sum = 0.0
+    score_after_sum = 0.0
+    winner_reason = ""
+    winner_reason_conf = -1.0
+
+    for item in rounds:
+        winner = _normalize_winner(item.get("winner"))
+        vote_stats[winner] += 1
+        score_before_sum += _safe_float(item.get("score_before"), 0.0)
+        score_after_sum += _safe_float(item.get("score_after"), 0.0)
+
+    total_rounds = len(rounds)
+    max_vote = max(vote_stats.values())
+    winner_candidates = [k for k, v in vote_stats.items() if v == max_vote]
+    winner = winner_candidates[0] if len(winner_candidates) == 1 else "tie"
+    confidence = max_vote / float(total_rounds)
+
+    if winner != "tie":
+        for item in rounds:
+            if _normalize_winner(item.get("winner")) != winner:
+                continue
+            conf = _safe_float(item.get("confidence"), 0.0)
+            if conf > winner_reason_conf:
+                winner_reason_conf = conf
+                winner_reason = str(item.get("reason") or "")
+
+    if not winner_reason:
+        winner_reason = "连续 10 次交换评判后，结果仍不分伯仲。"
+
+    return {
+        "winner": winner,
+        "confidence": round(confidence, 4),
+        "reason": winner_reason,
+        "scores": {
+            "before": round(score_before_sum / float(total_rounds), 4),
+            "after": round(score_after_sum / float(total_rounds), 4),
+        },
+        "vote_stats": vote_stats,
+        "rounds": total_rounds,
+    }
+
+
+def _run_swapped_ab_judge_rounds(
+    *,
+    prompt: str,
+    before_b64: str,
+    after_b64: str,
+    mime_type: str,
+    before_mime_type: str | None,
+    after_mime_type: str | None,
+    llm_api_key: str,
+) -> JsonDict:
+    rounds: list[JsonDict] = []
+    raw_rounds: list[JsonDict] = []
+    started = time.perf_counter()
+
+    for index in range(AB_JUDGE_SWAP_ROUNDS):
+        swapped = (index % 2) == 1
+        round_before_b64 = after_b64 if swapped else before_b64
+        round_after_b64 = before_b64 if swapped else after_b64
+        round_before_mime = after_mime_type if swapped else before_mime_type
+        round_after_mime = before_mime_type if swapped else after_mime_type
+
+        judge = llm_adapter.llm_ab_judge_audio_pair(
+            prompt=prompt,
+            before_audio_base64=round_before_b64,
+            after_audio_base64=round_after_b64,
+            mime_type=str(mime_type or "audio/wav").strip() or "audio/wav",
+            before_mime_type=round_before_mime,
+            after_mime_type=round_after_mime,
+            api_key_override=(str(llm_api_key or "").strip() or None),
+        )
+        canonical = _canonicalize_judge_round(judge=judge, swapped=swapped)
+        rounds.append(canonical)
+        raw_rounds.append(
+            {
+                "round": index + 1,
+                "swapped": swapped,
+                "winner": canonical["winner"],
+                "confidence": canonical["confidence"],
+            }
+        )
+
+    aggregated = _aggregate_judge_rounds(rounds)
+    aggregated["elapsed_ms"] = round(
+        (time.perf_counter() - started) * 1000.0,
+        2,
+    )
+    aggregated["round_details"] = raw_rounds
+    return aggregated
 
 
 def _build_server_event(
@@ -119,6 +275,9 @@ def _build_ab_judge_success_response(
         "evaluation_mode": judge.get("evaluation_mode"),
         "evaluation_note": judge.get("evaluation_note"),
         "audio_input_error": judge.get("audio_input_error"),
+        "vote_stats": judge.get("vote_stats"),
+        "rounds": judge.get("rounds"),
+        "round_details": judge.get("round_details"),
     }
 
 
@@ -141,7 +300,7 @@ def run_make_ab_judge_result(
         return err_builder(
             code="ab_judge_invalid_request",
             message=(
-                "ab_judge_invalid_request: prompt and " "audio files are required"
+                "ab_judge_invalid_request: " "prompt and audio files are required"
             ),
             request_id=request_id,
             trace_id=trace_id,
@@ -159,14 +318,14 @@ def run_make_ab_judge_result(
     )
 
     try:
-        judge = llm_adapter.llm_ab_judge_audio_pair(
+        judge = _run_swapped_ab_judge_rounds(
             prompt=prompt,
-            before_audio_base64=before_b64,
-            after_audio_base64=after_b64,
-            mime_type=str(mime_type or "audio/wav").strip() or "audio/wav",
+            before_b64=before_b64,
+            after_b64=after_b64,
+            mime_type=mime_type,
             before_mime_type=before_mime_type,
             after_mime_type=after_mime_type,
-            api_key_override=(str(llm_api_key or "").strip() or None),
+            llm_api_key=llm_api_key,
         )
         out = _build_ab_judge_success_response(
             judge=judge,
