@@ -21,10 +21,12 @@ def compute_combined_score(
     features: dict[str, Any],
     evaluation: dict[str, Any],
     target_center: float,
+    eq_target: dict[str, float] | None = None,
 ) -> float:
     w_loudness = 1.0
     w_dynamic = 0.4
     w_peak = 8.0
+    w_eq = 0.5
 
     rms_db = to_float(features.get("avg_rms_db"))
     peak_db = to_float(features.get("peak_db"))
@@ -47,7 +49,25 @@ def compute_combined_score(
     if peak_db is not None and peak_db > -1.0:
         peak_term = peak_db + 1.0
 
-    score = w_loudness * loudness_term + w_dynamic * dynamic_term + w_peak * peak_term
+    # 频段平衡惩罚：低频/高频偏离 EQ 目标越远，score 越高
+    eq_term = 0.0
+    _eq_target = eq_target or evaluation.get("eq_target")
+    if _eq_target and isinstance(_eq_target, dict):
+        low_mid = to_float(evaluation.get("low_mid_balance_db"))
+        high_mid = to_float(evaluation.get("high_mid_balance_db"))
+        target_low = float(_eq_target.get("eq_low_db", 0.0))
+        target_pres = float(_eq_target.get("eq_presence_db", 0.0))
+        if low_mid is not None:
+            eq_term += abs(low_mid - target_low)
+        if high_mid is not None:
+            eq_term += abs(high_mid - target_pres)
+
+    score = (
+        w_loudness * loudness_term
+        + w_dynamic * dynamic_term
+        + w_peak * peak_term
+        + w_eq * eq_term
+    )
     return float(score)
 
 

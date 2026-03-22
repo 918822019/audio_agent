@@ -1,94 +1,9 @@
-import argparse
-import json
-import os
-import sys
-from typing import Any
+"""Compatibility shim for examples/api/ab_judge_real_call.py."""
 
-import requests
-
-
-def call_ab_judge(
-    *,
-    base_url: str,
-    prompt: str,
-    before_path: str,
-    after_path: str,
-    mime_type: str = "audio/wav",
-    llm_api_key: str = "",
-    request_id: str = "",
-    trace_id: str = "",
-    timeout: int = 120,
-) -> dict[str, Any]:
-    url = base_url.rstrip("/") + "/api/audio/ab_judge"
-
-    data = {
-        "prompt": prompt,
-        "mime_type": mime_type,
-        "llm_api_key": llm_api_key,
-        "request_id": request_id,
-        "trace_id": trace_id,
-    }
-
-    with open(before_path, "rb") as f_before, open(after_path, "rb") as f_after:
-        files = {
-            "before_file": (os.path.basename(before_path), f_before, mime_type),
-            "after_file": (os.path.basename(after_path), f_after, mime_type),
-        }
-        resp = requests.post(url, data=data, files=files, timeout=timeout)
-
-    try:
-        body = resp.json()
-    except Exception:
-        body = {"ok": False, "error": {"code": "non_json_response", "message": resp.text[:500]}}
-
-    return {
-        "status_code": resp.status_code,
-        "body": body,
-    }
-
-
-def main() -> int:
-    parser = argparse.ArgumentParser(description="真实调用 /api/audio/ab_judge（multipart 文件直传）")
-    parser.add_argument("--base-url", default="http://127.0.0.1:9000", help="后端地址，例如 http://127.0.0.1:9000")
-    parser.add_argument("--prompt", required=True, help="评测目标 Prompt")
-    parser.add_argument("--before", required=True, help="调整前音频文件路径")
-    parser.add_argument("--after", required=True, help="调整后音频文件路径")
-    parser.add_argument("--mime-type", default="audio/wav", help="音频 mime type，默认 audio/wav")
-    parser.add_argument("--llm-api-key", default="", help="可选：请求级 LLM API Key")
-    parser.add_argument("--request-id", default="", help="可选：request_id")
-    parser.add_argument("--trace-id", default="", help="可选：trace_id")
-    parser.add_argument("--timeout", type=int, default=120, help="请求超时秒数")
-    args = parser.parse_args()
-
-    if not os.path.exists(args.before):
-        print(f"[ERROR] before 文件不存在: {args.before}", file=sys.stderr)
-        return 2
-    if not os.path.exists(args.after):
-        print(f"[ERROR] after 文件不存在: {args.after}", file=sys.stderr)
-        return 2
-
-    result = call_ab_judge(
-        base_url=args.base_url,
-        prompt=args.prompt,
-        before_path=args.before,
-        after_path=args.after,
-        mime_type=args.mime_type,
-        llm_api_key=args.llm_api_key,
-        request_id=args.request_id,
-        trace_id=args.trace_id,
-        timeout=args.timeout,
-    )
-
-    status_code = result["status_code"]
-    body = result["body"]
-
-    print(f"HTTP {status_code}")
-    print(json.dumps(body, ensure_ascii=False, indent=2))
-
-    if status_code != 200 or not body.get("ok"):
-        return 1
-    return 0
+import runpy
+from pathlib import Path
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    target = Path(__file__).resolve().parent / "api" / "ab_judge_real_call.py"
+    runpy.run_path(str(target), run_name="__main__")

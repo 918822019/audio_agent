@@ -35,8 +35,8 @@
       </div>
 
       <div id="dev-ab-judge" class="card">
-        <h2 class="card-title"><span class="icon">🧪</span><span class="text">AB 听感评测（Gemini 2.5 Pro）</span></h2>
-        <p class="help">上传“调整前/调整后”两段音频，结合 Prompt 让模型判定哪个更符合目标（文件直传，不使用 base64 传输）。</p>
+        <h2 class="card-title"><span class="icon">🧪</span><span class="text">AB 听感评测（Gemini 3-Pro-Preview）</span></h2>
+        <p class="help">上传“调整前/调整后”两段音频，结合 Prompt 让模型判定哪个更符合目标。前端会优先使用文件真实 MIME，例如 audio/mp4。</p>
         <hr class="card-divider" />
         <form id="ab-judge-form">
           <label>目标 Prompt:
@@ -51,7 +51,7 @@
             </label>
           </div>
           <div class="form-row">
-            <input id="ab-mime-type" class="form-input" value="audio/wav" placeholder="mime_type，例如 audio/wav" />
+            <input id="ab-mime-type" class="form-input" value="audio/wav" placeholder="兜底 mime_type，例如 audio/wav / audio/mp4" />
             <input id="ab-llm-api-key" class="form-input" type="password" placeholder="可选：评测 API Key（优先于环境变量）" />
             <button type="submit" id="ab-judge-submit" class="primary-btn">开始 AB 评测</button>
           </div>

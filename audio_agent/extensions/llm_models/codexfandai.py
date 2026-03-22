@@ -14,9 +14,7 @@ from fastapi.responses import StreamingResponse, JSONResponse
 app = FastAPI(title="JD Cloud Stable Stream Proxy")
 
 TARGET_MODEL = "GPT 5.3-codex"
-UPSTREAM_KEY = os.getenv(
-    "JD_UPSTREAM_API_KEY", "pk-e02f61ad-1c81-4149-98cc-8b4b22eb5f06"
-)
+UPSTREAM_KEY = os.getenv("JD_UPSTREAM_API_KEY", "")
 UPSTREAM_BASE = os.getenv("JD_UPSTREAM_BASE", "http://ai-api.jdcloud.com/v1")
 STREAM_CONNECT_TIMEOUT_SECONDS = float(
     os.getenv("PROXY_STREAM_CONNECT_TIMEOUT_SECONDS", "30")

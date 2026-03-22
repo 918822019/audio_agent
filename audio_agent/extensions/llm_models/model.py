@@ -1,15 +1,17 @@
-import json
+import os
 import time
 import requests
 from flask import Flask, request, jsonify
-from pathlib import Path
 import sys
 
 # ================= 配置区 =================
-API_KEY = "pk-e02f61ad-1c81-4149-98cc-8b4b22eb5f06"
-JD_API_URL = "https://modelservice.jdcloud.com/v1/chat/completions"
-REAL_MODEL = "Kimi-K2.5"  # 京东云实际模型
-LOCAL_PORT = 5000
+API_KEY = os.getenv("JD_UPSTREAM_API_KEY", "")
+JD_API_URL = os.getenv(
+    "JD_UPSTREAM_CHAT_URL",
+    "https://modelservice.jdcloud.com/v1/chat/completions",
+)
+REAL_MODEL = os.getenv("JD_UPSTREAM_MODEL", "Kimi-K2.5")  # 京东云实际模型
+LOCAL_PORT = int(os.getenv("JD_PROXY_LOCAL_PORT", "5000"))
 LOCAL_BASE_URL = f"http://127.0.0.1:{LOCAL_PORT}/v1"
 # =========================================
 
@@ -26,6 +28,12 @@ def log(msg):
 def handle_messages():
     req_id = str(int(time.time()))
     try:
+        if not API_KEY:
+            return (
+                jsonify({"error": "JD_UPSTREAM_API_KEY is not configured"}),
+                500,
+            )
+
         raw_data = request.get_json(force=True)
         if not raw_data:
             log("❌ 收到空请求")
@@ -87,7 +95,11 @@ def handle_messages():
         }
 
         resp = requests.post(
-            JD_API_URL, json=payload, headers=headers, timeout=120, verify=False
+            JD_API_URL,
+            json=payload,
+            headers=headers,
+            timeout=120,
+            verify=False,
         )
 
         if resp.status_code != 200:
@@ -106,7 +118,7 @@ def handle_messages():
             )
 
         upstream_json = resp.json()
-        log(f"✅ 收到京东云响应")
+        log("✅ 收到京东云响应")
 
         # 4. 转换回 Claude 格式
         choice = upstream_json.get("choices", [{}])[0]

@@ -1,7 +1,7 @@
 from fastapi import FastAPI
 from pathlib import Path
 
-from audio_agent.api import audio_tune
+from audio_agent.api.routes import audio_tune
 from audio_agent.api.routes.frontend import build_frontend_router
 from audio_agent.api.routes.lifecycle import router as lifecycle_router
 from audio_agent.api.routes.ws import router as ws_router

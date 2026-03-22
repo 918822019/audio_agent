@@ -1,1 +1,1 @@
-"""Audio request tools (AB judge, audio tuning)."""
+"""Compatibility shim for audio_agent.extensions.request_tools."""

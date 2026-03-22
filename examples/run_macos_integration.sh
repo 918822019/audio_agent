@@ -1,13 +1,5 @@
 #!/usr/bin/env bash
-# 运行 macOS 集成测试并收集 /tmp/coreaudio_tap.log
+# Compatibility shim for examples/integration/run_macos_integration.sh
 set -euo pipefail
-echo "Running macOS integration test..."
-python examples/macos_integration_test.py || true
-if [ -f /tmp/coreaudio_tap.log ]; then
-  echo "Found /tmp/coreaudio_tap.log — copying to ./artifacts/coreaudio_tap.log"
-  mkdir -p artifacts
-  cp /tmp/coreaudio_tap.log artifacts/coreaudio_tap.log
-  echo "Log copied to artifacts/coreaudio_tap.log"
-else
-  echo "/tmp/coreaudio_tap.log not found — run test on macOS with pyobjc installed and microphone permission granted."
-fi
+SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
+bash "$SCRIPT_DIR/integration/run_macos_integration.sh" "$@"

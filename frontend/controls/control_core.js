@@ -57,9 +57,9 @@ const _logPanel = {
       root = document.createElement('div');
       root.id = 'ws-log-panel';
       root.style.marginTop = '12px';
-      root.style.border = '1px solid #e5e7eb';
+      root.style.border = '1px solid var(--line, #e5e7eb)';
       root.style.borderRadius = '8px';
-      root.style.background = '#fff';
+      root.style.background = 'var(--surface-strong, #fff)';
       root.style.overflow = 'hidden';
 
       const toolbar = document.createElement('div');
@@ -67,8 +67,8 @@ const _logPanel = {
       toolbar.style.gap = '8px';
       toolbar.style.alignItems = 'center';
       toolbar.style.padding = '8px 10px';
-      toolbar.style.borderBottom = '1px solid #f0f0f0';
-      toolbar.style.background = '#fafafa';
+      toolbar.style.borderBottom = '1px solid var(--line, #f0f0f0)';
+      toolbar.style.background = 'var(--surface-subtle, #fafafa)';
 
       const title = document.createElement('strong');
       title.textContent = '实时日志面板';
@@ -77,7 +77,7 @@ const _logPanel = {
       const counter = document.createElement('span');
       counter.id = 'ws-log-counter';
       counter.textContent = '0';
-      counter.style.color = '#6b7280';
+      counter.style.color = 'var(--text-muted, #6b7280)';
       counter.style.fontSize = '12px';
 
       const level = document.createElement('select');
@@ -105,7 +105,7 @@ const _logPanel = {
       body.style.fontFamily = 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
       body.style.fontSize = '12px';
       body.style.lineHeight = '1.5';
-      body.style.background = '#fcfcfd';
+      body.style.background = 'var(--surface-subtle, #fcfcfd)';
 
       toolbar.appendChild(title);
       toolbar.appendChild(counter);
@@ -244,7 +244,7 @@ const _logPanel = {
       return `<div style="color:${color};white-space:pre-wrap;word-break:break-word;">[${t}] ${safe}</div>`;
     }).join('');
 
-    body.innerHTML = html || '<div style="color:#9ca3af;">暂无日志</div>';
+    body.innerHTML = html || '<div style="color:var(--text-muted, #9ca3af);">暂无日志</div>';
     if (!this.paused) {
       body.scrollTop = body.scrollHeight;
     }

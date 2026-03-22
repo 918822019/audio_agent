@@ -645,7 +645,7 @@ async def decision_capabilities():
     数据来源：mcp.hardware_capabilities.get_hardware_capabilities()
     前端（actions.js / developer_advanced_block.html）展示此数据。
     """
-    from audio_agent.mcp.hardware_capabilities import get_hardware_capabilities
+    from audio_agent.hardware.capabilities import get_hardware_capabilities
 
     try:
         caps = get_hardware_capabilities()

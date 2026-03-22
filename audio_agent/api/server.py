@@ -19,6 +19,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 
 from audio_agent.api.routes import include_all_routers, include_frontend_router
+from audio_agent.api.routes import audio_tune
 from audio_agent.api.state import (
     frontend_directory,
     controller,
@@ -27,9 +28,8 @@ from audio_agent.api.state import (
     _rebuild_controller,
     _err,
 )
-from audio_agent.api.services import tuning_service
+from audio_agent.api.services.tuning import service as tuning_service
 from audio_agent.api.tune import llm_adapter
-from audio_agent.api import audio_tune as audio_tune
 
 
 def _ensure_log_file_ready(file_path: Path) -> None:
@@ -112,9 +112,13 @@ def _configure_logging() -> None:
     backup_days = int(os.environ.get("AUDIO_AGENT_LOG_BACKUP_DAYS", "14"))
 
     # 文件名默认值改为“见名知意”
-    backend_log_file = log_dir / os.environ.get("AUDIO_AGENT_BACKEND_LOG_FILE", "backend_app.log")
+    backend_log_file = log_dir / os.environ.get(
+        "AUDIO_AGENT_BACKEND_LOG_FILE", "backend_app.log"
+    )
     llm_log_file = log_dir / os.environ.get("AUDIO_AGENT_LLM_LOG_FILE", "llm_calls.log")
-    trace_log_file = log_dir / os.environ.get("AUDIO_AGENT_TRACE_LOG_FILE", "trace_events.log")
+    trace_log_file = log_dir / os.environ.get(
+        "AUDIO_AGENT_TRACE_LOG_FILE", "trace_events.log"
+    )
 
     # 强制确保日志文件存在（即使暂时没有日志写入，也会先创建空文件）
     _ensure_log_file_ready(backend_log_file)
@@ -251,7 +255,9 @@ def _parse_cli_args():
     parser.add_argument("--host", "-H", default="127.0.0.1", help="Host to bind to")
     parser.add_argument("--port", "-p", type=int, default=8009, help="Port to bind to")
     parser.add_argument(
-        "--reload", action="store_true", help="Enable auto-reload (useful during development)"
+        "--reload",
+        action="store_true",
+        help="Enable auto-reload (useful during development)",
     )
     parser.add_argument("--debug", action="store_true", help="Enable debug log level")
     return parser.parse_args()

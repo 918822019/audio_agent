@@ -24,6 +24,7 @@ def run_agent_tuning(
     request_id: str,
     trace_id: str,
     filename: str,
+    initial_profile: dict[str, float] | None = None,
     apply_profile_fn: Callable[[np.ndarray, dict[str, float]], np.ndarray],
     extract_features_fn: Callable[[np.ndarray, int], dict[str, Any]],
     evaluate_step_fn: Callable[[dict[str, Any], float], dict[str, Any]],
@@ -44,6 +45,7 @@ def run_agent_tuning(
         request_id=request_id,
         trace_id=trace_id,
         filename=filename,
+        initial_profile=initial_profile,
     )
     design = AgentRuntimeDesign(
         apply_profile_fn=apply_profile_fn,
@@ -76,6 +78,7 @@ def run_agent_tuning_with_design(
         min_step_ms=request.min_step_ms,
         use_llm=request.use_llm,
         request_api_key=request.request_api_key,
+        initial_profile=request.initial_profile,
         apply_profile_fn=design.apply_profile_fn,
         extract_features_fn=design.extract_features_fn,
         evaluate_step_fn=design.evaluate_step_fn,

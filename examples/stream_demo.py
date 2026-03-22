@@ -1,38 +1,13 @@
-"""示例：使用 `BufferedInputStream` 与 `MockBackend` 验证回调/后台读取逻辑。"""
+"""Compatibility shim for examples/hardware/stream_demo.py."""
 
-import time
-
-from audio_agent.hardware import MockBackend
-from audio_agent.hardware.streams import BufferedInputStream
-
-
-def print_callback(data):
-    try:
-        import numpy as np
-
-        if isinstance(data, np.ndarray):
-            print("callback got", data.shape)
-        else:
-            print("callback got (len)", len(data))
-    except Exception:
-        print("callback got data")
-
-
-def main():
-    backend = MockBackend()
-    dev = backend.get_default_input()["id"]
-    s = BufferedInputStream(
-        backend=backend,
-        device_id=dev,
-        samplerate=48000,
-        channels=2,
-        frames_per_buffer=256,
-        callback=print_callback,
-    )
-    s.start()
-    time.sleep(0.2)
-    s.stop()
+import runpy
+import sys
+from pathlib import Path
 
 
 if __name__ == "__main__":
-    main()
+    project_root = Path(__file__).resolve().parents[1]
+    if str(project_root) not in sys.path:
+        sys.path.insert(0, str(project_root))
+    target = Path(__file__).resolve().parent / "hardware" / "stream_demo.py"
+    runpy.run_path(str(target), run_name="__main__")

@@ -53,3 +53,15 @@
 
 - 生成推荐目录结构（例如 `tests/unit/`, `tests/integration/`, `tests/smoke/`, `tests/hardware/`），并提供迁移映射。
 - 在迁移前先运行受影响子集的测试以确保无破坏。
+
+---
+
+兼容层回归（shim/canonical）
+
+- 已引入 `pytest` marker：`compat`
+- 典型用例：验证 legacy shim 导出是否与 canonical 实现一致
+
+推荐命令：
+
+- 仅跑兼容层回归子集：`python3 -m pytest -q -m compat`
+- 与结构校验组合：`python3 tools/validate_structure.py && python3 -m pytest -q -m compat`

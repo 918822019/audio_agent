@@ -28,6 +28,7 @@ class AgentRunRequest:
     request_id: str
     trace_id: str
     filename: str
+    initial_profile: dict[str, float] | None = None
 
 
 @dataclass(frozen=True)

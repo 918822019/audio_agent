@@ -21,12 +21,25 @@ def test_normalize_agent_profile_clamps_bounds():
 
 
 def test_apply_soft_compressor_reduces_over_threshold():
-    x = np.array([0.05, 0.2, 0.8], dtype=np.float64)
-    out = po.apply_soft_compressor(x, ratio=4.0, threshold_db=-20.0)  # threshold ~= 0.1
-    assert out.shape == x.shape
-    assert abs(out[0] - x[0]) < 1e-12
-    assert out[1] < x[1]
-    assert out[2] < x[2]
+    sr = 44100
+    n = sr  # 1 second of audio
+    # Loud steady signal (~0.8 amplitude → well above -20 dBFS threshold)
+    loud = np.ones(n, dtype=np.float64) * 0.8
+    out = po.apply_soft_compressor(loud, ratio=4.0, threshold_db=-20.0, sr=sr)
+    assert out.shape == loud.shape
+    # After the compressor ramps in (skip first 50ms startup),
+    # the steady-state output should be reduced.
+    startup = int(sr * 0.1)  # skip first 100ms for ramp-in
+    assert np.max(np.abs(out[startup:])) < np.max(np.abs(loud))
+
+    # Quiet signal below threshold should pass through unchanged
+    quiet = np.ones(n, dtype=np.float64) * 0.05
+    out_q = po.apply_soft_compressor(quiet, ratio=4.0, threshold_db=-20.0, sr=sr)
+    np.testing.assert_allclose(out_q, quiet, atol=1e-10)
+
+    # ratio=1 should pass through unchanged
+    out_r1 = po.apply_soft_compressor(loud, ratio=1.0, threshold_db=-20.0, sr=sr)
+    np.testing.assert_allclose(out_r1, loud, atol=1e-10)
 
 
 def test_apply_agent_profile_has_peak_protection():
@@ -70,6 +83,62 @@ def test_step_agent_profile_respects_step_and_clamps():
     assert 1.0 <= nxt2["compressor_ratio"] <= 8.0
 
 
+def test_apply_eq_presence_boosts_high_freq():
+    """eq_presence_db > 0 时，3.5kHz 附近的能量应增加。"""
+    sr = 44100
+    duration = 0.5
+    t = np.linspace(0, duration, int(sr * duration), endpoint=False)
+    # 生成 3500 Hz 正弦波（presence 频段中心）
+    signal = np.sin(2 * np.pi * 3500 * t) * 0.3
+
+    profile_boost = {
+        "gain_db": 0.0,
+        "compressor_ratio": 1.0,
+        "compressor_threshold_db": -4.0,
+        "eq_low_db": 0.0,
+        "eq_presence_db": 6.0,
+    }
+    out = po.apply_agent_profile(signal, profile_boost, sr=sr)
+    # 提升后 RMS 应大于原始
+    assert np.sqrt(np.mean(out**2)) > np.sqrt(np.mean(signal**2))
+
+
+def test_apply_eq_low_shelf_boosts_low_freq():
+    """eq_low_db > 0 时，200 Hz 以下能量应增加。"""
+    sr = 44100
+    duration = 0.5
+    t = np.linspace(0, duration, int(sr * duration), endpoint=False)
+    # 100 Hz 正弦波
+    signal = np.sin(2 * np.pi * 100 * t) * 0.3
+
+    profile_boost = {
+        "gain_db": 0.0,
+        "compressor_ratio": 1.0,
+        "compressor_threshold_db": -4.0,
+        "eq_low_db": 6.0,
+        "eq_presence_db": 0.0,
+    }
+    out = po.apply_agent_profile(signal, profile_boost, sr=sr)
+    assert np.sqrt(np.mean(out**2)) > np.sqrt(np.mean(signal**2))
+
+
+def test_apply_eq_zero_gain_is_passthrough():
+    """eq gain 都为 0 时，输出应与无 EQ 时一致。"""
+    sr = 44100
+    t = np.linspace(0, 0.1, int(sr * 0.1), endpoint=False)
+    signal = np.sin(2 * np.pi * 1000 * t) * 0.3
+
+    profile = {
+        "gain_db": 0.0,
+        "compressor_ratio": 1.0,
+        "compressor_threshold_db": -4.0,
+        "eq_low_db": 0.0,
+        "eq_presence_db": 0.0,
+    }
+    out = po.apply_agent_profile(signal, profile, sr=sr)
+    np.testing.assert_allclose(out, signal, atol=1e-10)
+
+
 def test_step_agent_profile_adaptive_small_error_smaller_step():
     profile = {
         "gain_db": 0.0,
@@ -108,8 +177,12 @@ def test_step_agent_profile_oscillation_suppression_with_history():
         {"profile": {"gain_db": 0.0}},
     ]
 
-    nxt_no_hist = po.step_agent_profile(profile, features, target_center_db=-47.0, history=None)
-    nxt_with_hist = po.step_agent_profile(profile, features, target_center_db=-47.0, history=history)
+    nxt_no_hist = po.step_agent_profile(
+        profile, features, target_center_db=-47.0, history=None
+    )
+    nxt_with_hist = po.step_agent_profile(
+        profile, features, target_center_db=-47.0, history=history
+    )
 
     step_no_hist = abs(nxt_no_hist["gain_db"] - profile["gain_db"])
     step_with_hist = abs(nxt_with_hist["gain_db"] - profile["gain_db"])

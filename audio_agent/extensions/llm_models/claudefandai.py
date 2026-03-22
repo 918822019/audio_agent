@@ -73,7 +73,7 @@ DEFAULT_UPSTREAM_API_KEY = env_first(
     "JD_UPSTREAM_API_KEY",
     "OPENAI_API_KEY_GPT_CODEX3",
     "OPENAI_API_KEY",
-    default="pk-e02f61ad-1c81-4149-98cc-8b4b22eb5f06",
+    default="",
 )
 
 MODEL_API_KEY_MAP: dict[str, str] = {
@@ -81,7 +81,7 @@ MODEL_API_KEY_MAP: dict[str, str] = {
         "OPENAI_API_KEY_GPT_CODEX3",
         "JD_UPSTREAM_API_KEY",
         "OPENAI_API_KEY",
-        default="pk-e02f61ad-1c81-4149-98cc-8b4b22eb5f06",
+        default="",
     ),
 }
 

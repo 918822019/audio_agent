@@ -1,22 +1,13 @@
-"""示例：列出设备（演示如何使用硬件抽象层）。"""
+"""Compatibility shim for examples/hardware/list_devices.py."""
 
-from audio_agent.hardware import MockBackend, SoundDeviceBackend
-
-
-def main():
-    print("--- 使用 MockBackend ---")
-    mock = MockBackend()
-    for d in mock.list_devices():
-        print(d)
-
-    print("\n--- 使用 SoundDeviceBackend（如果可用） ---")
-    try:
-        sd_backend = SoundDeviceBackend()
-        for d in sd_backend.list_devices():
-            print(d)
-    except Exception as e:
-        print("sounddevice 后端不可用：", e)
+import runpy
+import sys
+from pathlib import Path
 
 
 if __name__ == "__main__":
-    main()
+    project_root = Path(__file__).resolve().parents[1]
+    if str(project_root) not in sys.path:
+        sys.path.insert(0, str(project_root))
+    target = Path(__file__).resolve().parent / "hardware" / "list_devices.py"
+    runpy.run_path(str(target), run_name="__main__")

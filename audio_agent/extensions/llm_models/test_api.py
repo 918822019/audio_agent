@@ -1,17 +1,22 @@
 import requests
-import json
+import os
 
 # 配置你的参数
-API_KEY = "pk-e02f61ad-1c81-4149-98cc-8b4b22eb5f06"
-BASE_URL = "https://modelservice.jdcloud.com/v1/messages"  # Claude Code 拼接后的地址
-MODEL = "GPT-5.3-codex"
+API_KEY = os.getenv("JD_UPSTREAM_API_KEY", "")
+BASE_URL = os.getenv("JD_TEST_API_URL", "https://modelservice.jdcloud.com/v1/messages")
+MODEL = os.getenv("JD_TEST_API_MODEL", "GPT-5.3-codex")
 
 
 def run_request_case(description, headers, data):
     print(f"\n--- 测试方案: {description} ---")
     try:
         # 禁用 SSL 检查（模拟 NODE_TLS_REJECT_UNAUTHORIZED=0）
-        response = requests.post(BASE_URL, headers=headers, json=data, verify=False)
+        response = requests.post(
+            BASE_URL,
+            headers=headers,
+            json=data,
+            verify=False,
+        )
         print(f"状态码: {response.status_code}")
         print(f"返回结果: {response.text}")
     except Exception as e:
@@ -19,6 +24,10 @@ def run_request_case(description, headers, data):
 
 
 def main():
+    if not API_KEY:
+        print("请先设置环境变量 JD_UPSTREAM_API_KEY")
+        return
+
     # --- 方案 A: 模拟 Claude Code 默认请求 (最可能失败) ---
     headers_a = {
         "x-api-key": API_KEY,
@@ -39,7 +48,8 @@ def main():
     # --- 方案 C: 检查 Base URL 是否需要修正 ---
     # 有些京东云接口其实是 OpenAI 格式，地址应该是 /v1/chat/completions
     print(
-        "\n💡 建议同时检查地址是否应为: https://modelservice.jdcloud.com/v1/chat/completions"
+        "\n💡 建议同时检查地址是否应为: "
+        "https://modelservice.jdcloud.com/v1/chat/completions"
     )
 
 

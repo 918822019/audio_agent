@@ -1,9 +1,12 @@
 import requests
 import base64
+import os
+from pathlib import Path
 
 # 配置参数
 URL = "http://127.0.0.1:8009/audio/tune"  # 请根据实际地址修改
-AUDIO_FILE_PATH = "../data/1.wav"  # 你的本地测试音频文件路径
+ASSET_ROOT = Path(__file__).resolve().parents[1] / "assets" / "demo_audio"
+AUDIO_FILE_PATH = ASSET_ROOT / "1.wav"
 
 
 def test_audio_tune():
@@ -15,17 +18,15 @@ def test_audio_tune():
         "min_step_ms": "120",
         "prompt": "请帮我调优这段音频的噪音，让人声更清晰",
         "use_llm": "true",
-        "llm_api_key": "pk-e02f61ad-1c81-4149-98cc-8b4b22eb5f06",  # 如果需要的话
+        "llm_api_key": os.getenv("JD_UPSTREAM_API_KEY", ""),
         "request_id": "",  # 留空则后端会自动生成 UUID
-        "trace_id": ""
+        "trace_id": "",
     }
 
     # 准备文件数据
     try:
         with open(AUDIO_FILE_PATH, "rb") as f:
-            files = {
-                "file": (AUDIO_FILE_PATH, f, "audio/wav")
-            }
+            files = {"file": (AUDIO_FILE_PATH.name, f, "audio/wav")}
 
             print(f"正在发送请求到: {URL}...")
             response = requests.post(URL, data=payload, files=files)

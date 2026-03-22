@@ -15,6 +15,7 @@ import logging
 
 from audio_agent.api import events as api_events
 from audio_agent.api.services.error_utils import normalize_error_code
+from audio_agent.api.tune.profile_optimizer import normalize_agent_profile
 
 
 class AbJudgeError(RuntimeError):
@@ -328,6 +329,8 @@ def _numeric_fallback_result(
     profile: dict[str, float],
     features: dict[str, Any],
     target_center_db: float,
+    prompt_text: str,
+    prompt_feedback: str,
     numeric_step_fn,
     thought: str,
     started: float,
@@ -335,6 +338,13 @@ def _numeric_fallback_result(
     attempt_trace: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     fallback = numeric_step_fn(profile, features, target_center_db)
+    fallback, hint_note = _apply_prompt_feedback_numeric_hint(
+        fallback,
+        prompt_text=prompt_text,
+        prompt_feedback=prompt_feedback,
+    )
+    if hint_note:
+        thought = f"{thought} 已结合Prompt/反馈做保守数值修正：{hint_note}"
     out = {
         "next_profile": fallback,
         "thought": thought,
@@ -347,6 +357,57 @@ def _numeric_fallback_result(
     if attempt_trace:
         out["attempt_trace"] = attempt_trace
     return out
+
+
+def _apply_prompt_feedback_numeric_hint(
+    profile: dict[str, float],
+    *,
+    prompt_text: str,
+    prompt_feedback: str,
+) -> tuple[dict[str, float], str]:
+    combined = (
+        f"{str(prompt_text or '').strip()}\n{str(prompt_feedback or '').strip()}"
+    ).lower()
+    next_profile = dict(profile or {})
+    notes: list[str] = []
+
+    def _adj(key: str, delta: float, note: str) -> None:
+        next_profile[key] = float(next_profile.get(key, 0.0)) + float(delta)
+        notes.append(note)
+
+    if any(token in combined for token in ("御姐", "贴耳", "磁性", "压迫感")):
+        _adj("eq_presence_db", 0.35, "presence +0.35")
+        _adj("gain_db", 0.15, "gain +0.15")
+
+    if any(token in combined for token in ("清晰", "通透", "presence", "clarity")):
+        _adj("eq_presence_db", 0.3, "presence +0.3")
+
+    if any(token in combined for token in ("温暖", "厚重", "warm", "厚实")):
+        _adj("eq_low_db", 0.25, "low +0.25")
+
+    if any(token in combined for token in ("自然", "natural", "不要太重")):
+        _adj("compressor_ratio", -0.1, "ratio -0.1")
+
+    if any(
+        token in combined for token in ("muffled", "沉闷", "发闷", "隔纱", "隔了一层")
+    ):
+        _adj("eq_presence_db", 0.7, "presence +0.7")
+        _adj("eq_low_db", -0.45, "low -0.45")
+        _adj("compressor_ratio", -0.15, "ratio -0.15")
+        _adj("compressor_threshold_db", 1.0, "threshold +1.0")
+
+    if any(token in combined for token in ("刺耳", "太亮", "harsh", "thin", "过薄")):
+        _adj("eq_presence_db", -0.6, "presence -0.6")
+        _adj("eq_low_db", 0.3, "low +0.3")
+
+    if any(token in combined for token in ("不够贴耳", "穿透力不足", "weak", "远")):
+        _adj("gain_db", 0.2, "gain +0.2")
+        _adj("eq_presence_db", 0.25, "presence +0.25")
+
+    normalized = normalize_agent_profile(next_profile)
+    if normalized == profile:
+        return normalized, ""
+    return normalized, "；".join(notes)
 
 
 def _build_chat_completions_body(
@@ -679,12 +740,16 @@ def _build_llm_attempt_plan(
 
 def _build_llm_step_user_content(
     *,
+    prompt_text: str,
+    parsed_prompt: dict[str, Any],
+    prompt_feedback: str,
     style_id: str,
     target_center_db: float,
     features: dict[str, Any],
     profile: dict[str, float],
     history: list[dict[str, Any]],
     agent_tools: dict[str, dict[str, Any]],
+    eq_target: dict[str, float] | None = None,
 ) -> str:
     history_tail = history[-3:] if len(history) > 3 else history
     tools_desc = "\n".join(
@@ -694,13 +759,47 @@ def _build_llm_step_user_content(
         )
         for name, info in (agent_tools or {}).items()
     )
+    parsed_summary = {
+        "style_id": parsed_prompt.get("style_id")
+        or parsed_prompt.get("parsed_style_id"),
+        "reason": parsed_prompt.get("reason"),
+        "confidence": parsed_prompt.get("confidence"),
+        "matched": parsed_prompt.get("matched") or [],
+    }
+    feedback_text = str(prompt_feedback or "").strip()
+
+    # EQ 调参指引
+    eq_guidance = ""
+    if eq_target and isinstance(eq_target, dict):
+        eq_low_t = eq_target.get("eq_low_db", 0.0)
+        eq_pres_t = eq_target.get("eq_presence_db", 0.0)
+        bands = features.get("bands", {})
+        eq_guidance = (
+            f"\nEQ 频段目标: eq_low_db={eq_low_t} (低频厚度), "
+            f"eq_presence_db={eq_pres_t} (中高频存在感)\n"
+            f"当前频段能量: {json.dumps(bands, ensure_ascii=False)}\n"
+            "EQ 调参规则:\n"
+            "  - bands['30-150Hz'] 相对 bands['150-500Hz'] 偏低 → 提高 eq_low_db\n"
+            "  - bands['500-5000Hz'] 相对 bands['150-500Hz'] 偏低 → 提高 eq_presence_db\n"
+            "  - 反之则降低对应 EQ 参数\n"
+            "  - EQ 范围 [-6, 6]，每步建议变化 ≤ 2dB\n"
+        )
+
     return (
-        f"目标风格: {style_id}\n"
+        "你是音频调优 agent。你的任务不是只匹配粗粒度风格标签，"
+        "而是持续逼近用户原始 prompt 描述的听感目标。\n"
+        f"用户原始 Prompt: {prompt_text}\n"
+        f"Prompt 解析摘要: {json.dumps(parsed_summary, ensure_ascii=False)}\n"
+        f"上一轮外循环反馈: {feedback_text or '无，按当前 prompt 自主优化'}\n"
+        f"目标风格(粗粒度参考): {style_id}\n"
         f"目标响度: {target_center_db} dBFS\n"
         f"当前音频特征: {json.dumps(features, ensure_ascii=False)}\n"
         f"当前 profile: {json.dumps(profile, ensure_ascii=False)}\n"
         f"历史记录: {json.dumps(history_tail, ensure_ascii=False)}\n"
         f"可用工具:\n{tools_desc}\n"
+        f"{eq_guidance}"
+        "调参原则: 如果 prompt 与 style_id 有冲突，以原始 prompt 的语义目标为准。\n"
+        "若上一轮外循环反馈指出了问题，优先针对该问题修正当前参数。\n"
         '输出 JSON: {"thought":"...","tool":"...","args":{...}}'
     )
 
@@ -715,11 +814,16 @@ def llm_step_agent_profile(
     agent_tools: dict[str, dict[str, Any]],
     execute_tool_fn,
     numeric_step_fn,
+    prompt_text: str = "",
+    parsed_prompt: dict[str, Any] | None = None,
+    prompt_feedback: str = "",
     api_key_override: str | None = None,
     api_key: str | None = None,
     request_api_key: str | None = None,
     llm_api_key: str | None = None,
+    eq_target: dict[str, float] | None = None,
 ) -> dict[str, Any]:
+    parsed_prompt = dict(parsed_prompt or {})
     maybe_load_env_file()
     cfg = _resolve_llm_step_config(
         api_key_override=api_key_override,
@@ -745,6 +849,7 @@ def llm_step_agent_profile(
         cfg["max_backoff"],
         str(style_id),
         float(target_center_db),
+        len(str(prompt_text or "").strip()),
         tools_count,
         len(history),
         len(history_tail),
@@ -761,6 +866,8 @@ def llm_step_agent_profile(
             profile=profile,
             features=features,
             target_center_db=target_center_db,
+            prompt_text=prompt_text,
+            prompt_feedback=prompt_feedback,
             numeric_step_fn=numeric_step_fn,
             thought="无 API Key，使用数值公式调参。",
             started=time.perf_counter(),
@@ -769,12 +876,16 @@ def llm_step_agent_profile(
         )
 
     user_content = _build_llm_step_user_content(
+        prompt_text=prompt_text,
+        parsed_prompt=parsed_prompt,
+        prompt_feedback=prompt_feedback,
         style_id=style_id,
         target_center_db=target_center_db,
         features=features,
         profile=profile,
         history=history,
         agent_tools=agent_tools,
+        eq_target=eq_target,
     )
 
     headers = {
@@ -910,6 +1021,8 @@ def llm_step_agent_profile(
                 profile=profile,
                 features=features,
                 target_center_db=target_center_db,
+                prompt_text=prompt_text,
+                prompt_feedback=prompt_feedback,
                 numeric_step_fn=numeric_step_fn,
                 thought=f"LLM HTTP异常（{last_http_error}），回退到数值公式。",
                 started=started,
@@ -921,6 +1034,8 @@ def llm_step_agent_profile(
                 profile=profile,
                 features=features,
                 target_center_db=target_center_db,
+                prompt_text=prompt_text,
+                prompt_feedback=prompt_feedback,
                 numeric_step_fn=numeric_step_fn,
                 thought=f"LLM 调用异常（{last_non_http_exc}），回退到数值公式。",
                 started=started,
@@ -931,6 +1046,8 @@ def llm_step_agent_profile(
             profile=profile,
             features=features,
             target_center_db=target_center_db,
+            prompt_text=prompt_text,
+            prompt_feedback=prompt_feedback,
             numeric_step_fn=numeric_step_fn,
             thought="LLM 未返回有效响应，回退到数值公式。",
             started=started,
@@ -970,6 +1087,8 @@ def llm_step_agent_profile(
                     profile=profile,
                     features=features,
                     target_center_db=target_center_db,
+                    prompt_text=prompt_text,
+                    prompt_feedback=prompt_feedback,
                     numeric_step_fn=numeric_step_fn,
                     thought=thought,
                     started=started,
@@ -1035,6 +1154,8 @@ def llm_step_agent_profile(
                 profile=profile,
                 features=features,
                 target_center_db=target_center_db,
+                prompt_text=prompt_text,
+                prompt_feedback=prompt_feedback,
                 numeric_step_fn=numeric_step_fn,
                 thought=f"{thought}（工具名无效，已回退数值调参）",
                 started=started,
@@ -1109,6 +1230,8 @@ def llm_step_agent_profile(
             profile=profile,
             features=features,
             target_center_db=target_center_db,
+            prompt_text=prompt_text,
+            prompt_feedback=prompt_feedback,
             numeric_step_fn=numeric_step_fn,
             thought=f"LLM HTTP异常（{exc}），回退到数值公式。",
             started=started,
@@ -1127,6 +1250,8 @@ def llm_step_agent_profile(
             profile=profile,
             features=features,
             target_center_db=target_center_db,
+            prompt_text=prompt_text,
+            prompt_feedback=prompt_feedback,
             numeric_step_fn=numeric_step_fn,
             thought=f"LLM 解析失败（{exc}），回退到数值公式。",
             started=started,
@@ -1145,6 +1270,8 @@ def llm_step_agent_profile(
             profile=profile,
             features=features,
             target_center_db=target_center_db,
+            prompt_text=prompt_text,
+            prompt_feedback=prompt_feedback,
             numeric_step_fn=numeric_step_fn,
             thought=f"LLM 调用异常（{exc}），回退到数值公式。",
             started=started,
@@ -1218,16 +1345,24 @@ def llm_ab_judge_audio_pair(
     before_audio_base64: str,
     after_audio_base64: str,
     mime_type: str = "audio/wav",
+    before_mime_type: str | None = None,
+    after_mime_type: str | None = None,
     api_key_override: str | None = None,
 ) -> dict[str, Any]:
     maybe_load_env_file()
     # AB Judge 模型优先级：
     # 1) AB_JUDGE_MODEL（显式配置）
-    # 2) LLM_MODEL（与主链路一致，保证可用）
-    # 3) gpt-4o-mini（兜底）
+    # 2) Gemini 3-Pro-Preview（AB 听感评测默认模型）
+    # 3) LLM_MODEL（与主链路一致，保证可用）
+    # 4) gpt-4o-mini（兜底）
     primary_model = str(os.environ.get("AB_JUDGE_MODEL") or "").strip()
     fallback_model = str(os.environ.get("LLM_MODEL") or "").strip()
-    model_candidates = [primary_model, fallback_model, "gpt-4o-mini"]
+    model_candidates = [
+        primary_model,
+        "Gemini 3-Pro-Preview",
+        fallback_model,
+        "gpt-4o-mini",
+    ]
     dedup_models: list[str] = []
     for model in model_candidates:
         m = str(model or "").strip()
@@ -1249,30 +1384,48 @@ def llm_ab_judge_audio_pair(
         or os.environ.get("LLM_API_URL")
         or "https://api.openai.com/v1/chat/completions"
     ).strip()
+    response_api_url = (
+        os.environ.get("AB_JUDGE_RESPONSE_API_URL")
+        or os.environ.get("LLM_API_Response")
+        or ""
+    ).strip()
     timeout = int(os.environ.get("AB_JUDGE_TIMEOUT", "120"))
 
     if not api_key:
         raise RuntimeError("ab_judge_missing_api_key")
 
-    mime = str(mime_type or "audio/wav").strip().lower()
-    if "wav" in mime:
-        audio_format = "wav"
-    elif "mp3" in mime or "mpeg" in mime:
-        audio_format = "mp3"
-    elif "flac" in mime:
-        audio_format = "flac"
-    else:
-        audio_format = "wav"
+    def _normalize_audio_mime(value: str | None) -> str:
+        candidate = str(value or "").strip().lower()
+        if candidate:
+            return candidate
+        fallback = str(mime_type or "audio/wav").strip().lower()
+        return fallback or "audio/wav"
+
+    def _mime_to_audio_format(value: str) -> str:
+        mime_value = str(value or "audio/wav").strip().lower()
+        if "wav" in mime_value:
+            return "wav"
+        if "mp3" in mime_value or "mpeg" in mime_value:
+            return "mp3"
+        if "flac" in mime_value:
+            return "flac"
+        if "mp4" in mime_value or "m4a" in mime_value or "aac" in mime_value:
+            return "mp4"
+        return "wav"
+
+    before_audio_mime = _normalize_audio_mime(before_mime_type)
+    after_audio_mime = _normalize_audio_mime(after_mime_type)
+    before_original_format = _mime_to_audio_format(before_audio_mime)
+    after_original_format = _mime_to_audio_format(after_audio_mime)
 
     # 压缩音频：WAV→MP3 以减小请求体积（京东云网关限制 4MB body）
-    original_format = audio_format
-    before_audio_base64, audio_format, audio_mime = _compress_audio_for_ab_judge(
+    before_audio_base64, _, before_audio_mime = _compress_audio_for_ab_judge(
         before_audio_base64,
-        original_format,
+        before_original_format,
     )
-    after_audio_base64, _, _ = _compress_audio_for_ab_judge(
+    after_audio_base64, _, after_audio_mime = _compress_audio_for_ab_judge(
         after_audio_base64,
-        original_format,
+        after_original_format,
     )
 
     system_msg = (
@@ -1288,8 +1441,16 @@ def llm_ab_judge_audio_pair(
         '返回 JSON: {"winner":"sample_a|sample_b|tie","confidence":0~1,'
         '"reason":"...","scores":{"sample_a":0~1,"sample_b":0~1}}'
     )
-    headers = {"Content-Type": "application/json", "Authorization": f"Bearer {api_key}"}
-    attempts = _build_llm_attempt_plan(api_url, "")
+    req_id, trc_id = _current_trace_ids()
+    headers = {
+        "Content-Type": "application/json",
+        "Authorization": f"Bearer {api_key}",
+    }
+    if trc_id and trc_id != "-":
+        headers["Trace-Id"] = trc_id
+    if req_id and req_id != "-":
+        headers["X-Request-Id"] = req_id
+    attempts = _build_llm_attempt_plan(api_url, response_api_url)
     started = time.perf_counter()
     response_text = ""
     used_model = dedup_models[0] if dedup_models else "gpt-4o-mini"
@@ -1314,28 +1475,26 @@ def llm_ab_judge_audio_pair(
         """构建 Google 原生 Gemini 请求体（京东云代理格式）。"""
         return {
             "model": model_name,
-            "contents": [
-                {
-                    "role": "user",
-                    "parts": [
-                        {"text": system_msg + "\n\n" + user_msg},
-                        {"text": "以下是 sample_a 的音频："},
-                        {
-                            "inlineData": {
-                                "mimeType": audio_mime,
-                                "data": str(before_audio_base64 or ""),
-                            }
-                        },
-                        {"text": "以下是 sample_b 的音频："},
-                        {
-                            "inlineData": {
-                                "mimeType": audio_mime,
-                                "data": str(after_audio_base64 or ""),
-                            }
-                        },
-                    ],
-                }
-            ],
+            "contents": {
+                "role": "user",
+                "parts": [
+                    {"text": system_msg + "\n\n" + user_msg},
+                    {"text": "以下是 sample_a 的音频："},
+                    {
+                        "inlineData": {
+                            "mimeType": before_audio_mime,
+                            "data": str(before_audio_base64 or ""),
+                        }
+                    },
+                    {"text": "以下是 sample_b 的音频："},
+                    {
+                        "inlineData": {
+                            "mimeType": after_audio_mime,
+                            "data": str(after_audio_base64 or ""),
+                        }
+                    },
+                ],
+            },
         }
 
     _openai_audio_content_items = [
@@ -1344,14 +1503,14 @@ def llm_ab_judge_audio_pair(
         {
             "type": "image_url",
             "image_url": {
-                "url": f"data:{audio_mime};base64,{before_audio_base64}",
+                "url": f"data:{before_audio_mime};base64,{before_audio_base64}",
             },
         },
         {"type": "text", "text": "以下是 sample_b 的音频："},
         {
             "type": "image_url",
             "image_url": {
-                "url": f"data:{audio_mime};base64,{after_audio_base64}",
+                "url": f"data:{after_audio_mime};base64,{after_audio_base64}",
             },
         },
     ]

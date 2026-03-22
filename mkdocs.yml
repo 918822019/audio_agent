@@ -16,11 +16,15 @@ markdown_extensions:
   - toc:
       permalink: true
 nav:
-  - 首页: index.md
-  - 快速开始: getting-started.md
-  - 架构与模块: 架构与模块.md
-  - 音频调优与契约: 音频调优.md
-  - 计划: plans.md
+  - 首页: 导航/文档入口.md
+  - 快速开始: guides/快速开始.md
+  - 架构与模块: architecture/架构与模块.md
+  - 音频调优与契约: architecture/音频调优.md
+  - 统一项目计划: 导航/文档入口.md
+  - 阶段1-3完成报告: 报告/阶段1-3完成报告.md
+  - 终极路线图（导航）: 规划/终极路线图.md
+  - 测试故障排查: troubleshooting/测试失败修复指南.md
+  - 迁移说明: migration/架构迁移说明.md
 
 extra:
   social:

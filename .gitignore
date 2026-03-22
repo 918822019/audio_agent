@@ -8,3 +8,4 @@ docs_sphinx/_build/
 .env
 logs/*.log
 logs/*.log.*
+audio_agent/request/*.wav

@@ -8,11 +8,25 @@ import sys
 ROOT = Path(__file__).resolve().parents[1]
 ROOT_EXTENSIONS = ROOT / "extensions"
 PKG_EXTENSIONS = ROOT / "audio_agent" / "extensions"
+PKG_REQUEST = ROOT / "audio_agent" / "request"
+PKG_MCP = ROOT / "audio_agent" / "mcp"
+PKG_API = ROOT / "audio_agent" / "api"
 
 REQUIRED_ASSET_DIRS = [
     PKG_EXTENSIONS / "assets" / "llm_models",
     PKG_EXTENSIONS / "assets" / "request_tools",
 ]
+
+LEGACY_API_SHIMS: tuple[tuple[Path, str], ...] = (
+    (
+        PKG_API / "audio_tune.py",
+        "audio_agent.api.routes.audio_tune",
+    ),
+    (
+        PKG_API / "audio_tune_handlers.py",
+        "audio_agent.api.routes.audio_tune_handlers",
+    ),
+)
 
 
 @dataclass
@@ -88,16 +102,82 @@ def validate_required_asset_dirs() -> list[Violation]:
     return violations
 
 
+def validate_legacy_api_shims() -> list[Violation]:
+    violations: list[Violation] = []
+    for path, expected_target in LEGACY_API_SHIMS:
+        if not path.exists():
+            violations.append(
+                Violation(
+                    rule="legacy_api_shim_exists",
+                    path=path,
+                    detail="缺少约定的旧 API 兼容 shim 文件",
+                )
+            )
+            continue
+
+        content = path.read_text(encoding="utf-8")
+        if expected_target not in content:
+            violations.append(
+                Violation(
+                    rule="legacy_api_shim_only",
+                    path=path,
+                    detail="旧 API shim 必须仅转发到 audio_agent.api.routes.*",
+                )
+            )
+    return violations
+
+
+def find_non_shim_python_files_in_package(
+    *,
+    base: Path,
+    expected_targets: tuple[str, ...],
+    rule: str,
+    detail: str,
+) -> list[Violation]:
+    violations: list[Violation] = []
+    if not base.exists():
+        return violations
+
+    for path in base.rglob("*.py"):
+        if is_ignored(path) or path.name == "__init__.py":
+            continue
+        content = path.read_text(encoding="utf-8")
+        if not any(target in content for target in expected_targets):
+            violations.append(
+                Violation(
+                    rule=rule,
+                    path=path,
+                    detail=detail,
+                )
+            )
+    return violations
+
+
 def run() -> int:
     violations = [
         *find_non_python_files(ROOT_EXTENSIONS),
         *find_non_shim_python_files(ROOT_EXTENSIONS),
+        *find_non_shim_python_files_in_package(
+            base=PKG_REQUEST,
+            expected_targets=("audio_agent.extensions.request_tools",),
+            rule="request_shim_only",
+            detail="audio_agent/request 仅允许转发到 audio_agent.extensions.request_tools.*",
+        ),
+        *find_non_shim_python_files_in_package(
+            base=PKG_MCP,
+            expected_targets=("audio_agent.hardware",),
+            rule="mcp_shim_only",
+            detail="audio_agent/mcp 仅允许转发到业务域实现（audio_agent.hardware.*）",
+        ),
+        *validate_legacy_api_shims(),
         *validate_required_asset_dirs(),
     ]
 
     if not violations:
         print("✅ Structure validation passed")
         print("- root extensions: Python shim only")
+        print("- package request/mcp: shim-only verified")
+        print("- legacy api shims: route-forwarding verified")
         print("- package assets: required directories exist")
         return 0
 

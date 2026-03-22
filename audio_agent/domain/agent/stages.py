@@ -169,6 +169,7 @@ def init_runtime(
     min_step_ms: int,
     use_llm: bool,
     request_api_key: str,
+    initial_profile: dict[str, float] | None,
     default_profile_fn: Callable[[], dict[str, float]],
     extract_features_fn: Callable[[np.ndarray, int], dict[str, Any]],
     evaluate_step_fn: Callable[[dict[str, Any], float], dict[str, Any]],
@@ -176,7 +177,10 @@ def init_runtime(
     steps = max(1, min(12, int(max_steps)))
     step_min_ms = max(0, min(2000, int(min_step_ms)))
 
-    profile = default_profile_fn()
+    if isinstance(initial_profile, dict) and initial_profile:
+        profile = dict(initial_profile)
+    else:
+        profile = default_profile_fn()
     history: list[dict[str, Any]] = []
     actions: list[dict[str, Any]] = []
     domain_events: list[dict[str, Any]] = []

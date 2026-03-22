@@ -1,13 +1,13 @@
-"""示例：使用应用层启动与停止（极简）。"""
+"""Compatibility shim for examples/startup/run_app.py."""
 
-from audio_agent.app import create_application
-
-
-def main():
-    app = create_application()
-    app.start()
-    app.stop()
+import runpy
+import sys
+from pathlib import Path
 
 
 if __name__ == "__main__":
-    main()
+    project_root = Path(__file__).resolve().parents[1]
+    if str(project_root) not in sys.path:
+        sys.path.insert(0, str(project_root))
+    target = Path(__file__).resolve().parent / "startup" / "run_app.py"
+    runpy.run_path(str(target), run_name="__main__")

@@ -68,7 +68,7 @@ class ApplicationFactory:
         - 任何异常返回 {}，避免阻断应用启动。
         """
         try:
-            from audio_agent.mcp.hardware_capabilities import (
+            from audio_agent.hardware.capabilities import (
                 get_hardware_capabilities,
             )
 
@@ -102,7 +102,9 @@ class ApplicationFactory:
             return default
         return max(min_value, val)
 
-    def _safe_float_env(self, name: str, default: float, min_value: float = 0.0) -> float:
+    def _safe_float_env(
+        self, name: str, default: float, min_value: float = 0.0
+    ) -> float:
         """
         从环境变量读取浮点数并做安全钳制。
 

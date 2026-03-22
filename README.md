@@ -52,18 +52,56 @@ python examples/run_backend.py
 
 > 说明：`examples/run_backend.py` 是默认开发入口；其它脚本用于专项调试，不替代该入口。
 
+### 2.4 LLM 代理环境变量（按需）
+
+如果你会使用 `audio_agent/extensions/llm_models/` 或请求工具脚本，请先配置：
+
+```bash
+export JD_UPSTREAM_API_KEY="<your_api_key>"
+```
+
+可选项：
+
+- `JD_UPSTREAM_BASE`：上游 API Base（默认 `http://ai-api.jdcloud.com/v1`）
+- `JD_UPSTREAM_CHAT_URL`：`model.py` 使用的 chat/completions 完整 URL
+- `JD_UPSTREAM_MODEL`：`model.py` 默认转发模型名
+
 ---
 
 ## 3. 仓库结构与职责
 
+### 3.0 路径判定规则（先看这 4 条）
+
+当你看到多个相似目录时，按以下规则判断“该改哪里”：
+
+1. 业务主实现优先在 `audio_agent/` 下修改。
+2. `audio_agent/extensions/*` 是当前扩展主路径；根目录 `extensions/` 是兼容层。
+3. `audio_agent/api/services/tuning/*` 是调优 canonical 路径；
+   `tuning_service.py` 等旧入口仅作 shim。
+4. 页面资源优先使用 `frontend/controls/` 与 `frontend/styles/`；
+   `frontend/` 根下同名文件保留为兼容入口。
+
+如果只做一件事：**优先改 canonical 路径，不新增对 shim 的依赖**。
+
 ### 3.1 后端核心目录
 
 - `audio_agent/api/`：HTTP/WebSocket 路由、事件广播、调音编排
+- `audio_agent/api/services/tuning/`：调优服务主目录（推荐业务入口）
 - `audio_agent/app/`：应用装配、生命周期与依赖注入
 - `audio_agent/analysis/`：频谱/动态/延迟等指标计算
 - `audio_agent/decision/`：规则、策略、执行器与动作治理
 - `audio_agent/hardware/`：硬件抽象、输入流、平台后端
 - `audio_agent/mcp/`：硬件能力桥接与 MCP 相关能力
+
+### 3.1.1 Agent 业务开发推荐入口（高层 API）
+
+如果你希望专注在 Agent 行为，不下钻底层实现，优先使用：
+
+- `audio_agent.api.services.tuning.run_agent_tune`
+- `audio_agent.api.services.tuning.parse_agent_prompt`
+- `audio_agent.api.services.tuning.judge_agent_ab`
+
+这些入口已经屏蔽了 `tuning_llm` 内部实现细节。
 
 ### 3.2 扩展与兼容
 
@@ -75,6 +113,8 @@ python examples/run_backend.py
 ### 3.3 前端与测试
 
 - `frontend/`：页面、脚本、样式、控制面板模块
+- `frontend/controls/`：前端控制脚本 canonical 路径
+- `frontend/styles/`：前端样式 canonical 路径
 - `examples/`：官方示例（含启动、分析、联调、集成）
 - `tests/`：`unit / integration / contract / smoke` 分层测试
 
@@ -86,17 +126,20 @@ python examples/run_backend.py
 
 ```bash
 # 默认联调入口（后端 + 前端静态页面）
-python examples/run_backend.py
+python examples/startup/run_backend.py
 
 # 设备枚举
-python examples/list_devices.py
+python examples/hardware/list_devices.py
 
 # 分析链路最小示例
-python examples/analyze_demo.py
+python examples/analysis/analyze_demo.py
 
 # 决策链路示例
-python examples/decision_demo.py
+python examples/decision/decision_demo.py
 ```
+
+兼容说明：根目录 `examples/*.py` 旧命令仍可运行，但 canonical 路径
+以上述分组目录为准。
 
 更多示例见：`examples/README.md`。
 
@@ -138,18 +181,18 @@ SKIP_RUNTIME=1 bash tools/check_e2e.sh
 ### 5.1 新同学
 
 1. `README.md`
-2. `docs/getting-started.md`
-3. `docs/架构与模块.md`
+2. `docs/guides/快速开始.md`
+3. `docs/architecture/架构与模块.md`
 
 ### 5.2 后端开发
 
-1. `docs/架构与模块.md`
-2. `docs/音频调优.md`
-3. `docs/plans.md`
+1. `docs/architecture/架构与模块.md`
+2. `docs/architecture/音频调优.md`
+3. `项目计划.md`
 
 ### 5.3 全量导航入口
 
-- `docs/index.md`
+- `docs/导航/文档入口.md`
 
 ---
 
@@ -160,6 +203,8 @@ SKIP_RUNTIME=1 bash tools/check_e2e.sh
 - `fandai/` → `audio_agent/extensions/llm_models/`
 - `audio_agent/request/` → `audio_agent/extensions/request_tools/`
 - 根目录 `extensions/` 收敛为兼容层
+- `audio_agent/mcp/` 收敛为兼容层（canonical 在 `audio_agent/hardware/`）
+- 旧 API shim（`audio_agent/api/audio_tune*.py`）固定为 routes 转发层
 
 ### 6.2 自定义代码导入改造示例
 
@@ -173,7 +218,16 @@ from audio_agent.extensions.llm_models.fandai import ...
 from audio_agent.extensions.request_tools.ab_judge import ...
 ```
 
-完整说明见：`ARCHITECTURE_MIGRATION.md` 与 `docs/ARCHITECTURE_MIGRATION.md`。
+完整说明见：`docs/migration/架构迁移说明.md`。
+
+### 6.3 结构门禁（兼容层）
+
+`tools/validate_structure.py` 目前会校验：
+
+- 根目录 `extensions/`：仅允许 Python shim，且必须转发到 `audio_agent.extensions.*`
+- `audio_agent/request/`：仅允许 shim，且必须转发到 `audio_agent.extensions.request_tools.*`
+- `audio_agent/mcp/`：仅允许 shim，且必须转发到 `audio_agent.hardware.*`
+- 旧 API shim：`audio_agent/api/audio_tune.py` 与 `audio_agent/api/audio_tune_handlers.py` 必须转发到 `audio_agent.api.routes.*`
 
 ---
 
@@ -201,7 +255,7 @@ from audio_agent.extensions.request_tools.ab_judge import ...
 ## 8. 开发约定（简版）
 
 - 启动入口统一：`examples/run_backend.py`
-- 文档入口统一：`README.md` + `docs/index.md`
+- 文档入口统一：`README.md` + `docs/导航/文档入口.md`
 - 示例使用策略：按任务选择，不建议一次性全跑
 - 结构变更后先执行：`python tools/validate_structure.py`
 

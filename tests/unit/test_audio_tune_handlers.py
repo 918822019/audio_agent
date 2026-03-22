@@ -4,12 +4,25 @@ import pytest
 from _pytest.monkeypatch import MonkeyPatch
 from fastapi import UploadFile
 
-from audio_agent.api import audio_tune_handlers as handlers
+from audio_agent.api import audio_tune_handlers as legacy_handlers
+from audio_agent.api.routes import audio_tune_handlers as handlers
 from audio_agent.api.tune.models import TuneServiceResult
 
 
 def make_upload_file(name: str = "demo.wav") -> UploadFile:
     return UploadFile(filename=name, file=BytesIO(b"audio-bytes"))
+
+
+@pytest.mark.compat
+def test_audio_tune_handlers_shim_exports_match_canonical():
+    assert (
+        legacy_handlers.handle_audio_tune_endpoint
+        is handlers.handle_audio_tune_endpoint
+    )
+    assert (
+        legacy_handlers.handle_audio_ab_judge_endpoint
+        is handlers.handle_audio_ab_judge_endpoint
+    )
 
 
 def test_handle_audio_tune_endpoint_success(monkeypatch: MonkeyPatch):

@@ -7,9 +7,11 @@
     if (!box) {
       box = document.createElement("div");
       box.id = "llm-realtime-trace-box";
-      box.style.border = "1px solid #ddd";
+      box.style.border = "1px solid var(--line, #ddd)";
       box.style.padding = "8px";
       box.style.marginTop = "8px";
+      box.style.borderRadius = "10px";
+      box.style.background = "var(--surface-subtle, #f5f8fd)";
 
       const title = document.createElement("div");
       title.textContent = "大模型调度日志（实时）";
@@ -21,6 +23,12 @@
       pre.style.maxHeight = "180px";
       pre.style.overflow = "auto";
       pre.style.margin = "6px 0 0";
+      pre.style.background = "var(--code-bg, #f4f6fa)";
+      pre.style.color = "var(--code-text, #24364e)";
+      pre.style.padding = "10px";
+      pre.style.borderRadius = "8px";
+      pre.style.fontSize = "12px";
+      pre.style.lineHeight = "1.5";
       box.appendChild(pre);
 
       resultEl.appendChild(box);

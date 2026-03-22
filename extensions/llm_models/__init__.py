@@ -1,1 +1,1 @@
-"""LLM model providers and proxy services."""
+"""Compatibility shim for audio_agent.extensions.llm_models."""

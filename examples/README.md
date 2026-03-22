@@ -1,6 +1,20 @@
 # 示例导航
 
-本目录包含音频 Agent 的官方可运行示例，展示主要功能模块的用法。
+本目录包含音频 Agent 的官方可运行示例。
+当前已按场景分组，根目录同名脚本仅保留兼容启动入口。
+
+## 目录结构
+
+- `examples/startup/`：启动与本地预览
+- `examples/analysis/`：分析层示例
+- `examples/decision/`：决策层示例
+- `examples/hardware/`：设备与流读取示例
+- `examples/realtime/`：实时调优示例
+- `examples/api/`：接口直调脚本
+- `examples/integration/`：集成测试脚本
+
+> 兼容说明：`examples/*.py` 与 `examples/*.sh` 根目录旧脚本仍可运行，
+> 但 canonical 位置以上述分组目录为准。
 
 ## 快速开始
 
@@ -9,7 +23,7 @@
 查看系统中可用的音频设备：
 
 ```bash
-python examples/list_devices.py
+python examples/hardware/list_devices.py
 ```
 
 ### 2. 音频实时分析
@@ -17,7 +31,7 @@ python examples/list_devices.py
 #### 演示 A1：模拟音频分析
 
 ```bash
-python examples/analyze_demo.py
+python examples/analysis/analyze_demo.py
 ```
 
 - **功能**: 从预生成的 WAV 文件读取音频，计算频谱、RMS、峰值、动态范围、延迟
@@ -27,7 +41,7 @@ python examples/analyze_demo.py
 #### 演示 A2：实时麦克风分析
 
 ```bash
-python examples/analyze_live.py
+python examples/analysis/analyze_live.py
 ```
 
 - **功能**: 从系统默认麦克风实时采集，持续计算和展示分析指标
@@ -37,7 +51,7 @@ python examples/analyze_live.py
 #### 演示 A3：分析用法教程
 
 ```bash
-python examples/analyze_usage.py
+python examples/analysis/analyze_usage.py
 ```
 
 - **功能**: 演示 `analysis` 模块的各种分析函数
@@ -47,7 +61,7 @@ python examples/analyze_usage.py
 ### 3. 决策引擎
 
 ```bash
-python examples/decision_demo.py
+python examples/decision/decision_demo.py
 ```
 
 - **功能**: 演示决策引擎如何将分析指标转化为调优动作
@@ -58,7 +72,7 @@ python examples/decision_demo.py
 ### 4. 音频数据流
 
 ```bash
-python examples/stream_demo.py
+python examples/hardware/stream_demo.py
 ```
 
 - **功能**: 演示硬件层如何处理音频流缓冲和采样
@@ -70,7 +84,7 @@ python examples/stream_demo.py
 #### 运行 API 服务器（同时挂载前端）
 
 ```bash
-python examples/run_backend.py
+python examples/startup/run_backend.py
 ```
 
 - **功能**: 启动 FastAPI 后端，挂载前端页面
@@ -82,13 +96,13 @@ python examples/run_backend.py
 #### 运行仅后端（无前端）
 
 ```bash
-python examples/run_backend.py --no-frontend
+python examples/startup/run_backend.py --no-frontend
 ```
 
 #### 前端开发服务器
 
 ```bash
-python examples/serve_frontend.py
+python examples/startup/serve_frontend.py
 ```
 
 - **启动**: 前端 live server（需要 Node.js）
@@ -99,7 +113,7 @@ python examples/serve_frontend.py
 #### 实时麦克风调优
 
 ```bash
-python examples/run_mic_realtime.py
+python examples/realtime/run_mic_realtime.py
 ```
 
 - **功能**: 从麦克风捕获、分析、决策、apply 调优参数
@@ -109,7 +123,7 @@ python examples/run_mic_realtime.py
 #### 虚拟设备调优
 
 ```bash
-python examples/run_virtual_realtime.py
+python examples/realtime/run_virtual_realtime.py
 ```
 
 - **功能**: 使用虚拟音频设备（如 OSC.js）进行调优演示
@@ -118,7 +132,7 @@ python examples/run_virtual_realtime.py
 ### 7. AB 测试
 
 ```bash
-python examples/ab_judge_real_call.py
+python examples/api/ab_judge_real_call.py
 ```
 
 - **功能**: 调用 AB 评测工具，对比两个音频样本
@@ -131,13 +145,13 @@ python examples/ab_judge_real_call.py
 #### macOS 集成测试
 
 ```bash
-bash examples/run_macos_integration.sh
+bash examples/integration/run_macos_integration.sh
 ```
 
 或
 
 ```bash
-python examples/macos_integration_test.py
+python examples/integration/macos_integration_test.py
 ```
 
 - **功能**: 运行完整的 macOS 平台集成测试
@@ -150,22 +164,24 @@ python examples/macos_integration_test.py
 
 ### 按模块
 
-| 模块        | 示例                                                     |
-| ----------- | -------------------------------------------------------- |
-| Analysis    | `analyze_demo.py`, `analyze_live.py`, `analyze_usage.py` |
-| Decision    | `decision_demo.py`                                       |
-| Hardware    | `list_devices.py`, `stream_demo.py`                      |
-| API         | `run_backend.py`, `run_mic_realtime.py`                  |
-| Integration | `macos_integration_test.py`                              |
+| 模块        | 示例路径                                                                            |
+| ----------- | ----------------------------------------------------------------------------------- |
+| Analysis    | `analysis/analyze_demo.py`, `analysis/analyze_live.py`, `analysis/analyze_usage.py` |
+| Decision    | `decision/decision_demo.py`                                                         |
+| Hardware    | `hardware/list_devices.py`, `hardware/stream_demo.py`                               |
+| Startup     | `startup/run_backend.py`, `startup/serve_frontend.py`, `startup/run_app.py`         |
+| Realtime    | `realtime/run_mic_realtime.py`, `realtime/run_virtual_realtime.py`                  |
+| API         | `api/ab_judge_real_call.py`                                                         |
+| Integration | `integration/macos_integration_test.py`                                             |
 
 ### 按场景
 
-| 场景     | 示例命令                                                 |
-| -------- | -------------------------------------------------------- |
-| 快速验证 | `python examples/analyze_demo.py`                        |
-| 开发调试 | `python examples/run_backend.py` + http://127.0.0.1:9000 |
-| 实时测试 | `python examples/run_mic_realtime.py`                    |
-| 完整验证 | `python examples/macos_integration_test.py`              |
+| 场景     | 示例命令                                                         |
+| -------- | ---------------------------------------------------------------- |
+| 快速验证 | `python examples/analysis/analyze_demo.py`                       |
+| 开发调试 | `python examples/startup/run_backend.py` + http://127.0.0.1:9000 |
+| 实时测试 | `python examples/realtime/run_mic_realtime.py`                   |
+| 完整验证 | `python examples/integration/macos_integration_test.py`          |
 
 ---
 
@@ -175,9 +191,9 @@ python examples/macos_integration_test.py
 
 **A**: 按开发阶段选择：
 
-- **理解功能**: `analyze_demo.py` → `decision_demo.py` → `stream_demo.py`
-- **集成开发**: `run_backend.py` + 前端
-- **生产验证**: `macos_integration_test.py`
+- **理解功能**: `analysis/analyze_demo.py` → `decision/decision_demo.py` → `hardware/stream_demo.py`
+- **集成开发**: `startup/run_backend.py` + 前端
+- **生产验证**: `integration/macos_integration_test.py`
 
 ### Q: 示例是否需要真实硬件？
 
@@ -194,11 +210,11 @@ python examples/macos_integration_test.py
 
 ✅ **运行顺序**（适合新开发者）:
 
-1. `python examples/list_devices.py` → 确认硬件
-2. `python examples/analyze_demo.py` → 理解分析
-3. `python examples/decision_demo.py` → 理解决策
-4. `python examples/run_backend.py` → 全系统集成
-5. `python examples/macos_integration_test.py` → 最终验证
+1. `python examples/hardware/list_devices.py` → 确认硬件
+2. `python examples/analysis/analyze_demo.py` → 理解分析
+3. `python examples/decision/decision_demo.py` → 理解决策
+4. `python examples/startup/run_backend.py` → 全系统集成
+5. `python examples/integration/macos_integration_test.py` → 最终验证
 
 ✅ **调试技巧**:
 

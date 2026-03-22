@@ -10,9 +10,7 @@ from fastapi.responses import JSONResponse
 app = FastAPI()
 
 UPSTREAM_BASE = os.getenv("JD_UPSTREAM_BASE", "http://ai-api.jdcloud.com/v1")
-UPSTREAM_API_KEY = os.getenv(
-    "JD_UPSTREAM_API_KEY", "pk-e02f61ad-1c81-4149-98cc-8b4b22eb5f06"
-)
+UPSTREAM_API_KEY = os.getenv("JD_UPSTREAM_API_KEY", "")
 
 
 def strip_model_prefix(model: str) -> str:

@@ -15,13 +15,19 @@
   const progressEl = document.getElementById('ab-judge-progress');
   const resultEl = document.getElementById('ab-judge-result');
 
+  function resolveMimeType(file, fallback) {
+    const explicit = (fallback || '').trim();
+    if (file && file.type) return file.type;
+    return explicit || 'audio/wav';
+  }
+
   form.addEventListener('submit', async (e) => {
     e.preventDefault();
 
     const prompt = (promptEl && promptEl.value ? promptEl.value : '').trim();
     const beforeFile = beforeEl && beforeEl.files ? beforeEl.files[0] : null;
     const afterFile = afterEl && afterEl.files ? afterEl.files[0] : null;
-    const mimeType = (mimeEl && mimeEl.value ? mimeEl.value : 'audio/wav').trim();
+    const requestedMimeType = (mimeEl && mimeEl.value ? mimeEl.value : 'audio/wav').trim();
     const llmApiKey = (keyEl && keyEl.value ? keyEl.value : '').trim();
 
     if (!prompt) {
@@ -34,6 +40,10 @@
       setResultState(resultEl, 'result-warn');
       return;
     }
+
+    const beforeMimeType = resolveMimeType(beforeFile, requestedMimeType);
+    const afterMimeType = resolveMimeType(afterFile, requestedMimeType);
+    const mimeType = beforeMimeType || afterMimeType || requestedMimeType || 'audio/wav';
 
     progressEl.style.display = 'block';
     resultEl.textContent = '';
@@ -50,6 +60,8 @@
       formData.append('before_file', beforeFile);
       formData.append('after_file', afterFile);
       formData.append('mime_type', mimeType || 'audio/wav');
+      formData.append('before_mime_type', beforeMimeType || 'audio/wav');
+      formData.append('after_mime_type', afterMimeType || 'audio/wav');
       formData.append('llm_api_key', llmApiKey || '');
 
       const resp = await fetch('/api/audio/ab_judge', {

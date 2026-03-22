@@ -20,6 +20,7 @@ STYLE_PRESETS: dict[str, dict[str, Any]] = {
             "noise_control": "轻度降噪",
         },
         "target": {"rms_min_db": -56.0, "rms_max_db": -38.0},
+        "eq_target": {"eq_low_db": -1.0, "eq_presence_db": 0.5},
     },
     "clear_bright": {
         "name": "清晰通透",
@@ -37,6 +38,7 @@ STYLE_PRESETS: dict[str, dict[str, Any]] = {
             "noise_control": "中度降噪",
         },
         "target": {"rms_min_db": -54.0, "rms_max_db": -34.0},
+        "eq_target": {"eq_low_db": -2.0, "eq_presence_db": 3.0},
     },
     "warm_close": {
         "name": "厚重贴耳",
@@ -54,6 +56,7 @@ STYLE_PRESETS: dict[str, dict[str, Any]] = {
             "noise_control": "门限略高，收环境声",
         },
         "target": {"rms_min_db": -50.0, "rms_max_db": -30.0},
+        "eq_target": {"eq_low_db": 3.0, "eq_presence_db": -1.5},
     },
     "radio_host": {
         "name": "直播电台感",
@@ -71,6 +74,7 @@ STYLE_PRESETS: dict[str, dict[str, Any]] = {
             "noise_control": "中度降噪 + 轻门限",
         },
         "target": {"rms_min_db": -52.0, "rms_max_db": -32.0},
+        "eq_target": {"eq_low_db": -1.5, "eq_presence_db": 2.5},
     },
 }
 
@@ -90,3 +94,18 @@ def target_center_db(style_id: str) -> float | None:
     except Exception:
         return None
     return (rms_min + rms_max) / 2.0
+
+
+def eq_target(style_id: str) -> dict[str, float]:
+    """返回风格对应的 EQ 目标参数，无匹配时返回零值。"""
+    preset = get_style_preset(style_id)
+    default = {"eq_low_db": 0.0, "eq_presence_db": 0.0}
+    if not isinstance(preset, dict):
+        return default
+    eq = preset.get("eq_target")
+    if not isinstance(eq, dict):
+        return default
+    return {
+        "eq_low_db": float(eq.get("eq_low_db", 0.0)),
+        "eq_presence_db": float(eq.get("eq_presence_db", 0.0)),
+    }

@@ -4,9 +4,12 @@ import json
 import os
 
 # 配置参数 (完全保留你的设置)
-API_URL = "https://modelservice.jdcloud.com/v1/chat/completions"
-API_KEY = "pk-e02f61ad-1c81-4149-98cc-8b4b22eb5f06"
-MODEL = "Gemini-2.5-pro"
+API_URL = os.getenv(
+    "JD_ANALYZE_API_URL",
+    "https://modelservice.jdcloud.com/v1/chat/completions",
+)
+API_KEY = os.getenv("JD_UPSTREAM_API_KEY", "")
+MODEL = os.getenv("JD_ANALYZE_MODEL", "Gemini-2.5-pro")
 
 
 def encode_audio_to_base64(file_path):
@@ -18,6 +21,9 @@ def encode_audio_to_base64(file_path):
 
 
 def analyze_yujie_voice(audio1_path, audio2_path):
+    if not API_KEY:
+        return "缺少 JD_UPSTREAM_API_KEY，请先配置环境变量。"
+
     # 转换音频
     try:
         audio1_base64 = encode_audio_to_base64(audio1_path)
@@ -25,7 +31,10 @@ def analyze_yujie_voice(audio1_path, audio2_path):
     except Exception as e:
         return f"读取音频失败: {str(e)}"
 
-    headers = {"Content-Type": "application/json", "Authorization": f"Bearer {API_KEY}"}
+    headers = {
+        "Content-Type": "application/json",
+        "Authorization": f"Bearer {API_KEY}",
+    }
 
     # 【核心修改】修正多模态消息体结构
     # 大多数兼容 Gemini/GPT-4o 的接口，音频/图片需放在 image_url 或 file 对象中，并指定 mime_type
@@ -34,7 +43,12 @@ def analyze_yujie_voice(audio1_path, audio2_path):
         "messages": [
             {
                 "role": "system",
-                "content": "你是一位专业的声优导演，擅长分析人声的性格特质。你需要从音色成熟度、共鸣方式（如胸腔共鸣）、语调掌控力、以及是否具备'御姐'那种高冷且富有掌控力的气场来分析音频。",
+                "content": (
+                    "你是一位专业的声优导演，擅长分析人声的性格特质。"
+                    "你需要从音色成熟度、共鸣方式（如胸腔共鸣）、"
+                    "语调掌控力、以及是否具备'御姐'那种高冷且富有掌控力"
+                    "的气场来分析音频。"
+                ),
             },
             {
                 "role": "user",
@@ -44,9 +58,9 @@ def analyze_yujie_voice(audio1_path, audio2_path):
                         "text": "请对比这两个音频。告诉我哪一个更符合‘御姐’的设定，并给出详细的专业点评。",
                     },
                     {
-                        "type": "audio_url",  # 修正：通常使用 audio_url 或 image_url 承载 base64
+                        "type": "audio_url",
                         "audio_url": {
-                            "url": f"data:audio/wav;base64,{audio1_base64}"  # 修正：添加 data URI 前缀
+                            "url": (f"data:audio/wav;base64,{audio1_base64}")
                         },
                     },
                     {

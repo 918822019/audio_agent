@@ -18,11 +18,15 @@ document.addEventListener('DOMContentLoaded', () => {
   const radius = Math.min(width, height) * 0.38;
   const levels = 4;
 
+  function _cssVar(name, fallback) {
+    return getComputedStyle(document.documentElement).getPropertyValue(name).trim() || fallback;
+  }
+
   function drawGrid() {
     ctx.save();
     ctx.clearRect(0,0,width,height);
     ctx.translate(0,0);
-    ctx.strokeStyle = '#e6eef8';
+    ctx.strokeStyle = _cssVar('--line', '#e6eef8');
     ctx.lineWidth = 1;
     for (let lvl=levels; lvl>=1; lvl--) {
       const r = (radius * lvl) / levels;
@@ -48,7 +52,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
   function drawLabels() {
     ctx.save();
-    ctx.fillStyle = '#10203a';
+    ctx.fillStyle = _cssVar('--text', '#10203a');
     ctx.font = '13px sans-serif';
     for (let i=0;i<labels.length;i++){
       const angle = (Math.PI * 2 / labels.length) * i - Math.PI/2;

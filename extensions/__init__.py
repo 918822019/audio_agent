@@ -1,1 +1,1 @@
-"""Extensions module for specialized features."""
+"""Compatibility shim package for legacy extensions imports."""

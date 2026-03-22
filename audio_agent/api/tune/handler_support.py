@@ -271,6 +271,8 @@ def build_ab_query_context(
     after_file: UploadFile,
     prompt: str,
     mime_type: str,
+    before_mime_type: str = "",
+    after_mime_type: str = "",
     llm_api_key: str,
     request_id: str,
     trace_id: str,
@@ -289,6 +291,8 @@ def build_ab_query_context(
             "prompt_len": len(prompt_text),
             "prompt_preview": text_preview(prompt_text),
             "mime_type": mime_type,
+            "before_mime_type": before_mime_type,
+            "after_mime_type": after_mime_type,
             "llm_api_key_present": secret_present(llm_api_key),
         },
     )
@@ -300,6 +304,8 @@ def build_ab_service_io(
     after_bytes: bytes,
     prompt: str,
     mime_type: str,
+    before_mime_type: str = "",
+    after_mime_type: str = "",
     llm_api_key: str,
 ) -> dict[str, Any]:
     prompt_text = str(prompt or "")
@@ -307,6 +313,8 @@ def build_ab_service_io(
         "before_bytes_len": len(before_bytes),
         "after_bytes_len": len(after_bytes),
         "mime_type": mime_type,
+        "before_mime_type": before_mime_type,
+        "after_mime_type": after_mime_type,
         "prompt_len": len(prompt_text),
         "prompt_preview": text_preview(prompt_text),
         "llm_api_key_present": secret_present(llm_api_key),
@@ -419,7 +427,10 @@ def build_tune_error_summary_payload(
     out: TuneServiceResult | None = None,
     error: str | None = None,
 ) -> TuneChainSummary:
-    total_elapsed_ms = round((time.perf_counter() - q.endpoint_started) * 1000.0, 2)
+    total_elapsed_ms = round(
+        (time.perf_counter() - q.endpoint_started) * 1000.0,
+        2,
+    )
     steps: int | None = None
     actions: int | None = None
     stop_reason: str | None = None

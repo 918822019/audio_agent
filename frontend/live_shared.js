@@ -33,8 +33,8 @@
         : await fetch("/api/hardware/live_control").then((r) => r.json());
       if (data && data.running) {
         el.textContent = "运行中";
-        el.style.background = "#e6f9f0";
-        el.style.color = "#0b6f3a";
+        el.style.background = "var(--success-bg, #ecfdf3)";
+        el.style.color = "var(--success-text, #065f46)";
       } else {
         el.textContent = "未运行";
         el.style.background = "";
