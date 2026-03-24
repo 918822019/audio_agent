@@ -728,6 +728,118 @@ button + button,
   color: var(--text-muted);
 }
 
+.metrics-guide {
+  margin-top: 12px;
+}
+
+.metrics-guide-head {
+  margin-bottom: 10px;
+}
+
+.metrics-guide-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(260px, 1fr));
+  gap: 12px;
+  margin-top: 10px;
+}
+
+.metrics-card {
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--surface-subtle);
+  padding: 12px;
+}
+
+.metrics-card h3 {
+  font-size: 15px;
+  margin: 0 0 10px 0;
+  color: var(--text);
+}
+
+.metrics-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.metrics-list li {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 8px 0;
+  border-bottom: 1px dashed var(--line);
+}
+
+.metrics-list li:last-child {
+  border-bottom: none;
+}
+
+.metric-name {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 12px;
+  color: var(--primary);
+  font-weight: 600;
+}
+
+.metric-desc {
+  font-size: 13px;
+  color: var(--text-muted);
+}
+
+.chip-wrap {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.metric-chip {
+  display: inline-flex;
+  align-items: center;
+  padding: 5px 10px;
+  border-radius: 999px;
+  background: var(--primary-light);
+  border: 1px solid var(--badge-border);
+  color: var(--text);
+  font-size: 12px;
+}
+
+.tunable-table-wrap {
+  margin-top: 12px;
+  overflow: auto;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--surface);
+}
+
+.tunable-table {
+  width: 100%;
+  border-collapse: collapse;
+  min-width: 760px;
+}
+
+.tunable-table th,
+.tunable-table td {
+  border-bottom: 1px solid var(--line);
+  padding: 10px 12px;
+  text-align: left;
+  vertical-align: top;
+  font-size: 13px;
+  color: var(--text);
+}
+
+.tunable-table th {
+  background: var(--surface-subtle);
+  font-weight: 700;
+}
+
+.tunable-table tr:last-child td {
+  border-bottom: none;
+}
+
+.metrics-guide-actions {
+  margin-top: 8px;
+}
+
 html[data-theme="dark"] .page-topbar {
   background: linear-gradient(128deg, #17386f 0%, #224d97 58%, #1c6486 100%);
 }
@@ -739,6 +851,10 @@ html[data-theme="dark"] .page-topbar {
 
   .audit-filter-grid {
     grid-template-columns: repeat(2, minmax(140px, 1fr));
+  }
+
+  .metrics-guide-grid {
+    grid-template-columns: 1fr;
   }
 }
 

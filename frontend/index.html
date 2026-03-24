@@ -43,6 +43,96 @@
       </article>
     </section>
 
+    <section class="card metrics-guide" aria-labelledby="metrics-guide-title">
+      <div class="metrics-guide-head">
+        <h2 id="metrics-guide-title">调优指标与可调参数地图</h2>
+        <p class="landing-note">用于快速理解 LLM 在调优链路中“看到了什么”和“能改什么”。</p>
+      </div>
+
+      <div class="metrics-guide-grid">
+        <article class="metrics-card">
+          <h3>LLM 可见核心指标（高频）</h3>
+          <ul class="metrics-list">
+            <li><span class="metric-name">avg_rms_db</span><span class="metric-desc">平均响度（RMS, dB）</span></li>
+            <li><span class="metric-name">peak_db</span><span class="metric-desc">峰值电平（dB）</span></li>
+            <li><span class="metric-name">dynamic_span_db</span><span class="metric-desc">动态跨度（peak-rms）</span></li>
+            <li><span class="metric-name">bands</span><span class="metric-desc">分频段能量（30-150 / 150-500 / 500-5000Hz）</span></li>
+            <li><span class="metric-name">history/profile</span><span class="metric-desc">历史动作与当前参数状态</span></li>
+            <li><span class="metric-name">eq_target</span><span class="metric-desc">风格目标 EQ 参考</span></li>
+          </ul>
+        </article>
+
+        <article class="metrics-card">
+          <h3>扩展指标（按需接入）</h3>
+          <div class="chip-wrap">
+            <span class="metric-chip">snr_db</span>
+            <span class="metric-chip">thd_percent</span>
+            <span class="metric-chip">noise_floor_dbfs</span>
+            <span class="metric-chip">hum_components_db</span>
+            <span class="metric-chip">stereo_consistency</span>
+            <span class="metric-chip">spectral_centroid_hz</span>
+            <span class="metric-chip">spectral_rolloff_hz</span>
+            <span class="metric-chip">spectral_flatness</span>
+            <span class="metric-chip">spectral_flux</span>
+            <span class="metric-chip">crest_factor_db</span>
+            <span class="metric-chip">silence_ratio</span>
+            <span class="metric-chip">clipping_events</span>
+            <span class="metric-chip">yin_f0 / f0_stats</span>
+            <span class="metric-chip">pitch_change_rate</span>
+          </div>
+        </article>
+      </div>
+
+      <div class="tunable-table-wrap" role="region" aria-label="可调参数总览">
+        <table class="tunable-table">
+          <thead>
+            <tr>
+              <th>工具</th>
+              <th>参数</th>
+              <th>范围</th>
+              <th>作用</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td><code>adjust_gain</code></td>
+              <td><code>gain_db</code></td>
+              <td>-30 ~ 20</td>
+              <td>整体响度微调</td>
+            </tr>
+            <tr>
+              <td><code>set_compressor</code></td>
+              <td><code>compressor_ratio</code>, <code>compressor_threshold_db</code></td>
+              <td>ratio: 1 ~ 8；threshold: -40 ~ -4</td>
+              <td>动态压缩强度与触发阈值</td>
+            </tr>
+            <tr>
+              <td><code>apply_eq</code></td>
+              <td><code>eq_low_db</code>, <code>eq_presence_db</code></td>
+              <td>-6 ~ 6</td>
+              <td>低频厚度与中高频存在感</td>
+            </tr>
+            <tr>
+              <td><code>adjust_all</code></td>
+              <td>以上参数组合</td>
+              <td>同各自范围</td>
+              <td>综合调优</td>
+            </tr>
+            <tr>
+              <td><code>finish</code></td>
+              <td><code>reason</code></td>
+              <td>文本</td>
+              <td>主动结束当前迭代</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+
+      <div class="landing-actions metrics-guide-actions">
+        <span class="landing-mini">说明：高层参数最终会进入 profile，再由 profile_optimizer / DSP 链路执行并做安全钳制。</span>
+      </div>
+    </section>
+
     <footer class="card">
       <p class="landing-note">
         可直接访问 <code>/static/developer.html</code>、<code>/static/user.html</code> 或 <code>/logs</code>。
