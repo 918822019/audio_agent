@@ -55,6 +55,7 @@ def run_agent_tuning_core(
 
     # 主迭代：每一步都会完成“评估 -> 判断是否停止 -> 生成并应用下一步决策”
     for step in range(1, runtime.steps + 1):
+        # 记录单步开始时间，用于后续统计 step_elapsed_ms
         step_started_at = time.perf_counter()
 
         # 1) 按当前 profile 处理音频并计算特征/评分，同时写入历史追踪
@@ -71,6 +72,7 @@ def run_agent_tuning_core(
             extract_features_fn=extract_features_fn,
             evaluate_step_fn=evaluate_step_fn,
         )
+        # 将本步结果回填到运行态，供后续阶段直接使用
         runtime.applied = step_state["applied"]
         features = step_state["features"]
         evaluation = step_state["evaluation"]
@@ -91,6 +93,7 @@ def run_agent_tuning_core(
             domain_events=runtime.domain_events,
         )
         if maybe_stop is not None:
+            # 命中早停，记录停止原因并退出主循环
             runtime.stop_reason = maybe_stop
             break
 
@@ -130,6 +133,7 @@ def run_agent_tuning_core(
         )
         runtime.profile = commit_result["profile"]
         if commit_result["stopped"]:
+            # 提交阶段决定停止（如 finish、收敛、触顶）
             runtime.stop_reason = commit_result["stop_reason"]
             break
 
