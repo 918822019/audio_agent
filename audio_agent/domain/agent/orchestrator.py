@@ -8,9 +8,9 @@ import numpy as np
 from .stages import (
     finalize_run,
     init_runtime,
-    stage_apply_decision,
-    stage_decide_next_profile,
+    stage_commit_or_stop,
     stage_evaluate_and_track,
+    stage_select_strategy_and_candidate,
     stage_try_early_stop,
 )
 
@@ -95,7 +95,7 @@ def run_agent_tuning_core(
             break
 
         # 3) 决定下一步 profile 来源（数值策略或 LLM 策略）
-        selection = stage_decide_next_profile(
+        decision_candidate = stage_select_strategy_and_candidate(
             style_id=style_id,
             target_center=target_center,
             request_api_key=request_api_key,
@@ -111,7 +111,7 @@ def run_agent_tuning_core(
         )
 
         # 4) 应用决策，更新 profile，并在必要时触发停止
-        applied_decision = stage_apply_decision(
+        commit_result = stage_commit_or_stop(
             step=step,
             llm_enabled=runtime.llm_enabled,
             target_center=target_center,
@@ -126,11 +126,11 @@ def run_agent_tuning_core(
             domain_events=runtime.domain_events,
             counters=runtime.counters,
             numeric_step_fn=numeric_step_fn,
-            selection=selection,
+            decision_candidate=decision_candidate,
         )
-        runtime.profile = applied_decision["profile"]
-        if applied_decision["stopped"]:
-            runtime.stop_reason = applied_decision["stop_reason"]
+        runtime.profile = commit_result["profile"]
+        if commit_result["stopped"]:
+            runtime.stop_reason = commit_result["stop_reason"]
             break
 
     # 返回汇总结果（最佳记录、最终特征、停止原因、行为轨迹等）

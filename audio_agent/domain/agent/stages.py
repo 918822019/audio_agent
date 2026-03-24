@@ -423,9 +423,9 @@ def stage_try_early_stop(
     if early_stop is None:
         return None
 
-    action_name, reason, step_thought = early_stop
-    thought = ensure_thought(
-        step_thought,
+    action_name, reason, step_reasoning = early_stop
+    reasoning_text = ensure_thought(
+        step_reasoning,
         llm_used=False,
         llm_tool_name="numeric",
     )
@@ -437,7 +437,7 @@ def stage_try_early_stop(
         action_name=action_name,
         reason=reason,
         combined_score=combined_score,
-        thought=thought,
+        thought=reasoning_text,
         step_started_at=step_started_at,
         step_min_ms=step_min_ms,
         event_sink=domain_events,
@@ -473,7 +473,7 @@ def _select_next_profile(
             )
             return {
                 "next_profile": llm_result["next_profile"],
-                "step_thought": llm_result.get("thought", ""),
+                "step_reasoning": llm_result.get("thought", ""),
                 "step_llm_used": bool(llm_result.get("llm_used", False)),
                 "llm_tool_name": llm_result.get("tool_name", "adjust_all"),
                 "llm_tool_args": llm_result.get("tool_args", {}),
@@ -491,7 +491,7 @@ def _select_next_profile(
                     target_center,
                     history,
                 ),
-                "step_thought": (
+                "step_reasoning": (
                     "LLM 调用异常，已回退数值公式调参："
                     f"error_db={evaluation.get('error_db')}"
                 ),
@@ -511,17 +511,17 @@ def _select_next_profile(
         history,
     )
     if llm_enabled and llm_cooldown_left > 0:
-        step_thought = (
+        step_reasoning = (
             "LLM 冷却中，数值公式调参：" f"error_db={evaluation.get('error_db')}"
         )
         cooldown_consumed = True
     else:
-        step_thought = f"数值公式调参：error_db={evaluation.get('error_db')}"
+        step_reasoning = f"数值公式调参：error_db={evaluation.get('error_db')}"
         cooldown_consumed = False
 
     return {
         "next_profile": next_profile,
-        "step_thought": step_thought,
+        "step_reasoning": step_reasoning,
         "step_llm_used": False,
         "llm_tool_name": "numeric",
         "llm_tool_args": {},
@@ -531,7 +531,7 @@ def _select_next_profile(
     }
 
 
-def stage_decide_next_profile(
+def stage_select_strategy_and_candidate(
     *,
     style_id: str,
     target_center: float,
@@ -548,7 +548,7 @@ def stage_decide_next_profile(
 ) -> dict[str, Any]:
     """阶段三：执行策略选择，并维护 LLM 失效计数与冷却窗口。"""
 
-    selection = _select_next_profile(
+    decision_candidate = _select_next_profile(
         llm_enabled=llm_enabled,
         llm_cooldown_left=counters.llm_cooldown_left,
         profile=profile,
@@ -562,36 +562,36 @@ def stage_decide_next_profile(
         llm_step_fn=llm_step_fn,
     )
 
-    if selection["used_exception_fallback"]:
+    if decision_candidate["used_exception_fallback"]:
         # 异常回退视为一次 LLM 失败，累积到阈值后进入冷却
         counters.llm_invalid_count += 1
         if counters.llm_invalid_count >= 2:
             counters.llm_cooldown_left = 2
 
-    if selection["cooldown_consumed"]:
+    if decision_candidate["cooldown_consumed"]:
         counters.llm_cooldown_left -= 1
 
-    step_thought = ensure_thought(
-        selection["step_thought"],
-        llm_used=selection["step_llm_used"],
-        llm_tool_name=selection["llm_tool_name"],
+    step_reasoning = ensure_thought(
+        decision_candidate["step_reasoning"],
+        llm_used=decision_candidate["step_llm_used"],
+        llm_tool_name=decision_candidate["llm_tool_name"],
     )
-    history[-1]["thought"] = step_thought
-    history[-1]["llm_used"] = selection["step_llm_used"]
-    selection["step_thought"] = step_thought
+    history[-1]["thought"] = step_reasoning
+    history[-1]["llm_used"] = decision_candidate["step_llm_used"]
+    decision_candidate["step_reasoning"] = step_reasoning
 
-    llm_error_code = selection["llm_error_code"]
+    llm_error_code = decision_candidate["llm_error_code"]
     if llm_error_code in llm_invalid_error_codes:
         counters.llm_invalid_count += 1
         if counters.llm_invalid_count >= 2:
             counters.llm_cooldown_left = 2
-    elif selection["step_llm_used"]:
+    elif decision_candidate["step_llm_used"]:
         counters.llm_invalid_count = 0
 
-    return selection
+    return decision_candidate
 
 
-def stage_apply_decision(
+def stage_commit_or_stop(
     *,
     step: int,
     llm_enabled: bool,
@@ -607,16 +607,16 @@ def stage_apply_decision(
     domain_events: list[dict[str, Any]],
     counters: CounterState,
     numeric_step_fn: Callable[..., dict[str, float]],
-    selection: dict[str, Any],
+    decision_candidate: dict[str, Any],
 ) -> dict[str, Any]:
     """阶段四：应用本步决策，产出新 profile 或触发停止。"""
 
-    step_thought = selection["step_thought"]
-    step_llm_used = selection["step_llm_used"]
-    llm_tool_name = selection["llm_tool_name"]
-    llm_tool_args = selection["llm_tool_args"]
-    llm_error_code = selection["llm_error_code"]
-    next_profile = selection["next_profile"]
+    step_reasoning = decision_candidate["step_reasoning"]
+    step_llm_used = decision_candidate["step_llm_used"]
+    llm_tool_name = decision_candidate["llm_tool_name"]
+    llm_tool_args = decision_candidate["llm_tool_args"]
+    llm_error_code = decision_candidate["llm_error_code"]
+    next_profile = decision_candidate["next_profile"]
 
     if llm_enabled and llm_tool_name == "finish":
         # LLM 主动宣布完成，直接停机并记录 finish 动作
@@ -627,7 +627,7 @@ def stage_apply_decision(
             action_name="stop_llm_finish",
             reason="llm_finish",
             combined_score=combined_score,
-            thought=step_thought,
+            thought=step_reasoning,
             step_started_at=step_started_at,
             step_min_ms=step_min_ms,
             event_sink=domain_events,
@@ -638,7 +638,7 @@ def stage_apply_decision(
             extra_action_fields={
                 "tool": llm_tool_name,
                 "reason": str(llm_tool_args.get("reason", "LLM 主动判断达标")),
-                "thought": step_thought,
+                "thought": step_reasoning,
                 "llm_used": step_llm_used,
                 "error_code": llm_error_code,
             },
@@ -711,7 +711,7 @@ def stage_apply_decision(
             action_name=action_name,
             reason=stop_reason,
             combined_score=combined_score,
-            thought=step_thought,
+            thought=step_reasoning,
             step_started_at=step_started_at,
             step_min_ms=step_min_ms,
             event_sink=domain_events,
@@ -720,7 +720,7 @@ def stage_apply_decision(
             error_code=llm_error_code,
             include_error_code=True,
             extra_action_fields={
-                "thought": step_thought,
+                "thought": step_reasoning,
                 "llm_used": step_llm_used,
                 "error_code": llm_error_code,
             },
@@ -741,7 +741,7 @@ def stage_apply_decision(
             "from": dict(profile),
             "to": dict(next_profile),
             "error_db": evaluation.get("error_db"),
-            "thought": step_thought,
+            "thought": step_reasoning,
             "llm_used": step_llm_used,
             "error_code": llm_error_code,
             "combined_score": round(float(combined_score), 4),
@@ -752,7 +752,7 @@ def stage_apply_decision(
         history=history,
         step_started_at=step_started_at,
         step_min_ms=step_min_ms,
-        thought=step_thought,
+        thought=step_reasoning,
         event_sink=domain_events,
         step=step,
         action=action_name,
