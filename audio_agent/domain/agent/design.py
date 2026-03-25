@@ -18,6 +18,20 @@ EmitEventFn = Callable[..., None]
 
 
 @dataclass(frozen=True)
+class UserIntent:
+    """用户对目标声音的结构化偏好。"""
+
+    warmth: float | None = None
+    clarity: float | None = None
+    brightness: float | None = None
+    vocal_presence: float | None = None
+    dynamic_naturalness: float | None = None
+    loudness_preference: float | None = None
+    sibilance_tolerance: float | None = None
+    notes: str | None = None
+
+
+@dataclass(frozen=True)
 class AgentRunRequest:
     """一次调参运行请求的数据载体。"""
 
@@ -33,6 +47,7 @@ class AgentRunRequest:
     trace_id: str
     filename: str
     initial_profile: dict[str, float] | None = None
+    user_intent: UserIntent | None = None
 
 
 @dataclass(frozen=True)
