@@ -38,7 +38,6 @@ def _collect_upload_tune_step_event(
 ) -> None:
     """收集单步上报事件并写入事件池。"""
 
-    # 组装对外 step 事件，保持字段稳定，便于日志/埋点消费
     payload: dict[str, Any] = {
         "step": step,
         "action": action,
@@ -73,7 +72,6 @@ def _finalize_step_and_collect_event(
 ) -> float:
     """补全当前 step 的耗时与 thought，并上报 step 事件。"""
 
-    # 统一在这里收口 step 末尾写入：耗时、思考文本、llm_used 与事件
     step_elapsed_ms = compute_step_elapsed_ms(step_started_at, step_min_ms)
     history[-1]["step_elapsed_ms"] = step_elapsed_ms
     history[-1]["thought"] = thought
@@ -117,7 +115,6 @@ def _stop_iteration(
 ) -> str:
     """统一封装“停止本轮迭代”动作并返回停止原因。"""
 
-    # 统一记录 stop 类 action，避免不同分支字段不一致
     action_item: dict[str, Any] = {
         "step": step,
         "action": action_name,
@@ -153,7 +150,6 @@ def _early_stop_decision(
 ) -> tuple[str, str, str] | None:
     """根据拟合质量与改进趋势给出早停决策。"""
 
-    # 达标后若波动已很小，优先给出“稳定达标早停”
     if evaluation.get("fit") == "good":
         if good_small_fluct_count >= 1:
             return (
@@ -167,7 +163,6 @@ def _early_stop_decision(
             "当前拟合已达标，停止迭代。",
         )
 
-    # 未达标但连续多轮无提升，触发“无改进早停”
     if no_improve_count >= 3:
         return (
             "stop_early_no_improve",
@@ -194,11 +189,9 @@ def init_runtime(
 ) -> RuntimeState:
     """初始化运行态（参数裁剪、初始评估、计数器与事件）。"""
 
-    # 限制步数与最小时长，避免异常输入导致策略失控
     steps = max(1, min(12, int(max_steps)))
     step_min_ms = max(0, min(2000, int(min_step_ms)))
 
-    # 初始 profile：优先使用请求传入值，否则回退默认模板
     if isinstance(initial_profile, dict) and initial_profile:
         profile = dict(initial_profile)
     else:
@@ -207,16 +200,13 @@ def init_runtime(
     actions: list[dict[str, Any]] = []
     domain_events: list[dict[str, Any]] = []
 
-    # 先用原始音频做一次基线评估，初始化 final_* 字段
     applied = np.asarray(audio_data, dtype=np.float64)
     final_features = extract_features_fn(applied, samplerate)
     final_evaluation = evaluate_step_fn(final_features, target_center)
     started_at = time.perf_counter()
 
-    # 仅当显式开启且 key 非空时启用 LLM
     llm_enabled = bool(use_llm and str(request_api_key or "").strip())
 
-    # best 初值设置为 +inf，便于首步一定能“改善”
     best = BestState(
         score=float("inf"),
         step=0,
@@ -228,14 +218,12 @@ def init_runtime(
 
     counters = CounterState()
 
-    # 这类错误码会计入“LLM 无效输出”统计并触发冷却逻辑
     llm_invalid_error_codes = {
         "llm_invalid_tool_name",
         "llm_invalid_tool_args",
         "llm_parse_failed",
     }
 
-    # 发出启动事件
     domain_events.append(
         {
             "event_type": "upload_tune_started",
@@ -308,7 +296,6 @@ def _update_best_and_counters(
     improve_ratio = relative_improve(prev_best, combined_score)
 
     if improved:
-        # 出现更优分数：刷新 best 快照，并重置“无改进计数”
         best.score = combined_score
         best.step = step
         best.profile = dict(profile)
@@ -319,7 +306,6 @@ def _update_best_and_counters(
     else:
         counters.no_improve_count += 1
 
-    # “good 且改进极小”累积用于稳定达标早停
     if evaluation.get("fit") == "good":
         if abs(improve_ratio) < 0.01:
             counters.good_small_fluct_count += 1
@@ -343,7 +329,6 @@ def _append_history(
 ) -> None:
     """向历史记录追加当前 step 的结构化快照。"""
 
-    # history 是每步事实快照：用于回放诊断，不直接承载业务事件语义
     history.append(
         {
             "step": step,
@@ -357,6 +342,7 @@ def _append_history(
             "best_score_so_far": round(float(best_score), 4),
             "best_step_so_far": int(best_step),
             "user_prompt": (str(user_prompt).strip() if user_prompt else ""),
+            "decision_summary": "",
         }
     )
 
@@ -448,6 +434,10 @@ def stage_try_early_stop(
         llm_tool_name="numeric",
     )
 
+    history[-1]["decision_summary"] = (
+        f"early_stop action={action_name} reason={reason} fit={evaluation.get('fit')}"
+    )
+
     return _stop_iteration(
         actions=actions,
         history=history,
@@ -480,7 +470,6 @@ def _select_next_profile(
 ) -> dict[str, Any]:
     """选择下一步 profile（优先 LLM，必要时回退数值策略）。"""
 
-    # 优先走 LLM（若已启用且不在冷却）
     if llm_enabled and llm_cooldown_left <= 0:
         try:
             llm_result = llm_step_fn(
@@ -490,7 +479,7 @@ def _select_next_profile(
                 style_id=style_id,
                 history=history,
                 api_key_override=request_api_key,
-                user_prompt=user_prompt,
+                prompt_text=user_prompt,
             )
             return {
                 "next_profile": llm_result["next_profile"],
@@ -501,9 +490,9 @@ def _select_next_profile(
                 "llm_error_code": llm_result.get("error_code"),
                 "used_exception_fallback": False,
                 "cooldown_consumed": False,
+                "decision_source": "llm",
             }
         except Exception:
-            # LLM 异常时立即回退到数值策略，保证流程可持续推进
             return {
                 "next_profile": call_numeric_step_compat(
                     numeric_step_fn,
@@ -522,9 +511,9 @@ def _select_next_profile(
                 "llm_error_code": "llm_step_exception",
                 "used_exception_fallback": True,
                 "cooldown_consumed": False,
+                "decision_source": "fallback",
             }
 
-    # 未启用 LLM 或冷却中：走数值策略
     next_profile = call_numeric_step_compat(
         numeric_step_fn,
         profile,
@@ -537,9 +526,11 @@ def _select_next_profile(
             "LLM 冷却中，数值公式调参：" f"error_db={evaluation.get('error_db')}"
         )
         cooldown_consumed = True
+        source = "fallback"
     else:
         step_reasoning = f"数值公式调参：error_db={evaluation.get('error_db')}"
         cooldown_consumed = False
+        source = "numeric"
 
     return {
         "next_profile": next_profile,
@@ -550,6 +541,7 @@ def _select_next_profile(
         "llm_error_code": None,
         "used_exception_fallback": False,
         "cooldown_consumed": cooldown_consumed,
+        "decision_source": source,
     }
 
 
@@ -587,16 +579,13 @@ def stage_select_strategy_and_candidate(
     )
 
     if decision_candidate["used_exception_fallback"]:
-        # 异常回退视为一次 LLM 失败，累积到阈值后进入冷却
         counters.llm_invalid_count += 1
         if counters.llm_invalid_count >= 2:
             counters.llm_cooldown_left = 2
 
     if decision_candidate["cooldown_consumed"]:
-        # 每消费一轮冷却，计数递减
         counters.llm_cooldown_left -= 1
 
-    # 统一补齐 thought，确保 history 中可读
     step_reasoning = ensure_thought(
         decision_candidate["step_reasoning"],
         llm_used=decision_candidate["step_llm_used"],
@@ -606,15 +595,20 @@ def stage_select_strategy_and_candidate(
     history[-1]["llm_used"] = decision_candidate["step_llm_used"]
     decision_candidate["step_reasoning"] = step_reasoning
 
-    # 根据 error_code 维护 LLM 健康度计数
     llm_error_code = decision_candidate["llm_error_code"]
     if llm_error_code in llm_invalid_error_codes:
         counters.llm_invalid_count += 1
         if counters.llm_invalid_count >= 2:
             counters.llm_cooldown_left = 2
     elif decision_candidate["step_llm_used"]:
-        # 仅在成功使用 LLM 时重置 invalid 计数
         counters.llm_invalid_count = 0
+
+    history[-1]["decision_summary"] = (
+        f"source={decision_candidate.get('decision_source')} "
+        f"tool={decision_candidate.get('llm_tool_name')} "
+        f"llm_used={decision_candidate.get('step_llm_used')} "
+        f"error_code={decision_candidate.get('llm_error_code')}"
+    )
 
     return decision_candidate
 
@@ -645,9 +639,9 @@ def stage_commit_or_stop(
     llm_tool_args = decision_candidate["llm_tool_args"]
     llm_error_code = decision_candidate["llm_error_code"]
     next_profile = decision_candidate["next_profile"]
+    decision_source = decision_candidate.get("decision_source", "numeric")
 
     if llm_enabled and llm_tool_name == "finish":
-        # LLM 主动宣布完成，直接停机并记录 finish 动作
         stop_reason = _stop_iteration(
             actions=actions,
             history=history,
@@ -669,6 +663,7 @@ def stage_commit_or_stop(
                 "thought": step_reasoning,
                 "llm_used": step_llm_used,
                 "error_code": llm_error_code,
+                "decision_source": "llm",
             },
         )
         return {
@@ -680,7 +675,6 @@ def stage_commit_or_stop(
     changed = profile_changed_significantly(profile, next_profile)
     if not changed:
         if step == 1:
-            # 首步无变化时，强制尝试数值策略，避免“起步即收敛”假象
             forced_numeric = call_numeric_step_compat(
                 numeric_step_fn,
                 profile,
@@ -698,11 +692,12 @@ def stage_commit_or_stop(
                         "from": dict(profile),
                         "to": dict(forced_numeric),
                         "error_db": evaluation.get("error_db"),
-                        "thought": ("首步LLM未产生有效改动，回退数值策略继续迭代。"),
+                        "thought": "首步LLM未产生有效改动，回退数值策略继续迭代。",
                         "llm_used": False,
                         "error_code": llm_error_code,
                         "combined_score": round(float(combined_score), 4),
                         "user_prompt": history[-1].get("user_prompt", ""),
+                        "decision_source": "fallback",
                     }
                 )
                 _finalize_step_and_collect_event(
@@ -725,12 +720,10 @@ def stage_commit_or_stop(
                     "stopped": False,
                 }
 
-            # 首步强制数值后仍无变化：继续走下方统一“无变化停止”逻辑
         action_name = "stop_no_profile_change"
         stop_reason = "profile_converged"
         error_db = evaluation.get("error_db")
         if isinstance(error_db, (int, float)) and abs(float(error_db)) > 2.0:
-            # 偏差仍较大时，将“无变化”解释为已触达参数边界
             action_name = "stop_profile_limit_reached"
             stop_reason = "profile_limit_reached"
 
@@ -754,6 +747,7 @@ def stage_commit_or_stop(
                 "llm_used": step_llm_used,
                 "error_code": llm_error_code,
                 "user_prompt": history[-1].get("user_prompt", ""),
+                "decision_source": decision_source,
             },
         )
         return {
@@ -762,7 +756,6 @@ def stage_commit_or_stop(
             "stopped": True,
         }
 
-    # 有显著变化：落地 update action，并继续下一轮
     action_name = llm_tool_name if llm_enabled and step_llm_used else "numeric_update"
     actions.append(
         {
@@ -778,6 +771,7 @@ def stage_commit_or_stop(
             "error_code": llm_error_code,
             "combined_score": round(float(combined_score), 4),
             "user_prompt": history[-1].get("user_prompt", ""),
+            "decision_source": decision_source,
         }
     )
 
@@ -808,7 +802,6 @@ def finalize_run(runtime: RuntimeState) -> dict[str, Any]:
     """收尾阶段：必要时回滚到最佳步并输出最终结果。"""
 
     if runtime.best.step > 0 and runtime.best.step != len(runtime.history):
-        # 若最后一步不是最佳步，回滚到历史最佳快照
         runtime.actions.append(
             {
                 "step": len(runtime.history),
@@ -855,7 +848,6 @@ def finalize_run(runtime: RuntimeState) -> dict[str, Any]:
         }
     )
 
-    # 统一返回最终调参结果 + 调试信息 + 事件轨迹
     return {
         "applied_audio": runtime.applied,
         "profile": runtime.profile,
@@ -875,6 +867,10 @@ def finalize_run(runtime: RuntimeState) -> dict[str, Any]:
             "llm_invalid_count": int(runtime.counters.llm_invalid_count),
             "forced_numeric_count": int(runtime.counters.forced_numeric_count),
             "llm_cooldown_left": int(max(0, runtime.counters.llm_cooldown_left)),
+            "llm_debug": {
+                "enabled": bool(runtime.llm_enabled),
+                "invalid_error_codes": sorted(list(runtime.llm_invalid_error_codes)),
+            },
         },
         "domain_events": runtime.domain_events,
     }
