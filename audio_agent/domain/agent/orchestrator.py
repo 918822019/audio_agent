@@ -5,14 +5,7 @@ from typing import Any, Callable
 
 import numpy as np
 
-from .stages import (
-    finalize_run,
-    init_runtime,
-    stage_commit_or_stop,
-    stage_evaluate_and_track,
-    stage_select_strategy_and_candidate,
-    stage_try_early_stop,
-)
+from . import stages
 
 
 def run_agent_tuning_core(
@@ -37,7 +30,7 @@ def run_agent_tuning_core(
     """执行音频 Agent 调参主循环。"""
 
     # 初始化运行态：裁剪步数、建立初始 profile、做基线评估并准备计数器
-    runtime = init_runtime(
+    runtime = stages.init_runtime(
         audio_data=audio_data,
         samplerate=samplerate,
         target_center=target_center,
@@ -56,7 +49,7 @@ def run_agent_tuning_core(
         step_started_at = time.perf_counter()
 
         # 1) 评估当前 profile，并把事实快照写入 history
-        step_state = stage_evaluate_and_track(
+        step_state = stages.stage_evaluate_and_track(
             step=step,
             audio_data=audio_data,
             samplerate=samplerate,
@@ -78,7 +71,7 @@ def run_agent_tuning_core(
         runtime.final_evaluation = evaluation
 
         # 2) 早停判断：达标/稳定或连续无改进时直接结束
-        maybe_stop = stage_try_early_stop(
+        maybe_stop = stages.stage_try_early_stop(
             step=step,
             combined_score=combined_score,
             evaluation=evaluation,
@@ -94,7 +87,7 @@ def run_agent_tuning_core(
             break
 
         # 3) 选择下一步策略：LLM 优先，失败或冷却时回退 numeric
-        decision_candidate = stage_select_strategy_and_candidate(
+        decision_candidate = stages.stage_select_strategy_and_candidate(
             style_id=style_id,
             target_center=target_center,
             request_api_key=request_api_key,
@@ -111,7 +104,7 @@ def run_agent_tuning_core(
         )
 
         # 4) 提交决策：更新 profile，或在 finish/收敛/触顶时停止
-        commit_result = stage_commit_or_stop(
+        commit_result = stages.stage_commit_or_stop(
             step=step,
             llm_enabled=runtime.llm_enabled,
             target_center=target_center,
@@ -134,4 +127,4 @@ def run_agent_tuning_core(
             break
 
     # 汇总输出：含最终结果、调试轨迹与事件
-    return finalize_run(runtime)
+    return stages.finalize_run(runtime)
