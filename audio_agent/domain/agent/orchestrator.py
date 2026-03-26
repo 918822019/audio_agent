@@ -5,7 +5,7 @@ from typing import Any, Callable
 
 import numpy as np
 
-from . import stages
+from .stage import stages
 
 
 def run_agent_tuning_core(
