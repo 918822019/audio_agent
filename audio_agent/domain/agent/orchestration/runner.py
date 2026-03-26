@@ -1,10 +1,18 @@
 from __future__ import annotations
 
 import time
-from typing import Any, Callable
+from typing import Any
 
 import numpy as np
 
+from ..design import (
+    ApplyProfileFn,
+    DefaultProfileFn,
+    EvaluateStepFn,
+    ExtractFeaturesFn,
+    LlmStepFn,
+    NumericStepFn,
+)
 from ..stage import stages
 from .step_context import apply_step_state_to_runtime
 
@@ -20,12 +28,12 @@ def run_agent_tuning_loop(
     use_llm: bool,
     request_api_key: str,
     initial_profile: dict[str, float] | None,
-    apply_profile_fn: Callable[[np.ndarray, dict[str, float]], np.ndarray],
-    extract_features_fn: Callable[[np.ndarray, int], dict[str, Any]],
-    evaluate_step_fn: Callable[[dict[str, Any], float], dict[str, Any]],
-    numeric_step_fn: Callable[..., dict[str, float]],
-    llm_step_fn: Callable[..., dict[str, Any]],
-    default_profile_fn: Callable[[], dict[str, float]],
+    apply_profile_fn: ApplyProfileFn,
+    extract_features_fn: ExtractFeaturesFn,
+    evaluate_step_fn: EvaluateStepFn,
+    numeric_step_fn: NumericStepFn,
+    llm_step_fn: LlmStepFn,
+    default_profile_fn: DefaultProfileFn,
     user_prompt: str | None = None,
 ) -> dict[str, Any]:
     runtime = stages.init_runtime(
@@ -45,25 +53,24 @@ def run_agent_tuning_loop(
     for step in range(1, runtime.steps + 1):
         step_started_at = time.perf_counter()
 
-        step_state = stages.stage_evaluate_and_track(
-            step=step,
-            audio_data=audio_data,
-            samplerate=samplerate,
-            target_center=target_center,
-            profile=runtime.profile,
-            history=runtime.history,
-            best=runtime.best,
-            counters=runtime.counters,
-            apply_profile_fn=apply_profile_fn,
-            extract_features_fn=extract_features_fn,
-            evaluate_step_fn=evaluate_step_fn,
-            user_prompt=user_prompt,
-        )
         step_ctx = apply_step_state_to_runtime(
             runtime=runtime,
             step=step,
             step_started_at=step_started_at,
-            step_state=step_state,
+            step_state=stages.stage_evaluate_and_track(
+                step=step,
+                audio_data=audio_data,
+                samplerate=samplerate,
+                target_center=target_center,
+                profile=runtime.profile,
+                history=runtime.history,
+                best=runtime.best,
+                counters=runtime.counters,
+                apply_profile_fn=apply_profile_fn,
+                extract_features_fn=extract_features_fn,
+                evaluate_step_fn=evaluate_step_fn,
+                user_prompt=user_prompt,
+            ),
         )
 
         maybe_stop = stages.stage_try_early_stop(
