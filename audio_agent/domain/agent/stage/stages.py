@@ -1,4 +1,4 @@
-"""Agent stages 分层门面导出（精简版）。"""
+"""Agent stages 分层门面导出。"""
 
 from .stages_commit import stage_commit_or_stop
 from .stages_early_stop import stage_try_early_stop

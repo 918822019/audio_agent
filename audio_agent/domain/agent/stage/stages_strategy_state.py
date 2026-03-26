@@ -36,17 +36,17 @@ def apply_strategy_history_debug(
     history: list[dict[str, object]],
     decision_candidate: dict[str, object],
 ) -> None:
-    """将策略阶段的关键信息写回 history，降低调试心智负担。"""
+    """将策略阶段关键信息写回 history。"""
 
     step_reasoning = ensure_thought(
         decision_candidate.get("step_reasoning", ""),
         llm_used=bool(decision_candidate.get("step_llm_used", False)),
         llm_tool_name=str(decision_candidate.get("llm_tool_name", "numeric")),
     )
-    history[-1]["thought"] = step_reasoning
-    history[-1]["llm_used"] = bool(decision_candidate.get("step_llm_used", False))
     decision_candidate["step_reasoning"] = step_reasoning
 
+    history[-1]["thought"] = step_reasoning
+    history[-1]["llm_used"] = bool(decision_candidate.get("step_llm_used", False))
     history[-1]["decision_summary"] = (
         f"source={decision_candidate.get('decision_source')} "
         f"tool={decision_candidate.get('llm_tool_name')} "

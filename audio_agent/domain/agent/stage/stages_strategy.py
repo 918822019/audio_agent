@@ -1,16 +1,15 @@
-"""Agent 调参阶段：策略选择与状态更新。"""
+"""Agent 调参阶段：策略选择。"""
 
 from __future__ import annotations
 
 from typing import Any, Callable
 
-from ..helpers import ensure_thought
-from ..types import CounterState
 from .stages_strategy_select import select_next_profile
 from .stages_strategy_state import (
     apply_strategy_history_debug,
     update_strategy_counters,
 )
+from ..types import CounterState
 
 
 def stage_select_strategy_and_candidate(
@@ -51,16 +50,8 @@ def stage_select_strategy_and_candidate(
         decision_candidate=decision_candidate,
         llm_invalid_error_codes=llm_invalid_error_codes,
     )
-
     apply_strategy_history_debug(
         history=history,
         decision_candidate=decision_candidate,
     )
-
-    decision_candidate["step_reasoning"] = ensure_thought(
-        decision_candidate.get("step_reasoning", ""),
-        llm_used=bool(decision_candidate.get("step_llm_used", False)),
-        llm_tool_name=str(decision_candidate.get("llm_tool_name", "numeric")),
-    )
-
     return decision_candidate
