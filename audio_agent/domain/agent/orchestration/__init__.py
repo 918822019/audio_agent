@@ -1,5 +1,3 @@
-"""Agent 编排层实现导出。"""
+"""保留包结构以兼容既有导入路径。"""
 
-from .runner import run_agent_tuning_loop
-
-__all__ = ["run_agent_tuning_loop"]
+__all__: list[str] = []
