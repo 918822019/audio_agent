@@ -1,1 +1,1 @@
-"""预留文件：当前收尾逻辑由 stages_runtime.finalize_run 实现。"""
+"""已合并到 stages.py，保留文件以兼容历史导入。"""
