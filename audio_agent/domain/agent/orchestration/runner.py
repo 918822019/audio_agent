@@ -28,8 +28,6 @@ def run_agent_tuning_loop(
     default_profile_fn: Callable[[], dict[str, float]],
     user_prompt: str | None = None,
 ) -> dict[str, Any]:
-    """执行音频 Agent 调参主循环。"""
-
     runtime = stages.init_runtime(
         audio_data=audio_data,
         samplerate=samplerate,
