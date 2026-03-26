@@ -7,7 +7,7 @@ from typing import Any, Callable
 
 import numpy as np
 
-from .types import BestState, CounterState, RuntimeState
+from ..types import BestState, CounterState, RuntimeState
 
 
 def init_runtime(

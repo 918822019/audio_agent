@@ -2,8 +2,8 @@
 
 from __future__ import annotations
 
-from .helpers import ensure_thought
-from .types import CounterState
+from ..helpers import ensure_thought
+from ..types import CounterState
 
 
 def update_strategy_counters(

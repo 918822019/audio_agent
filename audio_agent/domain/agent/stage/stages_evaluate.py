@@ -6,8 +6,8 @@ from typing import Any, Callable
 
 import numpy as np
 
-from .helpers import compute_combined_score, relative_improve
-from .types import BestState, CounterState
+from ..helpers import compute_combined_score, relative_improve
+from ..types import BestState, CounterState
 
 
 def _evaluate_current_step(

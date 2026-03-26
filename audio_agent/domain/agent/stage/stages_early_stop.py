@@ -4,9 +4,9 @@ from __future__ import annotations
 
 from typing import Any
 
-from .helpers import ensure_thought
 from .stages_eventing import stop_iteration
-from .types import CounterState
+from ..helpers import ensure_thought
+from ..types import CounterState
 
 
 def _early_stop_decision(
@@ -69,9 +69,9 @@ def stage_try_early_stop(
         llm_tool_name="numeric",
     )
 
-    history[-1]["decision_summary"] = (
-        f"early_stop action={action_name} reason={reason} fit={evaluation.get('fit')}"
-    )
+    history[-1][
+        "decision_summary"
+    ] = f"early_stop action={action_name} reason={reason} fit={evaluation.get('fit')}"
 
     return stop_iteration(
         actions=actions,

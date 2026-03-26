@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Any, Callable
 
-from .helpers import call_numeric_step_compat
+from ..helpers import call_numeric_step_compat
 
 
 def select_next_profile(

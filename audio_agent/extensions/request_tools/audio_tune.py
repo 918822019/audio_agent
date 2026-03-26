@@ -4,7 +4,7 @@ import os
 from pathlib import Path
 
 # 配置参数
-URL = "http://127.0.0.1:8009/audio/tune"  # 请根据实际地址修改
+URL = "http://127.0.0.1:9000/audio/tune"  # 请根据实际地址修改
 ASSET_ROOT = Path(__file__).resolve().parents[1] / "assets" / "demo_audio"
 AUDIO_FILE_PATH = ASSET_ROOT / "1.wav"
 

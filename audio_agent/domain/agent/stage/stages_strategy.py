@@ -5,8 +5,11 @@ from __future__ import annotations
 from typing import Any, Callable
 
 from .stages_strategy_select import select_next_profile
-from .stages_strategy_state import apply_strategy_history_debug, update_strategy_counters
-from .types import CounterState
+from .stages_strategy_state import (
+    apply_strategy_history_debug,
+    update_strategy_counters,
+)
+from ..types import CounterState
 
 
 def stage_select_strategy_and_candidate(

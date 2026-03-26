@@ -9,3 +9,10 @@ docs_sphinx/_build/
 logs/*.log
 logs/*.log.*
 audio_agent/request/*.wav
+.env
+.env
+.env
+.env
+.env
+.env
+.env

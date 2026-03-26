@@ -5,7 +5,7 @@
 2) 领域编排门面：`stages`（用于域内/应用层按阶段编排，避免直接耦合具体 stage 文件）
 """
 
-from . import stages
 from .orchestrator import run_agent_tuning_core
+from .stage import stages as stages
 
 __all__ = ["run_agent_tuning_core", "stages"]
