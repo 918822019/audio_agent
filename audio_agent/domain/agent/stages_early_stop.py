@@ -5,7 +5,7 @@ from __future__ import annotations
 from typing import Any
 
 from .helpers import ensure_thought
-from .stages_commit import _stop_iteration
+from .stages_eventing import stop_iteration
 from .types import CounterState
 
 
@@ -73,7 +73,7 @@ def stage_try_early_stop(
         f"early_stop action={action_name} reason={reason} fit={evaluation.get('fit')}"
     )
 
-    return _stop_iteration(
+    return stop_iteration(
         actions=actions,
         history=history,
         step=step,
