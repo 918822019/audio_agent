@@ -18,6 +18,8 @@
 - `stage/stages_evaluate.py`
 - `stage/stages_early_stop.py`
 - `stage/stages_strategy.py`
+- `stage/stages_strategy_select.py`
+- `stage/stages_strategy_state.py`
 - `stage/stages_commit.py`
 - `stage/stages_eventing.py`
 
