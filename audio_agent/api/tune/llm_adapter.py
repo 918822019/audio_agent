@@ -714,10 +714,6 @@ def _build_llm_attempt_plan(
         base = re.sub(r"/responses/?$", "", base, flags=re.IGNORECASE).rstrip("/")
         return base
 
-    # 新顺序要求：
-    # 1) /v1/chat/completions
-    # 2) /v1/messages
-    # 3) /v1/responses
     base_candidates: list[str] = []
     for raw in [api_url, response_api_url]:
         u = str(raw or "").strip()
@@ -768,7 +764,6 @@ def _build_llm_step_user_content(
     }
     feedback_text = str(prompt_feedback or "").strip()
 
-    # EQ 调参指引
     eq_guidance = ""
     if eq_target and isinstance(eq_target, dict):
         eq_low_t = eq_target.get("eq_low_db", 0.0)
@@ -788,17 +783,17 @@ def _build_llm_step_user_content(
     return (
         "你是音频调优 agent。你的任务不是只匹配粗粒度风格标签，"
         "而是持续逼近用户原始 prompt 描述的听感目标。\n"
-        f"用户原始 Prompt: {prompt_text}\n"
-        f"Prompt 解析摘要: {json.dumps(parsed_summary, ensure_ascii=False)}\n"
-        f"上一轮外循环反馈: {feedback_text or '无，按当前 prompt 自主优化'}\n"
+        f"用户原始Prompt: {prompt_text}\n"
+        f"Prompt解析摘要: {json.dumps(parsed_summary, ensure_ascii=False)}\n"
+        f"上一轮外循环反馈: {feedback_text or '无，按当前prompt自主优化'}\n"
         f"目标风格(粗粒度参考): {style_id}\n"
         f"目标响度: {target_center_db} dBFS\n"
         f"当前音频特征: {json.dumps(features, ensure_ascii=False)}\n"
-        f"当前 profile: {json.dumps(profile, ensure_ascii=False)}\n"
+        f"当前profile: {json.dumps(profile, ensure_ascii=False)}\n"
         f"历史记录: {json.dumps(history_tail, ensure_ascii=False)}\n"
         f"可用工具:\n{tools_desc}\n"
         f"{eq_guidance}"
-        "调参原则: 如果 prompt 与 style_id 有冲突，以原始 prompt 的语义目标为准。\n"
+        "调参原则: 如果prompt与style_id有冲突，以原始prompt语义目标为准。\n"
         "若上一轮外循环反馈指出了问题，优先针对该问题修正当前参数。\n"
         '输出 JSON: {"thought":"...","tool":"...","args":{...}}'
     )
@@ -837,7 +832,7 @@ def llm_step_agent_profile(
     has_api_key = bool(str(cfg["api_key_resolved"] or "").strip())
 
     _log_info(
-        "llm_step_agent_profile_start model=%s api_url=%s response_api_url=%s timeout=%s temperature=%s max_tokens=%s max_retries=%s backoff_base=%.2f max_backoff=%.2f style_id=%s target_center_db=%s tools_count=%s history_len=%s history_tail_len=%s features_keys=%s profile_keys=%s has_api_key=%s",
+        "llm_step_agent_profile_start model=%s api_url=%s response_api_url=%s timeout=%s temperature=%s max_tokens=%s max_retries=%s backoff_base=%.2f max_backoff=%.2f style_id=%s prompt_chars=%s tools_count=%s history_len=%s history_tail_len=%s features_keys=%s profile_keys=%s has_api_key=%s",
         cfg["model_name"],
         cfg["api_url"],
         cfg["response_api_url"],
@@ -848,7 +843,6 @@ def llm_step_agent_profile(
         cfg["backoff_base"],
         cfg["max_backoff"],
         str(style_id),
-        float(target_center_db),
         len(str(prompt_text or "").strip()),
         tools_count,
         len(history),
@@ -1350,11 +1344,6 @@ def llm_ab_judge_audio_pair(
     api_key_override: str | None = None,
 ) -> dict[str, Any]:
     maybe_load_env_file()
-    # AB Judge 模型优先级：
-    # 1) AB_JUDGE_MODEL（显式配置）
-    # 2) Gemini 3-Pro-Preview（AB 听感评测默认模型）
-    # 3) LLM_MODEL（与主链路一致，保证可用）
-    # 4) gpt-4o-mini（兜底）
     primary_model = str(os.environ.get("AB_JUDGE_MODEL") or "").strip()
     fallback_model = str(os.environ.get("LLM_MODEL") or "").strip()
     model_candidates = [
@@ -1375,10 +1364,6 @@ def llm_ab_judge_audio_pair(
         or os.environ.get("OPENAI_API_KEY")
         or os.environ.get("LLM_API_KEY")
     )
-    # 优先取专用变量，回退到 LLM_API_URL（与 Agent 链路共用 base URL），
-    # 再回退到 OpenAI 默认。不再硬编码具体端点路径，由 _build_llm_attempt_plan
-    # 自动派生 /chat/completions → /messages → /responses 三条路径，
-    # 确保与 Agent LLM 步骤使用同样的多 URL 尝试逻辑，避免格式错误导致 400。
     api_url = (
         os.environ.get("AB_JUDGE_API_URL")
         or os.environ.get("LLM_API_URL")
@@ -1418,7 +1403,6 @@ def llm_ab_judge_audio_pair(
     before_original_format = _mime_to_audio_format(before_audio_mime)
     after_original_format = _mime_to_audio_format(after_audio_mime)
 
-    # 压缩音频：WAV→MP3 以减小请求体积（京东云网关限制 4MB body）
     before_audio_base64, _, before_audio_mime = _compress_audio_for_ab_judge(
         before_audio_base64,
         before_original_format,
@@ -1460,19 +1444,13 @@ def llm_ab_judge_audio_pair(
     evaluation_note = "基于两段真实音频做盲测对比。"
     audio_input_error = ""
     text_fallback_error = ""
-    audio_format_rejected = (
-        False  # True 一旦遇到 400/422（网关不支持 input_audio 格式）
-    )
+    audio_format_rejected = False
 
-    # 构建音频内容块：根据模型类型选择不同格式
-    # Gemini 模型（京东云代理）使用 Google 原生 contents/parts/inlineData 格式
-    # 非 Gemini 模型使用 OpenAI 兼容 messages + image_url data URI 格式
     def _is_gemini_model(name: str) -> bool:
         low = str(name or "").lower()
         return "gemini" in low
 
     def _build_gemini_body(model_name: str) -> dict[str, Any]:
-        """构建 Google 原生 Gemini 请求体（京东云代理格式）。"""
         return {
             "model": model_name,
             "contents": {
@@ -1516,7 +1494,6 @@ def llm_ab_judge_audio_pair(
     ]
 
     def _build_openai_body(model_name: str, style: str) -> dict[str, Any]:
-        """构建 OpenAI 兼容请求体。"""
         if style == "responses":
             return {
                 "model": model_name,
@@ -1549,7 +1526,6 @@ def llm_ab_judge_audio_pair(
     for model_idx, model_name in enumerate(dedup_models, start=1):
         switch_to_next_model = False
 
-        # Gemini 模型只需尝试 /responses 端点（Google 原生格式）
         if _is_gemini_model(model_name):
             gemini_url = None
             for _style, _url in attempts:
@@ -1557,7 +1533,6 @@ def llm_ab_judge_audio_pair(
                     gemini_url = _url
                     break
             if not gemini_url:
-                # 没有 /responses 端点，跳过此模型
                 continue
 
             body = _build_gemini_body(model_name)
@@ -1605,7 +1580,6 @@ def llm_ab_judge_audio_pair(
                 )
                 continue
 
-        # 非 Gemini 模型使用 OpenAI 兼容格式
         for idx, (style, url) in enumerate(attempts, start=1):
             body = _build_openai_body(model_name, style)
 
@@ -1638,7 +1612,6 @@ def llm_ab_judge_audio_pair(
                     body_preview,
                 )
 
-                # 模型不存在：直接切换到下一个候选模型，避免在同模型下重复失败。
                 low_body = str(body_preview or "").lower()
                 error_code_http = getattr(exc, "code", None)
                 if (
@@ -1649,8 +1622,6 @@ def llm_ab_judge_audio_pair(
                     switch_to_next_model = True
                     break
 
-                # 400/422：网关不支持 input_audio 格式，直接放弃当前模型的所有端点，
-                # 标记 audio_format_rejected 以便后续降级到纯文本重试。
                 if error_code_http in (400, 422):
                     audio_format_rejected = True
                     if not audio_input_error:
@@ -1670,7 +1641,6 @@ def llm_ab_judge_audio_pair(
 
                 if idx < len(attempts):
                     continue
-                # 当前模型所有端点都失败，尝试下一个模型
                 switch_to_next_model = True
                 break
             except Exception as exc:
@@ -1695,15 +1665,12 @@ def llm_ab_judge_audio_pair(
         if switch_to_next_model:
             continue
 
-    # 若所有 input_audio 尝试均被拒（400/422），降级为纯文本模式重试各模型。
-    # 此时模型无法听到真实音频，但至少能基于文字目标描述给出评估结论，
-    # 优于直接抛出 ab_judge_failed 让整个 AB 评判无结果。
     if not response_text and audio_format_rejected:
         _log_warning(
             "llm_ab_judge_all_audio_attempts_rejected falling_back_to_text_only models=%s",
             dedup_models,
         )
-        text_url = attempts[0][1] if attempts else api_url  # 优先用 /chat/completions
+        text_url = attempts[0][1] if attempts else api_url
         text_user_msg = (
             f"目标: {prompt}\n"
             "注意：当前接口不支持音频输入，无法传入真实音频。\n"
@@ -1933,8 +1900,6 @@ def llm_ab_judge_audio_pair(
     except Exception:
         score_after = 0.0
 
-    # 若模型返回“空判定”（winner/scores/reason 全缺失或无效），
-    # 不应被视作成功结果，否则前端会显示“平局 0 分、说明无”。
     if (
         winner == "tie"
         and confidence == 0.0
