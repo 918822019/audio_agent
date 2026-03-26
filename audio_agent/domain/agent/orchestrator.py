@@ -34,12 +34,9 @@ def run_agent_tuning_core(
     default_profile_fn: Callable[[], dict[str, float]],
     user_prompt: str | None = None,
 ) -> dict[str, Any]:
-    """执行音频 Agent 调参主循环。
+    """执行音频 Agent 调参主循环。"""
 
-    流程：初始化运行时 -> 每步评估与追踪 -> 早停判断 -> 选择下一步策略 ->
-    应用决策并更新 profile -> 汇总最终结果。
-    """
-    # 初始化运行态（初始 profile、历史记录、计数器、步长与开关等）
+    # 初始化运行态：裁剪步数、建立初始 profile、做基线评估并准备计数器
     runtime = init_runtime(
         audio_data=audio_data,
         samplerate=samplerate,
@@ -54,12 +51,11 @@ def run_agent_tuning_core(
         evaluate_step_fn=evaluate_step_fn,
     )
 
-    # 主迭代：每一步都会完成“评估 -> 判断是否停止 -> 生成并应用下一步决策”
     for step in range(1, runtime.steps + 1):
-        # 记录单步开始时间，用于后续统计 step_elapsed_ms
+        # 单步起始时间：用于 step_elapsed_ms 统计与最小时长控制
         step_started_at = time.perf_counter()
 
-        # 1) 按当前 profile 处理音频并计算特征/评分，同时写入历史追踪
+        # 1) 评估当前 profile，并把事实快照写入 history
         step_state = stage_evaluate_and_track(
             step=step,
             audio_data=audio_data,
@@ -74,7 +70,6 @@ def run_agent_tuning_core(
             evaluate_step_fn=evaluate_step_fn,
             user_prompt=user_prompt,
         )
-        # 将本步结果回填到运行态，供后续阶段直接使用
         runtime.applied = step_state["applied"]
         features = step_state["features"]
         evaluation = step_state["evaluation"]
@@ -82,7 +77,7 @@ def run_agent_tuning_core(
         runtime.final_features = features
         runtime.final_evaluation = evaluation
 
-        # 2) 早停检查（达到目标、连续无改进、步时约束等）
+        # 2) 早停判断：达标/稳定或连续无改进时直接结束
         maybe_stop = stage_try_early_stop(
             step=step,
             combined_score=combined_score,
@@ -95,11 +90,10 @@ def run_agent_tuning_core(
             domain_events=runtime.domain_events,
         )
         if maybe_stop is not None:
-            # 命中早停，记录停止原因并退出主循环
             runtime.stop_reason = maybe_stop
             break
 
-        # 3) 决定下一步 profile 来源（数值策略或 LLM 策略）
+        # 3) 选择下一步策略：LLM 优先，失败或冷却时回退 numeric
         decision_candidate = stage_select_strategy_and_candidate(
             style_id=style_id,
             target_center=target_center,
@@ -116,7 +110,7 @@ def run_agent_tuning_core(
             user_prompt=user_prompt,
         )
 
-        # 4) 应用决策，更新 profile，并在必要时触发停止
+        # 4) 提交决策：更新 profile，或在 finish/收敛/触顶时停止
         commit_result = stage_commit_or_stop(
             step=step,
             llm_enabled=runtime.llm_enabled,
@@ -136,9 +130,8 @@ def run_agent_tuning_core(
         )
         runtime.profile = commit_result["profile"]
         if commit_result["stopped"]:
-            # 提交阶段决定停止（如 finish、收敛、触顶）
             runtime.stop_reason = commit_result["stop_reason"]
             break
 
-    # 返回汇总结果（最佳记录、最终特征、停止原因、行为轨迹等）
+    # 汇总输出：含最终结果、调试轨迹与事件
     return finalize_run(runtime)

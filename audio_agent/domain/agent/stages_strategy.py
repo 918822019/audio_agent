@@ -27,6 +27,7 @@ def stage_select_strategy_and_candidate(
 ) -> dict[str, Any]:
     """阶段三：执行策略选择，并维护 LLM 失效计数与冷却窗口。"""
 
+    # 先拿到候选决策（LLM / numeric / fallback）
     decision_candidate = select_next_profile(
         llm_enabled=llm_enabled,
         llm_cooldown_left=counters.llm_cooldown_left,
@@ -42,11 +43,14 @@ def stage_select_strategy_and_candidate(
         user_prompt=user_prompt,
     )
 
+    # 更新策略计数器（invalid 次数、cooldown 递减等）
     update_strategy_counters(
         counters=counters,
         decision_candidate=decision_candidate,
         llm_invalid_error_codes=llm_invalid_error_codes,
     )
+
+    # 写入简化调试信息，便于直接看 history 判读每步来源
     apply_strategy_history_debug(
         history=history,
         decision_candidate=decision_candidate,

@@ -37,6 +37,7 @@ def stage_commit_or_stop(
     next_profile = decision_candidate["next_profile"]
     decision_source = decision_candidate.get("decision_source", "numeric")
 
+    # LLM 显式 finish：直接停止
     if llm_enabled and llm_tool_name == "finish":
         stop_reason = stop_iteration(
             actions=actions,
@@ -70,6 +71,7 @@ def stage_commit_or_stop(
 
     changed = profile_changed_significantly(profile, next_profile)
     if not changed:
+        # 首步无变化：强制 numeric 再尝试一次，避免“假收敛”
         if step == 1:
             forced_numeric = call_numeric_step_compat(
                 numeric_step_fn,
@@ -116,6 +118,7 @@ def stage_commit_or_stop(
                     "stopped": False,
                 }
 
+        # 非首步或强制后仍无变化：按收敛/触顶停止
         action_name = "stop_no_profile_change"
         stop_reason = "profile_converged"
         error_db = evaluation.get("error_db")
@@ -152,6 +155,7 @@ def stage_commit_or_stop(
             "stopped": True,
         }
 
+    # 有改动：正常提交本步
     action_name = llm_tool_name if llm_enabled and step_llm_used else "numeric_update"
     actions.append(
         {
