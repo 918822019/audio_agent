@@ -32,6 +32,7 @@ def run_agent_tuning_core(
     numeric_step_fn: Callable[..., dict[str, float]],
     llm_step_fn: Callable[..., dict[str, Any]],
     default_profile_fn: Callable[[], dict[str, float]],
+    user_prompt: str | None = None,
 ) -> dict[str, Any]:
     """执行音频 Agent 调参主循环。
 
@@ -71,6 +72,7 @@ def run_agent_tuning_core(
             apply_profile_fn=apply_profile_fn,
             extract_features_fn=extract_features_fn,
             evaluate_step_fn=evaluate_step_fn,
+            user_prompt=user_prompt,
         )
         # 将本步结果回填到运行态，供后续阶段直接使用
         runtime.applied = step_state["applied"]
@@ -111,6 +113,7 @@ def run_agent_tuning_core(
             history=runtime.history,
             numeric_step_fn=numeric_step_fn,
             llm_step_fn=llm_step_fn,
+            user_prompt=user_prompt,
         )
 
         # 4) 应用决策，更新 profile，并在必要时触发停止

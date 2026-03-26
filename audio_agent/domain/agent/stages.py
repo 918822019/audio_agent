@@ -339,6 +339,7 @@ def _append_history(
     combined_score: float,
     best_score: float,
     best_step: int,
+    user_prompt: str | None = None,
 ) -> None:
     """向历史记录追加当前 step 的结构化快照。"""
 
@@ -355,6 +356,7 @@ def _append_history(
             "step_elapsed_ms": 0.0,
             "best_score_so_far": round(float(best_score), 4),
             "best_step_so_far": int(best_step),
+            "user_prompt": (str(user_prompt).strip() if user_prompt else ""),
         }
     )
 
@@ -372,6 +374,7 @@ def stage_evaluate_and_track(
     apply_profile_fn: Callable[[np.ndarray, dict[str, float]], np.ndarray],
     extract_features_fn: Callable[[np.ndarray, int], dict[str, Any]],
     evaluate_step_fn: Callable[[dict[str, Any], float], dict[str, Any]],
+    user_prompt: str | None = None,
 ) -> dict[str, Any]:
     """阶段一：评估当前配置并写入 best/counter/history。"""
 
@@ -405,6 +408,7 @@ def stage_evaluate_and_track(
         combined_score=combined_score,
         best_score=best.score,
         best_step=best.step,
+        user_prompt=user_prompt,
     )
 
     return {
@@ -472,6 +476,7 @@ def _select_next_profile(
     evaluation: dict[str, Any],
     numeric_step_fn: Callable[..., dict[str, float]],
     llm_step_fn: Callable[..., dict[str, Any]],
+    user_prompt: str | None = None,
 ) -> dict[str, Any]:
     """选择下一步 profile（优先 LLM，必要时回退数值策略）。"""
 
@@ -485,6 +490,7 @@ def _select_next_profile(
                 style_id=style_id,
                 history=history,
                 api_key_override=request_api_key,
+                user_prompt=user_prompt,
             )
             return {
                 "next_profile": llm_result["next_profile"],
@@ -561,6 +567,7 @@ def stage_select_strategy_and_candidate(
     history: list[dict[str, Any]],
     numeric_step_fn: Callable[..., dict[str, float]],
     llm_step_fn: Callable[..., dict[str, Any]],
+    user_prompt: str | None = None,
 ) -> dict[str, Any]:
     """阶段三：执行策略选择，并维护 LLM 失效计数与冷却窗口。"""
 
@@ -576,6 +583,7 @@ def stage_select_strategy_and_candidate(
         evaluation=evaluation,
         numeric_step_fn=numeric_step_fn,
         llm_step_fn=llm_step_fn,
+        user_prompt=user_prompt,
     )
 
     if decision_candidate["used_exception_fallback"]:
@@ -694,6 +702,7 @@ def stage_commit_or_stop(
                         "llm_used": False,
                         "error_code": llm_error_code,
                         "combined_score": round(float(combined_score), 4),
+                        "user_prompt": history[-1].get("user_prompt", ""),
                     }
                 )
                 _finalize_step_and_collect_event(
@@ -744,6 +753,7 @@ def stage_commit_or_stop(
                 "thought": step_reasoning,
                 "llm_used": step_llm_used,
                 "error_code": llm_error_code,
+                "user_prompt": history[-1].get("user_prompt", ""),
             },
         )
         return {
@@ -767,6 +777,7 @@ def stage_commit_or_stop(
             "llm_used": step_llm_used,
             "error_code": llm_error_code,
             "combined_score": round(float(combined_score), 4),
+            "user_prompt": history[-1].get("user_prompt", ""),
         }
     )
 
