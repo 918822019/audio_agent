@@ -1,11 +1,11 @@
-# audio_agent.domain.agent 分层说明（精简后）
+# audio_agent.domain.agent 分层说明（进一步精简后）
 
 当前目录采用三层：
 
 ## 1) Orchestration（编排层）
 - `orchestrator.py`
 - `orchestration/runner.py`
-- `orchestration/step_context.py`
+- `orchestration/step_context.py`（兼容占位）
 
 职责：
 - 维护主循环
