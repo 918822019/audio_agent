@@ -13,10 +13,7 @@
 
 ## 2) Stage（阶段层）
 - `stage/stages.py`（统一导出与实现）
-
-说明：
-- 原 `stages_runtime/evaluate/early_stop/strategy/commit/eventing` 已合并进 `stages.py`
-- 旧文件保留为兼容导入壳层（仅 re-export 或说明文本）
+- `stage/__init__.py`（门面导出）
 
 职责：
 - 每个阶段一个明确职责（在同一文件内分区）
