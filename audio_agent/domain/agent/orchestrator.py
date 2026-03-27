@@ -16,21 +16,6 @@ from .design import (
 from .stage import stages
 
 
-def _apply_step_state(
-    *,
-    runtime: Any,
-    step_state: dict[str, Any],
-) -> tuple[dict[str, Any], dict[str, Any], float]:
-    runtime.applied = step_state["applied"]
-    runtime.final_features = step_state["features"]
-    runtime.final_evaluation = step_state["evaluation"]
-    return (
-        step_state["features"],
-        step_state["evaluation"],
-        float(step_state["combined_score"]),
-    )
-
-
 def run_agent_tuning_core(
     *,
     audio_data: np.ndarray,
@@ -83,10 +68,12 @@ def run_agent_tuning_core(
             evaluate_step_fn=evaluate_step_fn,
             user_prompt=user_prompt,
         )
-        features, evaluation, combined_score = _apply_step_state(
-            runtime=runtime,
-            step_state=step_state,
-        )
+        runtime.applied = step_state["applied"]
+        runtime.final_features = step_state["features"]
+        runtime.final_evaluation = step_state["evaluation"]
+        features = step_state["features"]
+        evaluation = step_state["evaluation"]
+        combined_score = float(step_state["combined_score"])
 
         maybe_stop = stages.stage_try_early_stop(
             step=step,
