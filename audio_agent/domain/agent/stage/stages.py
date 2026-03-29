@@ -189,16 +189,21 @@ def finalize_run(runtime: RuntimeState) -> dict[str, Any]:
 # =========================
 
 
-def _evaluate_current_step(
+def stage_evaluate_and_track(
     *,
+    step: int,
     audio_data: np.ndarray,
-    profile: dict[str, float],
     samplerate: int,
     target_center: float,
+    profile: dict[str, float],
+    history: list[dict[str, Any]],
+    best: BestState,
+    counters: CounterState,
     apply_profile_fn: Callable[[np.ndarray, dict[str, float]], np.ndarray],
     extract_features_fn: Callable[[np.ndarray, int], dict[str, Any]],
     evaluate_step_fn: Callable[[dict[str, Any], float], dict[str, Any]],
-) -> tuple[np.ndarray, dict[str, Any], dict[str, Any], float]:
+    user_prompt: str | None = None,
+) -> dict[str, Any]:
     applied = apply_profile_fn(audio_data, profile)
     features = extract_features_fn(applied, samplerate)
     evaluation = evaluate_step_fn(features, target_center)
@@ -207,20 +212,7 @@ def _evaluate_current_step(
         evaluation=evaluation,
         target_center=target_center,
     )
-    return applied, features, evaluation, combined_score
 
-
-def _update_best_and_counters(
-    *,
-    step: int,
-    profile: dict[str, float],
-    applied: np.ndarray,
-    features: dict[str, Any],
-    evaluation: dict[str, Any],
-    combined_score: float,
-    best: BestState,
-    counters: CounterState,
-) -> None:
     prev_best = best.score
     improved = combined_score < best.score
     improve_ratio = relative_improve(prev_best, combined_score)
@@ -243,19 +235,6 @@ def _update_best_and_counters(
     else:
         counters.good_small_fluct_count = 0
 
-
-def _append_history(
-    *,
-    history: list[dict[str, Any]],
-    step: int,
-    profile: dict[str, float],
-    features: dict[str, Any],
-    evaluation: dict[str, Any],
-    combined_score: float,
-    best_score: float,
-    best_step: int,
-    user_prompt: str | None = None,
-) -> None:
     history.append(
         {
             "step": step,
@@ -266,60 +245,11 @@ def _append_history(
             "thought": "",
             "llm_used": False,
             "step_elapsed_ms": 0.0,
-            "best_score_so_far": round(float(best_score), 4),
-            "best_step_so_far": int(best_step),
+            "best_score_so_far": round(float(best.score), 4),
+            "best_step_so_far": int(best.step),
             "user_prompt": (str(user_prompt).strip() if user_prompt else ""),
             "decision_summary": "",
         }
-    )
-
-
-def stage_evaluate_and_track(
-    *,
-    step: int,
-    audio_data: np.ndarray,
-    samplerate: int,
-    target_center: float,
-    profile: dict[str, float],
-    history: list[dict[str, Any]],
-    best: BestState,
-    counters: CounterState,
-    apply_profile_fn: Callable[[np.ndarray, dict[str, float]], np.ndarray],
-    extract_features_fn: Callable[[np.ndarray, int], dict[str, Any]],
-    evaluate_step_fn: Callable[[dict[str, Any], float], dict[str, Any]],
-    user_prompt: str | None = None,
-) -> dict[str, Any]:
-    applied, features, evaluation, combined_score = _evaluate_current_step(
-        audio_data=audio_data,
-        profile=profile,
-        samplerate=samplerate,
-        target_center=target_center,
-        apply_profile_fn=apply_profile_fn,
-        extract_features_fn=extract_features_fn,
-        evaluate_step_fn=evaluate_step_fn,
-    )
-
-    _update_best_and_counters(
-        step=step,
-        profile=profile,
-        applied=applied,
-        features=features,
-        evaluation=evaluation,
-        combined_score=combined_score,
-        best=best,
-        counters=counters,
-    )
-
-    _append_history(
-        history=history,
-        step=step,
-        profile=profile,
-        features=features,
-        evaluation=evaluation,
-        combined_score=combined_score,
-        best_score=best.score,
-        best_step=best.step,
-        user_prompt=user_prompt,
     )
 
     return {
