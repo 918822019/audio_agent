@@ -1,1 +1,5 @@
-"""迁移说明已完成，当前文件保留为空壳以避免历史引用报错。"""
+"""兼容导出：转发到 audio_agent.domain.agent.helpers。"""
+
+from __future__ import annotations
+
+from audio_agent.domain.agent.helpers import *  # noqa: F401,F403

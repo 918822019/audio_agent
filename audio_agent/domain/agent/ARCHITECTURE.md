@@ -20,6 +20,10 @@
 - 通过参数和状态对象协作
 - 不依赖 API/基础设施细节
 
+兼容说明：
+- `stage/stages_*.py` 为历史导入兼容壳文件，仅做符号转发，不承载业务逻辑
+- 所有核心实现以 `stage/stages.py` 为准
+
 ## 3) Base / Model（基础与模型）
 - `helpers.py`
 - `types.py`
