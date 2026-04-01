@@ -95,7 +95,7 @@ def _aggregate_judge_rounds(rounds: list[JsonDict]) -> JsonDict:
 
     total_rounds = len(rounds)
     max_vote = max(vote_stats.values())
-    winner_candidates = [k for k, v in vote_stats.items() if v == max_vote]
+    winner_candidates = [key for key, value in vote_stats.items() if value == max_vote]
     winner = winner_candidates[0] if len(winner_candidates) == 1 else "tie"
     confidence = max_vote / float(total_rounds)
 
@@ -300,7 +300,8 @@ def run_make_ab_judge_result(
         return err_builder(
             code="ab_judge_invalid_request",
             message=(
-                "ab_judge_invalid_request: " "prompt and audio files are required"
+                "ab_judge_invalid_request: "
+                "prompt and audio files are required"
             ),
             request_id=request_id,
             trace_id=trace_id,

@@ -43,7 +43,10 @@ def _build_cognition(
     if _contains_any(prompt_lower, ("御姐", "贴耳", "磁性", "压迫感")):
         intent_signals.append("close_and_magnetic")
 
-    confidence = min(1.0, 0.35 + 0.12 * adjustment_count + 0.08 * len(acoustic_signals))
+    confidence = min(
+        1.0,
+        0.35 + 0.12 * adjustment_count + 0.08 * len(acoustic_signals),
+    )
 
     return {
         "strategy": strategy,
@@ -113,7 +116,8 @@ def apply_auto_judge(
         return
 
     before_mime_type = (
-        str(getattr(upload_file, "content_type", "") or "").strip() or "audio/wav"
+        str(getattr(upload_file, "content_type", "") or "").strip()
+        or "audio/wav"
     )
     after_mime_type = "audio/wav"
 

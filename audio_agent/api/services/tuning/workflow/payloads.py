@@ -4,9 +4,11 @@ from typing import Any
 
 import numpy as np
 
-from audio_agent.api.services.tuning import response_builder
-from audio_agent.api.services.tuning.audio_processing import (
+from audio_agent.api.services.tuning.audio.processing import (
     wav_bytes_from_float64 as _wav_bytes_from_float64,
+)
+from audio_agent.api.services.tuning.responses import (
+    builder as response_builder,
 )
 
 

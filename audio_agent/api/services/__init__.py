@@ -9,7 +9,7 @@ from audio_agent.api.services.tuning import make_ab_judge_result
 from audio_agent.api.services.tuning import parse_agent_prompt
 from audio_agent.api.services.tuning import run_audio_tune
 from audio_agent.api.services.tuning import run_agent_tune
-from audio_agent.api.services.tuning import service as tuning_service
+from audio_agent.api.services.tuning.compat import service as tuning_service
 
 # 第一阶段：工具调用 Schema 生成器（便捷重导出）
 from audio_agent.api.services.tuning.tools.tool_calling import (
@@ -40,7 +40,9 @@ class ModuleTuningServiceAdapter:
 
 
 def _default_tuning_service() -> TuningServicePort:
-    from audio_agent.api.services.tuning import service as tuning_service_impl
+    from audio_agent.api.services.tuning.compat import (
+        service as tuning_service_impl,
+    )
 
     return cast(TuningServicePort, tuning_service_impl)
 

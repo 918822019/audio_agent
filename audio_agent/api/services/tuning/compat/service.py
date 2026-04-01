@@ -8,7 +8,7 @@ import time
 from typing import Any, cast
 
 from audio_agent.api.services import tuning_llm
-from audio_agent.api.services.tuning.response_builder import (
+from audio_agent.api.services.tuning.responses.builder import (
     postprocess_tune_service_output,
 )
 from audio_agent.api import events as api_events

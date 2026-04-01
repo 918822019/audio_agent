@@ -16,12 +16,29 @@ import sys
 from importlib import import_module
 from typing import Any, Callable
 
-from audio_agent.api.services.tuning.service import make_ab_judge_result
-from audio_agent.api.services.tuning.service import run_audio_tune
+from audio_agent.api.services.tuning.compat.service import make_ab_judge_result
+from audio_agent.api.services.tuning.compat.service import run_audio_tune
 
+audio = import_module("audio_agent.api.services.tuning.audio")
+audio_processing = import_module("audio_agent.api.services.tuning.audio.processing")
+compat = import_module("audio_agent.api.services.tuning.compat")
+contracts = import_module("audio_agent.api.services.tuning.contracts")
+result_models = import_module("audio_agent.api.services.tuning.contracts.result_models")
 llm_adapter = import_module("audio_agent.api.services.tuning.llm.adapter")
 prompt_parse_service = import_module("audio_agent.api.services.tuning.llm.prompt_parse")
+responses = import_module("audio_agent.api.services.tuning.responses")
+response_builder = import_module("audio_agent.api.services.tuning.responses.builder")
+service = import_module("audio_agent.api.services.tuning.compat.service")
 tool_calling = import_module("audio_agent.api.services.tuning.tools.tool_calling")
+tracing = import_module("audio_agent.api.services.tuning.tracing")
+instrumentation = import_module(
+    "audio_agent.api.services.tuning.tracing.instrumentation"
+)
+judgement = import_module("audio_agent.api.services.tuning.judgement")
+auto_judge = import_module("audio_agent.api.services.tuning.judgement.auto_judge")
+ab_judge_service = import_module(
+    "audio_agent.api.services.tuning.judgement.ab_judge_service"
+)
 
 JsonDict = dict[str, Any]
 NotifyFn = Callable[[JsonDict], None]
@@ -153,9 +170,22 @@ agent_api = sys.modules[__name__]
 response_payload = sys.modules[__name__]
 sys.modules.setdefault(__name__ + ".agent_api", agent_api)
 sys.modules.setdefault(__name__ + ".response_payload", response_payload)
+sys.modules.setdefault(__name__ + ".audio", audio)
+sys.modules.setdefault(__name__ + ".audio_processing", audio_processing)
+sys.modules.setdefault(__name__ + ".compat", compat)
+sys.modules.setdefault(__name__ + ".contracts", contracts)
+sys.modules.setdefault(__name__ + ".result_models", result_models)
 sys.modules.setdefault(__name__ + ".llm_adapter", llm_adapter)
 sys.modules.setdefault(__name__ + ".prompt_parse_service", prompt_parse_service)
+sys.modules.setdefault(__name__ + ".responses", responses)
+sys.modules.setdefault(__name__ + ".response_builder", response_builder)
+sys.modules.setdefault(__name__ + ".service", service)
 sys.modules.setdefault(__name__ + ".tool_calling", tool_calling)
+sys.modules.setdefault(__name__ + ".tracing", tracing)
+sys.modules.setdefault(__name__ + ".instrumentation", instrumentation)
+sys.modules.setdefault(__name__ + ".judgement", judgement)
+sys.modules.setdefault(__name__ + ".auto_judge", auto_judge)
+sys.modules.setdefault(__name__ + ".ab_judge_service", ab_judge_service)
 
 __all__ = [
     "run_audio_tune",
@@ -167,7 +197,20 @@ __all__ = [
     "build_agent_tune_success_out",
     "agent_api",
     "response_payload",
+    "audio",
+    "audio_processing",
+    "compat",
+    "contracts",
+    "result_models",
     "llm_adapter",
     "prompt_parse_service",
+    "responses",
+    "response_builder",
+    "service",
     "tool_calling",
+    "tracing",
+    "instrumentation",
+    "judgement",
+    "auto_judge",
+    "ab_judge_service",
 ]

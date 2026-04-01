@@ -8,13 +8,13 @@ from typing import Any, Callable, Mapping
 import numpy as np
 
 from audio_agent.analysis.constraint_validator import AudioConstraintValidator
-from audio_agent.api.services.tuning.audio_processing import (
+from audio_agent.api.services.tuning.audio.processing import (
     evaluate_step as _evaluate_step,
 )
-from audio_agent.api.services.tuning.audio_processing import (
+from audio_agent.api.services.tuning.audio.processing import (
     extract_features as _extract_features,
 )
-from audio_agent.api.services.tuning.instrumentation import (
+from audio_agent.api.services.tuning.tracing.instrumentation import (
     emit_event_compat as _emit_event_compat,
 )
 from audio_agent.api.services.tuning.llm import adapter as llm_adapter

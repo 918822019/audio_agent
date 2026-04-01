@@ -24,8 +24,8 @@ event_facade = telemetry
 trace_logging = telemetry
 llm_parse_http = llm_api
 llm_adapter = import_module("audio_agent.api.services.tuning.llm.adapter")
-models = import_module("audio_agent.api.services.tuning.result_models")
-response_builder = import_module("audio_agent.api.services.tuning.response_builder")
+models = import_module("audio_agent.api.services.tuning.contracts.result_models")
+response_builder = import_module("audio_agent.api.services.tuning.responses.builder")
 tools = import_module("audio_agent.api.services.tuning.tools.agent_tools")
 
 

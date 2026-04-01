@@ -25,14 +25,14 @@ from audio_agent.api.telemetry import (
     trace_span,
 )
 from audio_agent.api.services.tuning.llm import adapter as llm_adapter
-from audio_agent.api.services.tuning.result_models import (
+from audio_agent.api.services.tuning.contracts.result_models import (
     ABJudgeServiceResult,
     ABJudgeTraceSummary,
     TuneChainSummary,
     TuneServiceResult,
     TuneTraceSummary,
 )
-from audio_agent.api.services.tuning.response_builder import (
+from audio_agent.api.services.tuning.responses.builder import (
     postprocess_tune_service_output,
 )
 

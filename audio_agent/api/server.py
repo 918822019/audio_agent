@@ -27,7 +27,7 @@ from audio_agent.api.state import (
     _err,
 )
 from audio_agent.api.services.tuning.llm import adapter as llm_adapter
-from audio_agent.api.services.tuning import service as tuning_service
+from audio_agent.api.services.tuning.compat import service as tuning_service
 
 
 def _not_implemented_service(name: str):
