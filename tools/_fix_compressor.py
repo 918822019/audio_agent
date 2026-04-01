@@ -1,4 +1,4 @@
-"""One-shot script to fix compressor signature and docstring."""
+"""一次性脚本：修正 compressor 的函数签名与文档字符串。"""
 
 import sys
 

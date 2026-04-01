@@ -27,5 +27,6 @@
 - 调优 API：`audio_agent/api/services/tuning/`
 - 请求工具：`audio_agent/extensions/request_tools/`
 - 样例资产：`audio_agent/extensions/assets/`
+- 统一日志：`audio_agent/logs.py`
 
 如果一个文件既不是主链路代码，也不是扩展能力，又只是演示素材，它就不应该继续留在包顶层。

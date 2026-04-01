@@ -4,7 +4,7 @@ import base64
 import time
 from typing import Any, Callable
 
-from audio_agent.api.tune import llm_adapter
+from audio_agent.api.services.tuning.llm import adapter as llm_adapter
 
 JsonDict = dict[str, Any]
 NotifyFn = Callable[[JsonDict], None]

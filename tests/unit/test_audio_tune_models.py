@@ -1,8 +1,17 @@
+import importlib
+
+from audio_agent.api.services.tuning import result_models as tuning_result_models
 from audio_agent.api.tune.models import (
     ABJudgeServiceResult,
     TuneChainSummary,
     TuneServiceResult,
 )
+
+
+def test_tune_models_alias_resolves_to_services_tuning_result_models():
+    assert (
+        importlib.import_module("audio_agent.api.tune.models") is tuning_result_models
+    )
 
 
 def test_tune_service_result_from_dict_normalizes_missing_sections():

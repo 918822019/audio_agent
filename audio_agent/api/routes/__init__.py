@@ -1,3 +1,4 @@
+import sys
 from fastapi import FastAPI
 from pathlib import Path
 
@@ -6,6 +7,10 @@ from audio_agent.api.routes.frontend import build_frontend_router
 from audio_agent.api.routes.lifecycle import router as lifecycle_router
 from audio_agent.api.routes.ws import router as ws_router
 from audio_agent.api.routes.compat import router as compat_router
+
+
+audio_tune_handlers = audio_tune
+sys.modules.setdefault(__name__ + ".audio_tune_handlers", audio_tune)
 
 
 def include_all_routers(app: FastAPI) -> None:
@@ -30,11 +35,6 @@ def include_all_routers(app: FastAPI) -> None:
 
     # 兼容旧客户端：允许直接访问 /audio/tune、/ab_judge 等
     app.include_router(audio_tune.router)
-
-    # 其他子路由按 /api 前缀挂载
-    app.include_router(audio_tune.decision_router, prefix="/api")
-    app.include_router(audio_tune.style_router, prefix="/api")
-    app.include_router(audio_tune.mic_router, prefix="/api")
 
     # 生命周期路由（/api/start /api/stop /api/status /api/logs ...）
     app.include_router(lifecycle_router)

@@ -3,15 +3,17 @@ from __future__ import annotations
 import json
 import os
 import time
-import logging
-from contextlib import suppress
+from functools import partial
 from typing import Any, Callable
 
 import numpy as np
 
 from audio_agent.api import events as api_events
-from audio_agent.domain.agent.design import AgentRunRequest, AgentRuntimeDesign
-from functools import partial
+from audio_agent.logs import current_trace_ids
+from audio_agent.logs import get_logger
+from audio_agent.logs import log_error as emit_log_error
+from audio_agent.logs import log_info as emit_log_info
+from audio_agent.logs import log_warning as emit_log_warning
 from audio_agent.api.services.tuning.auto_judge import (
     apply_auto_judge as _apply_auto_judge,
 )
@@ -27,21 +29,6 @@ from audio_agent.api.services.tuning.auto_judge import (
 from audio_agent.api.services.tuning.audio_processing import (
     decode_audio_bytes as _decode_audio_bytes,
 )
-from audio_agent.api.services.tuning.audio_processing import (
-    evaluate_step as _evaluate_step,
-)
-from audio_agent.api.services.tuning.audio_processing import (
-    extract_features as _extract_features,
-)
-from audio_agent.api.services.tuning.response_payload import (
-    build_agent_tune_success_out as _build_agent_tune_success_out,
-)
-from audio_agent.api.services.tuning.response_payload import (
-    build_error_out as _build_error_out,
-)
-from audio_agent.api.services.tuning.instrumentation import (
-    emit_event_compat as _emit_event_compat,
-)
 from audio_agent.api.services.tuning.instrumentation import (
     trace_emit as _trace_emit,
 )
@@ -49,33 +36,21 @@ from audio_agent.api.services.tuning.instrumentation import (
     trace_span as _trace_span,
 )
 from audio_agent.api.services.tuning import ab_judge_service
-from audio_agent.api.services.tuning import prompt_parse_service
-
-# Phase 1: DSP operators and constraint validation
-from audio_agent.analysis.dsp_operators import (
-    DSPChain,
-    CompressorOperator,
-    EQOperator,
-    ReverbOperator,
-    LimiterOperator,
+from audio_agent.api.services.tuning.llm import adapter as llm_adapter
+from audio_agent.api.services.tuning.llm import (
+    prompt_parse as llm_prompt_parse,
 )
-from audio_agent.analysis.constraint_validator import AudioConstraintValidator
-from audio_agent.api.services.tuning.tool_calling import (
-    ToolCallingSchemaGenerator,
-    LLMToolIntegration,
+from audio_agent.api.services.tuning.workflow import (
+    audio_tune_runtime,
+)
+from audio_agent.api.services.tuning.workflow import (
+    payloads as workflow_payloads,
 )
 
-from audio_agent.api.style_presets import eq_target as get_eq_target
 from audio_agent.api.tune.contracts import STYLE_TARGET_CENTER_DB
-from audio_agent.api.tune import llm_adapter
-from audio_agent.api.tune import llm_parse_http
-from audio_agent.api.tune import trace_logging
 from audio_agent.api.tune.prompt_parser import (
     style_from_prompt as parse_style_from_prompt,
 )
-from audio_agent.api.tune import profile_optimizer
-from audio_agent.api.tune import tools as agent_tools_mod
-from audio_agent.api.tune import orchestrator
 
 
 JsonDict = dict[str, Any]
@@ -96,7 +71,7 @@ audio_agent.api.services.tuning_llm
 NotifyFn = Callable[[JsonDict], None]
 ErrBuilderFn = Callable[..., JsonDict]
 
-logger = logging.getLogger("audio_agent.api.services.tuning_llm")
+logger = get_logger("audio_agent.api.services.tuning_llm")
 
 SPAN_RUN_AUDIO_TUNE_ROOT = "tuning_llm.run_audio_tune"
 SPAN_UPLOAD_READ = "upload.read"
@@ -114,164 +89,57 @@ SPAN_LLM_PARSE_PARSE_RESPONSE = "llm_parse_prompt.parse_response"
 
 API_KEY_MASK_MIN_LEN = 8
 
-
-def _log_info(msg: str, *args: Any) -> None:
-    trace_logging.log_info(logger, msg, *args)
-
-
-def _log_warning(msg: str, *args: Any) -> None:
-    trace_logging.log_warning(logger, msg, *args)
+_log_info = partial(emit_log_info, logger)
+_log_warning = partial(emit_log_warning, logger)
 
 
-def _log_error(msg: str, *args: Any) -> None:
-    trace_logging.log_error(logger, msg, *args)
+def _log_error(msg: str, *args: Any, **fields: Any) -> None:
+    request_id = fields.pop("request_id", None)
+    trace_id = fields.pop("trace_id", None)
+    emit_log_error(
+        logger,
+        msg,
+        *args,
+        request_id=request_id,
+        trace_id=trace_id,
+        fields=(fields or None),
+    )
 
 
-def _read_upload_bytes(upload_file) -> bytes:
-    if isinstance(upload_file, (bytes, bytearray)):
-        return bytes(upload_file)
+_build_error_out = workflow_payloads.build_error_out
 
-    if hasattr(upload_file, "file") and upload_file.file is not None:
-        with suppress(Exception):
-            upload_file.file.seek(0)
-        data = upload_file.file.read()
-        if isinstance(data, (bytes, bytearray)):
-            return bytes(data)
+_build_agent_tune_success_out = workflow_payloads.build_agent_tune_success_out
 
-    if hasattr(upload_file, "read"):
-        data = upload_file.read()
-        if hasattr(data, "__await__"):
-            raise RuntimeError("upload_file.read() returned awaitable in sync context")
-        if isinstance(data, (bytes, bytearray)):
-            return bytes(data)
 
-    raise RuntimeError("unsupported upload_file type for sync read")
+_read_upload_bytes = audio_tune_runtime.read_upload_bytes
 
 
 def _resolve_style_and_target(
     *, prompt_text: str, llm_api_key: str
 ) -> tuple[dict[str, Any], str, float]:
-    parsed_prompt = llm_parse_prompt(
-        prompt_text, api_key_override=(llm_api_key or None)
-    )
-    style_id = str(parsed_prompt.get("style_id") or "natural_chat")
-    target_center = STYLE_TARGET_CENTER_DB.get(style_id, -47.0)
-    return parsed_prompt, style_id, float(target_center)
-
-
-def _run_orchestrator(
-    *,
-    audio: np.ndarray,
-    sr: int,
-    prompt_text: str,
-    parsed_prompt: dict[str, Any],
-    prompt_feedback: str,
-    style_id: str,
-    target_center: float,
-    max_steps: int,
-    min_step_ms: int,
-    llm_enabled: bool,
-    api_key_for_step: str,
-    request_id: str,
-    trace_id: str,
-    filename: str,
-    initial_profile: dict[str, float] | None = None,
-) -> dict[str, Any]:
-    request = AgentRunRequest(
-        audio_data=audio,
-        samplerate=sr,
-        style_id=style_id,
-        target_center=float(target_center),
-        max_steps=int(max_steps),
-        min_step_ms=int(min_step_ms),
-        use_llm=llm_enabled,
-        request_api_key=api_key_for_step,
-        request_id=request_id,
-        trace_id=trace_id,
-        filename=filename,
-        initial_profile=initial_profile,
-    )
-    _eq_target = get_eq_target(style_id)
-    _bound_evaluate = partial(_evaluate_step, eq_target=_eq_target)
-    _bound_numeric = partial(
-        profile_optimizer.step_agent_profile,
-        eq_target=_eq_target,
-    )
-    design = AgentRuntimeDesign(
-        apply_profile_fn=profile_optimizer.apply_agent_profile,
-        extract_features_fn=_extract_features,
-        evaluate_step_fn=_bound_evaluate,
-        numeric_step_fn=_bound_numeric,
-        llm_step_fn=lambda **kwargs: llm_adapter.llm_step_agent_profile(
-            profile=kwargs["profile"],
-            features=kwargs["features"],
-            target_center_db=kwargs["target_center_db"],
-            prompt_text=prompt_text,
-            parsed_prompt=parsed_prompt,
-            prompt_feedback=prompt_feedback,
-            style_id=kwargs["style_id"],
-            history=kwargs["history"],
-            agent_tools=agent_tools_mod.AGENT_TOOLS,
-            execute_tool_fn=agent_tools_mod.execute_tool,
-            numeric_step_fn=_bound_numeric,
-            api_key_override=kwargs.get("api_key_override"),
-            eq_target=_eq_target,
-        ),
-        default_profile_fn=profile_optimizer.default_agent_profile,
-        emit_event_fn=_emit_event_compat,
-    )
-    return orchestrator.run_agent_tuning_with_design(
-        request=request,
-        design=design,
+    return audio_tune_runtime.resolve_style_and_target(
+        prompt_text=prompt_text,
+        llm_api_key=llm_api_key,
+        llm_parse_prompt_fn=llm_parse_prompt,
+        style_target_center_db=STYLE_TARGET_CENTER_DB,
     )
 
 
-def _validate_audio_with_phase1_constraints(
-    audio: np.ndarray, sample_rate: int = 44100
-) -> tuple[bool, dict]:
-    """
-    Phase 1: Validate audio output using constraint validation.
-
-    Args:
-        audio: Audio data to validate
-        sample_rate: Sample rate in Hz
-
-    Returns:
-        (passed, validation_report)
-    """
-    validator = AudioConstraintValidator()
-    result = validator.validate_all_constraints(
-        audio_input=audio, audio_output=audio, latency_ms=0
-    )
-    return result["passed"], result
+_run_orchestrator = audio_tune_runtime.run_orchestrator
 
 
-def _generate_phase1_tool_schemas() -> list[dict]:
-    """
-    Phase 1: Generate LLM tool schemas for DSP operators.
-
-    Returns list of OpenAI-compatible Function Calling schemas
-    that enable LLM to control DSP operators.
-    """
-    return ToolCallingSchemaGenerator.get_all_schemas()
+_validate_audio_with_phase1_constraints = (
+    audio_tune_runtime.validate_audio_with_phase1_constraints
+)
 
 
-def _get_phase1_system_prompt() -> str:
-    """
-    Phase 1: Get system prompt for LLM with DSP tool guidance.
-
-    Returns instruction prompt for Claude/GPT with tool usage guidelines
-    and safety constraints.
-    """
-    return ToolCallingSchemaGenerator.get_system_prompt()
+_generate_phase1_tool_schemas = audio_tune_runtime.generate_phase1_tool_schemas
 
 
-def _env_int(name: str, default: int, min_value: int, max_value: int) -> int:
-    try:
-        value = int(os.environ.get(name, str(default)).strip())
-    except Exception:
-        value = int(default)
-    return max(min_value, min(max_value, value))
+_get_phase1_system_prompt = audio_tune_runtime.get_phase1_system_prompt
+
+
+_env_int = audio_tune_runtime.env_int
 
 
 def run_audio_tune(
@@ -553,7 +421,10 @@ def run_audio_tune(
                 winner = str(auto_judge.get("winner") or "").strip().lower()
                 if winner == "after":
                     _log_info(
-                        "run_audio_tune_iteration_stop " "round=%s reason=after_better",
+                        (
+                            "run_audio_tune_iteration_stop "
+                            "round=%s reason=after_better"
+                        ),
                         round_index,
                     )
                     break
@@ -592,7 +463,7 @@ def run_audio_tune(
             out["iteration_history"] = iteration_history
             if iteration_history and selected_round <= len(iteration_history):
                 selected_item = iteration_history[selected_round - 1]
-                out["agent_cognition"] = dict((selected_item.get("cognition") or {}))
+                out["agent_cognition"] = dict(selected_item.get("cognition") or {})
             if isinstance(out.get("agent_debug"), dict):
                 out["agent_debug"]["outer_rounds"] = len(iteration_history)
                 out["agent_debug"]["selected_round"] = int(selected_round)
@@ -754,18 +625,15 @@ def llm_parse_prompt(
     prompt: str,
     api_key_override: str | None = None,
 ) -> JsonDict:
-    return prompt_parse_service.run_llm_parse_prompt(
+    return llm_prompt_parse.run_llm_parse_prompt(
         prompt=prompt,
         api_key_override=api_key_override,
         parse_style_from_prompt_fn=parse_style_from_prompt,
-        current_trace_ids_fn=trace_logging.current_trace_ids,
+        current_trace_ids_fn=current_trace_ids,
         trace_span_fn=_trace_span,
         trace_emit_fn=_trace_emit,
         log_info_fn=_log_info,
         log_warning_fn=_log_warning,
-        infer_api_style_from_url_fn=llm_parse_http.infer_api_style_from_url,
-        build_prompt_parse_payload_fn=(llm_parse_http.build_prompt_parse_payload),
-        parse_openai_style_response_fn=(llm_parse_http.parse_openai_style_response),
         span_root=SPAN_LLM_PARSE_ROOT,
         span_http=SPAN_LLM_PARSE_HTTP,
         span_parse_response=SPAN_LLM_PARSE_PARSE_RESPONSE,

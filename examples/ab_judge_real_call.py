@@ -1,4 +1,4 @@
-"""Compatibility shim for examples/api/ab_judge_real_call.py."""
+"""兼容层转发：examples/api/ab_judge_real_call.py."""
 
 import runpy
 from pathlib import Path

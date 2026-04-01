@@ -15,7 +15,7 @@ from typing import Dict, List, Tuple
 ROOT = Path(__file__).resolve().parent
 
 MAPPING: Dict[str, str] = {
-    # unit
+    # 单元测试
     "test_decision_engine.py": "unit/test_decision_engine.py",
     "test_context_aware_policy.py": "unit/test_context_aware_policy.py",
     "test_decision_engine_history_semantics.py": "unit/test_decision_engine_history_semantics.py",
@@ -30,22 +30,22 @@ MAPPING: Dict[str, str] = {
     "test_application_logging_and_summary.py": "unit/test_application_logging_and_summary.py",
     "test_backends_set_default.py": "unit/test_backends_set_default.py",
     "test_claudefandai_tools.py": "unit/test_claudefandai_tools.py",
-    # integration / api
+    # 集成 / API 测试
     "test_decision_governance_api.py": "integration/test_decision_governance_api.py",
     "test_mic_auto_tune_api.py": "integration/test_mic_auto_tune_api.py",
     "test_audio_ab_judge_api.py": "integration/test_audio_ab_judge_api.py",
     "test_phase4_api_contract_snapshot.py": "integration/test_phase4_api_contract_snapshot.py",
     "test_style_auto_tune_api.py": "integration/test_style_auto_tune_api.py",
     "test_ws_request_id_trace_integration.py": "integration/test_ws_request_id_trace_integration.py",
-    # smoke
+    # 冒烟测试
     "test_ab_judge_full_api_smoke.py": "smoke/test_ab_judge_full_api_smoke.py",
     "test_ab_judge_port_alive.py": "smoke/test_ab_judge_port_alive.py",
-    # hardware
+    # 硬件测试
     "test_hardware_backends.py": "hardware/test_hardware_backends.py",
     "test_miniaudio_backend.py": "hardware/test_miniaudio_backend.py",
     "test_hardware_contract.py": "hardware/test_hardware_contract.py",
     "test_mcp_hardware_capabilities.py": "hardware/test_mcp_hardware_capabilities.py",
-    # additional unmapped files
+    # 额外未归类文件
     "test_tune_llm_adapter.py": "unit/test_tune_llm_adapter.py",
     "test_tune_orchestrator.py": "unit/test_tune_orchestrator.py",
     "test_phase1_exception_consistency.py": "integration/test_phase1_exception_consistency.py",
@@ -62,7 +62,7 @@ def plan_moves() -> List[Tuple[Path, Path]]:
         if src.exists():
             moves.append((src, dst))
         else:
-            # if source absent, skip
+            # 源文件不存在时跳过
             continue
     return moves
 
@@ -74,7 +74,7 @@ def ensure_dirs(paths: List[Path]):
 
 
 def apply_moves(moves: List[Tuple[Path, Path]], dry_run: bool = True):
-    # keep backups outside of tests/ to avoid pytest import-name conflicts
+    # 备份目录放在 tests/ 之外，避免 pytest 导入名冲突
     backup_dir = ROOT.parent / "tests_backup"
     backup_dir.mkdir(exist_ok=True)
 
@@ -86,11 +86,11 @@ def apply_moves(moves: List[Tuple[Path, Path]], dry_run: bool = True):
             print(f"  [dry-run] would backup to: {backup_path}")
             continue
 
-        # backup original
+        # 先备份原文件
         shutil.copy2(src, backup_path)
         ensure_dirs([dst_abs])
 
-        # if destination exists, keep existing and move source to backup
+        # 若目标已存在，则保留目标并仅保留源文件备份
         if dst_abs.exists():
             print(
                 f"  destination exists: {dst_abs}, leaving destination and keeping backup of source"

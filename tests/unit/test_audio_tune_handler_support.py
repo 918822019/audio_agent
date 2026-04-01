@@ -1,3 +1,4 @@
+import importlib
 from io import BytesIO
 from typing import cast
 
@@ -9,6 +10,14 @@ from audio_agent.api.tune import handler_support as hs
 
 def make_upload_file(name: str = "demo.wav") -> UploadFile:
     return UploadFile(filename=name, file=BytesIO(b"audio-bytes"))
+
+
+def test_tune_telemetry_aliases_resolve_to_api_telemetry():
+    telemetry = importlib.import_module("audio_agent.api.telemetry")
+
+    assert importlib.import_module("audio_agent.api.tune.handler_support") is telemetry
+    assert importlib.import_module("audio_agent.api.tune.event_facade") is telemetry
+    assert importlib.import_module("audio_agent.api.tune.trace_logging") is telemetry
 
 
 def test_build_tune_query_context_normalizes_ids_and_flags():

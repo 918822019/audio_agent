@@ -87,7 +87,7 @@ class BufferedInputStream:
             self._sd_stream.start()
             return
 
-        # fallback: use backend.open_input_stream and read in background
+        # 回退方案：使用 backend.open_input_stream 并在后台线程读取
         stream = self.backend.open_input_stream(
             self.device_id, self.samplerate, self.channels
         )
@@ -100,7 +100,7 @@ class BufferedInputStream:
                     except Exception:
                         data = None
                     if data is None:
-                        # avoid busy loop
+                        # 避免空转导致 CPU 忙等
                         time.sleep(0.01)
                         continue
                     if self.callback:

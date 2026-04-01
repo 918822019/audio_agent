@@ -8,7 +8,7 @@
 
 from __future__ import annotations
 
-from audio_agent.request.audio_tune import test_audio_tune
+from audio_agent.extensions.request_tools.audio_tune import test_audio_tune
 
 
 def main() -> None:

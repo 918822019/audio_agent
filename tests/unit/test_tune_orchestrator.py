@@ -1,7 +1,11 @@
+import importlib
 import time
 import numpy as np
 
 from audio_agent.api.tune import orchestrator
+from audio_agent.domain.agent import (
+    run_agent_tuning as run_domain_agent_tuning,
+)
 
 
 def _mk_emit_recorder():
@@ -11,6 +15,18 @@ def _mk_emit_recorder():
         events.append(kwargs)
 
     return events, _emit_event_fn
+
+
+def test_orchestrator_with_design_is_domain_alias():
+    assert orchestrator.run_agent_tuning_with_design is run_domain_agent_tuning
+
+
+def test_orchestrator_module_alias_resolves_to_tune_package():
+    assert importlib.import_module(
+        "audio_agent.api.tune.orchestrator"
+    ) is importlib.import_module(
+        "audio_agent.api.tune",
+    )
 
 
 def test_orchestrator_stops_on_fit_good_immediately():
@@ -24,7 +40,12 @@ def test_orchestrator_stops_on_fit_good_immediately():
 
     def extract_features_fn(applied, sr):
         _ = applied, sr
-        return {"avg_rms_db": -47.0, "peak_db": -20.0, "dynamic_span_db": 10.0, "bands": {}}
+        return {
+            "avg_rms_db": -47.0,
+            "peak_db": -20.0,
+            "dynamic_span_db": 10.0,
+            "bands": {},
+        }
 
     def evaluate_step_fn(features, target):
         _ = features, target
@@ -82,7 +103,12 @@ def test_orchestrator_max_steps_is_clamped_to_12_and_runs():
 
     def extract_features_fn(applied, sr):
         _ = applied, sr
-        return {"avg_rms_db": -60.0, "peak_db": -30.0, "dynamic_span_db": 12.0, "bands": {}}
+        return {
+            "avg_rms_db": -60.0,
+            "peak_db": -30.0,
+            "dynamic_span_db": 12.0,
+            "bands": {},
+        }
 
     def evaluate_step_fn(features, target):
         _ = features, target
@@ -110,7 +136,11 @@ def test_orchestrator_max_steps_is_clamped_to_12_and_runs():
         extract_features_fn=extract_features_fn,
         evaluate_step_fn=evaluate_step_fn,
         numeric_step_fn=numeric_step_fn,
-        llm_step_fn=lambda **kwargs: {"next_profile": kwargs["profile"], "thought": "", "llm_used": False},
+        llm_step_fn=lambda **kwargs: {
+            "next_profile": kwargs["profile"],
+            "thought": "",
+            "llm_used": False,
+        },
         default_profile_fn=lambda: {"gain_db": 0.0},
         emit_event_fn=emit_fn,
     )
@@ -129,7 +159,12 @@ def test_orchestrator_respects_min_step_ms():
 
     def extract_features_fn(applied, sr):
         _ = applied, sr
-        return {"avg_rms_db": -55.0, "peak_db": -25.0, "dynamic_span_db": 10.0, "bands": {}}
+        return {
+            "avg_rms_db": -55.0,
+            "peak_db": -25.0,
+            "dynamic_span_db": 10.0,
+            "bands": {},
+        }
 
     def evaluate_step_fn(features, target):
         _ = features, target
@@ -158,7 +193,11 @@ def test_orchestrator_respects_min_step_ms():
         extract_features_fn=extract_features_fn,
         evaluate_step_fn=evaluate_step_fn,
         numeric_step_fn=numeric_step_fn,
-        llm_step_fn=lambda **kwargs: {"next_profile": kwargs["profile"], "thought": "", "llm_used": False},
+        llm_step_fn=lambda **kwargs: {
+            "next_profile": kwargs["profile"],
+            "thought": "",
+            "llm_used": False,
+        },
         default_profile_fn=lambda: {"gain_db": 0.0},
         emit_event_fn=lambda **kwargs: None,
     )
@@ -180,7 +219,12 @@ def test_orchestrator_propagates_error_code_from_llm_step():
 
     def extract_features_fn(applied, sr):
         _ = applied, sr
-        return {"avg_rms_db": -58.0, "peak_db": -26.0, "dynamic_span_db": 11.0, "bands": {}}
+        return {
+            "avg_rms_db": -58.0,
+            "peak_db": -26.0,
+            "dynamic_span_db": 11.0,
+            "bands": {},
+        }
 
     def evaluate_step_fn(features, target):
         _ = features, target
@@ -275,7 +319,11 @@ def test_orchestrator_rollback_to_best_when_late_steps_degrade():
         extract_features_fn=extract_features_fn,
         evaluate_step_fn=evaluate_step_fn,
         numeric_step_fn=numeric_step_fn,
-        llm_step_fn=lambda **kwargs: {"next_profile": kwargs["profile"], "thought": "", "llm_used": False},
+        llm_step_fn=lambda **kwargs: {
+            "next_profile": kwargs["profile"],
+            "thought": "",
+            "llm_used": False,
+        },
         default_profile_fn=lambda: {"gain_db": 0.0},
         emit_event_fn=lambda **kwargs: None,
     )
@@ -295,7 +343,12 @@ def test_orchestrator_first_step_llm_no_change_forces_numeric_fallback():
 
     def extract_features_fn(applied, sr):
         _ = applied, sr
-        return {"avg_rms_db": -58.0, "peak_db": -20.0, "dynamic_span_db": 12.0, "bands": {}}
+        return {
+            "avg_rms_db": -58.0,
+            "peak_db": -20.0,
+            "dynamic_span_db": 12.0,
+            "bands": {},
+        }
 
     def evaluate_step_fn(features, target):
         _ = target
@@ -335,7 +388,13 @@ def test_orchestrator_first_step_llm_no_change_forces_numeric_fallback():
         evaluate_step_fn=evaluate_step_fn,
         numeric_step_fn=numeric_step_fn,
         llm_step_fn=llm_step_fn,
-        default_profile_fn=lambda: {"gain_db": 0.0, "compressor_ratio": 2.0, "compressor_threshold_db": -18.0, "eq_low_db": 0.0, "eq_presence_db": 0.0},
+        default_profile_fn=lambda: {
+            "gain_db": 0.0,
+            "compressor_ratio": 2.0,
+            "compressor_threshold_db": -18.0,
+            "eq_low_db": 0.0,
+            "eq_presence_db": 0.0,
+        },
         emit_event_fn=lambda **kwargs: None,
     )
 
@@ -354,7 +413,12 @@ def test_orchestrator_thought_fallback_when_empty():
 
     def extract_features_fn(applied, sr):
         _ = applied, sr
-        return {"avg_rms_db": -58.0, "peak_db": -20.0, "dynamic_span_db": 10.0, "bands": {}}
+        return {
+            "avg_rms_db": -58.0,
+            "peak_db": -20.0,
+            "dynamic_span_db": 10.0,
+            "bands": {},
+        }
 
     def evaluate_step_fn(features, target):
         _ = target
@@ -393,7 +457,13 @@ def test_orchestrator_thought_fallback_when_empty():
         evaluate_step_fn=evaluate_step_fn,
         numeric_step_fn=numeric_step_fn,
         llm_step_fn=llm_step_fn,
-        default_profile_fn=lambda: {"gain_db": 0.0, "compressor_ratio": 2.0, "compressor_threshold_db": -18.0, "eq_low_db": 0.0, "eq_presence_db": 0.0},
+        default_profile_fn=lambda: {
+            "gain_db": 0.0,
+            "compressor_ratio": 2.0,
+            "compressor_threshold_db": -18.0,
+            "eq_low_db": 0.0,
+            "eq_presence_db": 0.0,
+        },
         emit_event_fn=lambda **kwargs: None,
     )
 
@@ -414,7 +484,12 @@ def test_orchestrator_use_llm_true_without_key_falls_back_numeric():
 
     def extract_features_fn(applied, sr):
         _ = applied, sr
-        return {"avg_rms_db": -59.0, "peak_db": -23.0, "dynamic_span_db": 9.0, "bands": {}}
+        return {
+            "avg_rms_db": -59.0,
+            "peak_db": -23.0,
+            "dynamic_span_db": 9.0,
+            "bands": {},
+        }
 
     def evaluate_step_fn(features, target):
         _ = features, target

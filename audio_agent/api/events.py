@@ -1,15 +1,16 @@
 import asyncio
-import logging
 import time
 import uuid
 from contextvars import ContextVar
 from typing import Any, Set
 from fastapi import WebSocket
 
+from audio_agent.logs import get_logger
+
 _connections: Set[WebSocket] = set()
 _lock = asyncio.Lock()
 _loop: asyncio.AbstractEventLoop | None = None
-logger = logging.getLogger("audio_agent.api.events")
+logger = get_logger("audio_agent.api.events")
 
 _trace_request_id_var: ContextVar[str] = ContextVar("trace_request_id", default="")
 _trace_trace_id_var: ContextVar[str] = ContextVar("trace_trace_id", default="")
@@ -69,7 +70,11 @@ def summarize_for_trace(
             )
             for v in list(value)[:max_items]
         ]
-        out: dict[str, Any] = {"type": type(value).__name__, "len": len(value), "items": items}
+        out: dict[str, Any] = {
+            "type": type(value).__name__,
+            "len": len(value),
+            "items": items,
+        }
         if len(value) > max_items:
             out["truncated"] = True
         return out
@@ -229,7 +234,9 @@ def _normalize_event(event: Any) -> dict:
 
     event_id = raw.get("event_id")
     if not isinstance(event_id, str) or not event_id:
-        event_id = _stable_event_id(str(request_id), str(trace_id), int(seq), str(event_type))
+        event_id = _stable_event_id(
+            str(request_id), str(trace_id), int(seq), str(event_type)
+        )
 
     normalized = {
         "event_id": event_id,

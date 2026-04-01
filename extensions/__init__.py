@@ -1,1 +1,1 @@
-"""Compatibility shim package for legacy extensions imports."""
+"""历史扩展导入兼容包。"""

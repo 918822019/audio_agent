@@ -11,7 +11,7 @@
   function include(path) {
     var xhr = new XMLHttpRequest();
     try {
-      // Parse-time synchronous include keeps existing DOMContentLoaded-based scripts working.
+      // 解析阶段使用同步 include，保证现有基于 DOMContentLoaded 的脚本仍可正常执行。
       xhr.open('GET', path, false);
       xhr.send(null);
       if (xhr.status >= 200 && xhr.status < 300) {

@@ -1,4 +1,4 @@
-"""Compatibility shim for examples/hardware/stream_demo.py."""
+"""兼容层转发：examples/hardware/stream_demo.py."""
 
 import runpy
 import sys

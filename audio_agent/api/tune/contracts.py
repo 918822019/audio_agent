@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-from dataclasses import dataclass
 from typing import Any
 
 # =========================================================
@@ -74,43 +73,3 @@ STYLE_PROMPT_HINTS: dict[str, dict[str, Any]] = {
         "weight": 1.2,
     },
 }
-
-
-@dataclass(slots=True)
-class TuneRequestDefaults:
-    """
-    /api/audio/tune 接口默认入参契约。
-
-    为什么要有这个 dataclass？
-    --------------------------
-    1) 把“默认值来源”集中管理，避免散落在多个函数里；
-    2) 便于未来在接口层/文档层做统一引用；
-    3) 提升可测试性（可直接实例化并断言默认配置）。
-
-    字段说明：
-    --------
-    - mode:
-        默认调优模式。当前主链路固定 agent（direct 仅作回退）。
-    - max_steps:
-        默认最大迭代步数（实际会在 orchestrator 内再次钳制）。
-    - min_step_ms:
-        每步最小时长（ms），用于避免前端动画/日志“瞬间跳完”。
-    - use_llm:
-        表单字段的默认值（字符串形式），由 _parse_bool_form 解析。
-    - prompt:
-        默认空提示词。
-    - llm_api_key:
-        默认空请求级 key（为空时走环境变量或数值回退）。
-
-    注意：
-    ----
-    这里字段类型与 Form 入参保持一致（如 use_llm 为 str），
-    是为了减少“默认值与接口解析语义不一致”的风险。
-    """
-
-    mode: str = "agent"
-    max_steps: int = 5
-    min_step_ms: int = 120
-    use_llm: str = "true"
-    prompt: str = ""
-    llm_api_key: str = ""

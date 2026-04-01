@@ -1,11 +1,10 @@
 """
-Audio-RAG Memory System - Phase 2 Implementation
+Audio-RAG 记忆系统 - 第二阶段实现
 
-This module implements style memory and retrieval using CLAP embeddings.
-Enables LLM to learn from professional reference tracks and apply similar
-styles to user audio.
+本模块基于 CLAP 向量实现风格记忆与检索。
+它使 LLM 能够从专业参考音轨中学习，并将相近风格应用到用户音频。
 
-Full design specification: docs/planning/PHASE_1_DETAILED_DESIGN.md (extends to Phase 2)
+完整设计说明见：docs/planning/PHASE_1_DETAILED_DESIGN.md（扩展到第二阶段）
 """
 
 from typing import Dict, List, Tuple, Any, Optional
@@ -15,32 +14,32 @@ from dataclasses import dataclass
 
 @dataclass
 class StyleReference:
-    """A reference audio track with extracted style characteristics."""
+    """带有已提取风格特征的参考音轨。"""
 
     track_id: str
     title: str
-    style_tags: List[str]  # e.g., ["warm", "bright", "punchy"]
-    clap_embedding: Optional[np.ndarray] = None  # CLAP model embedding
-    dsp_params: Optional[Dict[str, Any]] = None  # Applied DSP parameters
+    style_tags: List[str]  # 例如： ["warm", "bright", "punchy"]
+    clap_embedding: Optional[np.ndarray] = None  # CLAP 模型向量
+    dsp_params: Optional[Dict[str, Any]] = None  # 已应用的 DSP 参数
 
 
 class AudioRAGSystem:
     """
-    Audio Retrieval-Augmented Generation system using CLAP embeddings.
+    使用 CLAP 向量的音频检索增强生成系统。
 
-    Allows the agent to:
-    1. Build a knowledge base of professional reference tracks
-    2. Extract CLAP embeddings from user audio
-    3. Retrieve similar professional presets
-    4. Apply learned parameters to user audio
+    支持智能体执行：
+    1. 构建专业参考音轨知识库
+    2. 从用户音频提取 CLAP 向量
+    3. 检索相似的专业预设
+    4. 将学习到的参数应用到用户音频
     """
 
     def __init__(self, embedding_dim: int = 512):
         """
-        Initialize Audio-RAG system.
+        初始化 Audio-RAG 系统。
 
-        Args:
-            embedding_dim: Dimension of CLAP embeddings (default 512 for CLAP-LAION)
+        参数：
+            embedding_dim: CLAP 向量维度（CLAP-LAION 默认 512）
         """
         self.embedding_dim = embedding_dim
         self.references: Dict[str, StyleReference] = {}
@@ -55,14 +54,14 @@ class AudioRAGSystem:
         dsp_params: Dict[str, Any],
     ) -> None:
         """
-        Add a professional reference track to the knowledge base.
+        将一条专业参考音轨加入知识库。
 
-        Args:
-            track_id: Unique identifier for the track
-            title: Track name/description
-            style_tags: Human-readable style descriptors
-            clap_embedding: CLAP model embedding vector
-            dsp_params: DSP parameters that achieve this style
+        参数：
+            track_id: 音轨唯一标识
+            title: 音轨名称/描述
+            style_tags: 可读的风格标签
+            clap_embedding: CLAP 模型向量
+            dsp_params: 实现该风格的 DSP 参数
         """
         if clap_embedding.shape[0] != self.embedding_dim:
             raise ValueError(
@@ -87,21 +86,21 @@ class AudioRAGSystem:
         top_k: int = 5,
     ) -> List[Tuple[StyleReference, float]]:
         """
-        Retrieve most similar professional styles for user audio.
+        为用户音频检索最相似的专业风格。
 
-        Uses cosine similarity on CLAP embeddings.
+        基于 CLAP 向量使用余弦相似度。
 
-        Args:
-            user_embedding: CLAP embedding of user audio
-            top_k: Number of results to return
+        参数：
+            user_embedding: 用户音频的 CLAP 向量
+            top_k: 返回结果数量
 
-        Returns:
-            List of (StyleReference, similarity_score) tuples, ranked by similarity
+        返回：
+            按相似度排序的 (StyleReference, similarity_score) 列表
         """
         if len(self.embeddings_index) == 0:
             return []
 
-        # Normalize embeddings for cosine similarity
+        # 为余弦相似度计算做向量归一化
         user_norm = user_embedding / (np.linalg.norm(user_embedding) + 1e-8)
 
         similarities = []
@@ -110,7 +109,7 @@ class AudioRAGSystem:
             similarity = np.dot(user_norm, ref_norm)
             similarities.append((track_id, similarity))
 
-        # Sort by similarity (descending) and return top_k
+        # 按相似度降序排序并返回 top_k
         similarities.sort(key=lambda x: x[1], reverse=True)
 
         results = []
@@ -126,16 +125,16 @@ class AudioRAGSystem:
         user_prompt: str,
     ) -> Dict[str, Any]:
         """
-        Get style recommendations and suggested DSP parameters.
+        获取风格推荐与建议的 DSP 参数。
 
-        Args:
-            user_embedding: CLAP embedding of user audio
-            user_prompt: User's style description (e.g., "warmer, more punchy")
+        参数：
+            user_embedding: 用户音频的 CLAP 向量
+            user_prompt: 用户风格描述（例如“更暖、更有冲击力”）
 
-        Returns:
-            Dict with recommendations, tags, and suggested parameters
+        返回：
+            包含推荐结果、标签和建议参数的字典
         """
-        # Retrieve similar styles
+        # 检索相似风格
         similar_styles = self.retrieve_similar_styles(user_embedding, top_k=3)
 
         if not similar_styles:
@@ -157,14 +156,14 @@ class AudioRAGSystem:
                 }
             )
 
-            # Average DSP parameters (weighted by similarity)
+            # 对 DSP 参数按相似度加权求均值
             if reference.dsp_params:
                 for param_name, param_value in reference.dsp_params.items():
                     if param_name not in aggregated_params:
                         aggregated_params[param_name] = []
                     aggregated_params[param_name].append((param_value, similarity))
 
-        # Calculate weighted average for parameters
+        # 计算各参数的加权平均值
         suggested_params = {}
         for param_name, values_with_weights in aggregated_params.items():
             if values_with_weights:
@@ -180,7 +179,7 @@ class AudioRAGSystem:
         }
 
     def get_knowledge_base_stats(self) -> Dict[str, Any]:
-        """Get statistics about the reference knowledge base."""
+        """获取参考知识库的统计信息。"""
         return {
             "num_references": len(self.references),
             "embedding_dim": self.embedding_dim,
@@ -192,9 +191,9 @@ class AudioRAGSystem:
 
 class CLAPEmbeddingSimulator:
     """
-    Simulator for CLAP embeddings (for testing without the actual model).
+    CLAP 向量模拟器（用于无真实模型时的测试）。
 
-    In production, use the actual CLAP model from:
+    生产环境请使用真实 CLAP 模型：
     https://github.com/openai/CLAP
     """
 
@@ -203,8 +202,8 @@ class CLAPEmbeddingSimulator:
         dimension: int = 512,
         seed: Optional[int] = None,
     ) -> np.ndarray:
-        """Generate a synthetic CLAP embedding for testing."""
+        """生成用于测试的模拟 CLAP 向量。"""
         if seed is not None:
             np.random.seed(seed)
         embedding = np.random.randn(dimension).astype(np.float32)
-        return embedding / np.linalg.norm(embedding)  # Normalize
+        return embedding / np.linalg.norm(embedding)  # 归一化

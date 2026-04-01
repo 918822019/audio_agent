@@ -1,1 +1,1 @@
-"""Audio request tools (AB judge, audio tuning)."""
+"""音频请求工具（AB 评测、音频调优）。"""

@@ -1,1 +1,1 @@
-"""Compatibility shim for audio_agent.extensions.request_tools."""
+"""兼容层转发：audio_agent.extensions.request_tools."""

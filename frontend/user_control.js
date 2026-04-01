@@ -1,4 +1,4 @@
-// user_control.js
+// user_control.js：用户控制页逻辑
 
 document.addEventListener('DOMContentLoaded', ()=>{
   const { setBtnLoading, setResultState } = window.UIHelpers || {};

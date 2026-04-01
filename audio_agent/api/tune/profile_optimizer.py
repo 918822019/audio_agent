@@ -54,28 +54,28 @@ def normalize_agent_profile(profile: dict[str, Any]) -> dict[str, float]:
     # 先构造默认模板，确保字段齐全
     out = default_agent_profile()
 
-    # gain
+    # 总增益
     out["gain_db"] = max(-30.0, min(20.0, float(profile.get("gain_db", 0.0))))
 
-    # compressor ratio
+    # 压缩比
     out["compressor_ratio"] = max(
         1.0,
         min(8.0, float(profile.get("compressor_ratio", 2.0))),
     )
 
-    # compressor threshold
+    # 压缩阈值
     out["compressor_threshold_db"] = max(
         -40.0,
         min(-4.0, float(profile.get("compressor_threshold_db", -18.0))),
     )
 
-    # EQ low
+    # 低频 EQ
     out["eq_low_db"] = max(
         -6.0,
         min(6.0, float(profile.get("eq_low_db", 0.0))),
     )
 
-    # EQ presence
+    # 存在感 EQ
     out["eq_presence_db"] = max(
         -6.0,
         min(6.0, float(profile.get("eq_presence_db", 0.0))),
@@ -139,11 +139,11 @@ def apply_soft_compressor(
     # 这样包络只跟踪“音量”变化，不跟踪单个波形周期
     win_len = max(1, int(sr * 0.05))
     sq = arr * arr
-    # uniform_filter1d：均值滑动窗口（等价于 moving-average）
+    # uniform_filter1d：均值滑动窗口（等价于滑动平均）
     # 优于 cumsum 差分的原因：cumsum 在长音频（>10s）时累加和达到 1e8+，
     # 相邻两个大数相减丢失有效位数（灾难性抵消），导致 rms_sq 偶发跳变
     # → 增益突变 → 可听到的 click/pop
-    # mode="nearest" 使边界外样本复制边界值（比 zero-padding 更稳定）
+    # mode="nearest" 使边界外样本复制边界值（比零填充更稳定）
     rms_sq = uniform_filter1d(sq, size=win_len, mode="nearest", origin=0)
     # 下限钳制防止 log10(0) = -inf
     rms_sq = np.maximum(rms_sq, 1e-24)
@@ -163,13 +163,13 @@ def apply_soft_compressor(
     slope = 1.0 - 1.0 / ratio
 
     gain_db = np.zeros_like(over_db)
-    # Knee 以下（over_db ≤ -half_knee）：不压缩，gain_db 保持 0
-    # Knee 区间内：二次曲线 gain = -slope * (over + half_knee)² / (2 * knee_width)
+    # 拐点区以下（over_db ≤ -half_knee）：不压缩，gain_db 保持 0
+    # 拐点区内：二次曲线 gain = -slope * (over + half_knee)² / (2 * knee_width)
     # 在 over_db = -half_knee 处导数为 0（与 0dB 平滑行接）
     # 在 over_db = +half_knee 处导数 = -slope（与线性压缩段平滑行接）
     in_knee = (over_db > -half_knee) & (over_db < half_knee)
     gain_db[in_knee] = -slope * (over_db[in_knee] + half_knee) ** 2 / (2.0 * knee_width)
-    # Knee 以上：标准线性压缩 gain = -over_db * slope
+    # 拐点区以上：标准线性压缩 gain = -over_db * slope
     above = over_db >= half_knee
     gain_db[above] = -over_db[above] * slope
 
@@ -229,14 +229,14 @@ def _low_shelf_sos(freq: float, gain_db: float, sr: int) -> np.ndarray:
     返回:
       shape=(1, 6) 的 sos 数组，可直接用于 scipy.signal.sosfilt
     """
-    # A = 10^(gain_db/40) = sqrt(线性增益)
+    # A = 10^(gain_db/40) = 线性增益的平方根
     # 当 gain_db=6 时，A = 10^0.15 ≈ 1.41，对应低频提升约 6dB
     A = float(10 ** (gain_db / 40.0))
     # w0：目标频率的归一化角频率（弧度/样本）
     w0 = 2.0 * np.pi * freq / sr
     cos_w0 = np.cos(w0)
     sin_w0 = np.sin(w0)
-    # alpha 控制过渡带宽度；sqrt(2) 对应 Q≈0.707（Butterworth 最平坦响应）
+    # alpha 控制过渡带宽度；sqrt(2) 对应 Q≈0.707（巴特沃斯最平坦响应）
     alpha = sin_w0 / 2.0 * np.sqrt(2.0)
 
     # 以下系数公式来自 Audio EQ Cookbook 的 lowShelf 部分
@@ -282,7 +282,7 @@ def _presence_peak_sos(freq: float, gain_db: float, q: float, sr: int) -> np.nda
     # alpha = sin(w0) / (2*Q)：Q 越大 alpha 越小，频带越窄
     alpha = sin_w0 / (2.0 * q)
 
-    # Peaking EQ 系数（Audio EQ Cookbook）
+    # 峰值均衡器系数（Audio EQ Cookbook 公式）
     b0 = 1.0 + alpha * A
     b1 = -2.0 * cos_w0
     b2 = 1.0 - alpha * A
@@ -369,8 +369,8 @@ def apply_agent_profile(
     out = arr * gain_linear
 
     # ── 第 2 步：两段参量 EQ ──
-    # low-shelf 200Hz：控制低频温暖度
-    # presence peak 3500Hz：控制人声存在感
+    # 低架滤波 200Hz：控制低频温暖度
+    # 存在感峰值 3500Hz：控制人声存在感
     eq_low = float(profile.get("eq_low_db", 0.0))
     eq_pres = float(profile.get("eq_presence_db", 0.0))
     out = _apply_eq(out, eq_low, eq_pres, sr)

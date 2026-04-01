@@ -1,4 +1,4 @@
-"""Compatibility shim for examples/realtime/run_mic_realtime.py."""
+"""兼容层转发：examples/realtime/run_mic_realtime.py."""
 
 import runpy
 import sys

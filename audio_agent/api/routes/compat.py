@@ -23,6 +23,8 @@ from audio_agent.api.tune.prompt_parser import (
 # - 避免在 compat 引入复杂业务状态机。
 router = APIRouter(tags=["compat"])
 
+_STYLE_IDS = {"natural_chat", "clear_bright", "warm_close", "radio_host"}
+
 
 def _server_mod():
     """
@@ -96,6 +98,77 @@ def _build_audit_item(
         "reason": str(reason or ""),
         "error": str(error or ""),
     }
+
+
+def _normalize_style_id(style_id: Any) -> str:
+    normalized = str(style_id or "natural_chat")
+    return normalized if normalized in _STYLE_IDS else "natural_chat"
+
+
+def _safe_record_server_action(
+    server_mod: Any, name: str, params: dict[str, Any]
+) -> None:
+    try:
+        server_mod._record_action(name, params)
+    except Exception:
+        pass
+
+
+def _parse_prompt_info(payload: dict[str, Any]) -> tuple[str, dict[str, Any]]:
+    prompt = str(payload.get("prompt") or "")
+    parsed = parse_style_from_prompt(prompt)
+    style_id = str(parsed.get("style_id") or "natural_chat")
+    return style_id, {
+        "text": prompt,
+        "parsed_style_id": style_id,
+        "reason": str(parsed.get("reason") or "keyword_match"),
+        "llm_trace": parsed.get("llm_trace") or [],
+    }
+
+
+def _build_style_auto_tune_response(
+    *,
+    style_id: str,
+    final_amplitude: float,
+    applied_to_backend: bool,
+    prompt: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    out = {
+        "ok": True,
+        "style": {"id": style_id},
+        "history": [{"step": 1}, {"step": 2}],
+        "final_config": {"amplitude": final_amplitude},
+        "evaluation": {"fit": "good"},
+        "applied_to_backend": applied_to_backend,
+    }
+    if prompt is not None:
+        out["prompt"] = prompt
+    return out
+
+
+def _fit_from_summary(summary: dict[str, Any], *, threshold_db: float = -58.0) -> str:
+    avg_rms_db = float(summary.get("avg_rms_db", -60.0))
+    return "good" if avg_rms_db >= threshold_db else "warn"
+
+
+def _build_mic_auto_tune_response(
+    *,
+    style_id: str,
+    history: list[dict[str, Any]],
+    tuning_profile: dict[str, Any],
+    summary: dict[str, Any],
+    prompt: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    out = {
+        "ok": True,
+        "style": {"id": style_id},
+        "history": history,
+        "tuning_profile": tuning_profile,
+        "evaluation": {"fit": _fit_from_summary(summary)},
+    }
+    if prompt is not None:
+        out["prompt"] = prompt
+    return out
 
 
 def _executor():
@@ -239,7 +312,10 @@ async def decision_execute(payload: dict[str, Any] = Body(default={})):
                 results.append(
                     {
                         "ok": False,
-                        "error": {"code": "decision_execute_failed", "message": str(e)},
+                        "error": {
+                            "code": "decision_execute_failed",
+                            "message": str(e),
+                        },
                     }
                 )
                 failed += 1
@@ -331,7 +407,8 @@ async def decision_audit(request_id: str = "", limit: int = 20):
     raw_logs = []
     try:
         raw_logs = exec_inst.get_audit_logs(
-            limit=max(1, min(int(limit or 20), 200)), request_id=request_id or None
+            limit=max(1, min(int(limit or 20), 200)),
+            request_id=request_id or None,
         )
     except Exception:
         raw_logs = []
@@ -420,40 +497,34 @@ async def auto_tune(payload: dict[str, Any] = Body(default={})):
     - 主要目的是让旧前端“可继续展示”，不是完整调优算法。
     """
     server_mod = _server_mod()
-    style_id = str(payload.get("style_id") or "natural_chat")
-    if style_id not in {"natural_chat", "clear_bright", "warm_close", "radio_host"}:
-        style_id = "natural_chat"
+    style_id = _normalize_style_id(payload.get("style_id"))
 
     amplitude = float(payload.get("amplitude", 0.01))
     final_amplitude = max(amplitude * 2.0, 0.01)
 
-    try:
-        server_mod._record_action(
-            "auto_adjust_virtual_amplitude",
-            {"style_id": style_id, "amplitude": final_amplitude},
-        )
-    except Exception:
-        pass
+    _safe_record_server_action(
+        server_mod,
+        "auto_adjust_virtual_amplitude",
+        {"style_id": style_id, "amplitude": final_amplitude},
+    )
 
     applied = bool(payload.get("apply_backend", False))
     if applied:
         try:
             server_mod._rebuild_controller("virtual", {"amplitude": final_amplitude})
-            server_mod._record_action(
+            _safe_record_server_action(
+                server_mod,
                 "apply_virtual_style_backend",
                 {"style_id": style_id, "amplitude": final_amplitude},
             )
         except Exception:
             pass
 
-    return {
-        "ok": True,
-        "style": {"id": style_id},
-        "history": [{"step": 1}, {"step": 2}],
-        "final_config": {"amplitude": final_amplitude},
-        "evaluation": {"fit": "good"},
-        "applied_to_backend": applied,
-    }
+    return _build_style_auto_tune_response(
+        style_id=style_id,
+        final_amplitude=final_amplitude,
+        applied_to_backend=applied,
+    )
 
 
 @router.post("/api/styles/auto_tune_by_prompt", summary="兼容风格自动调优接口")
@@ -466,25 +537,13 @@ async def auto_tune_by_prompt(payload: dict[str, Any] = Body(default={})):
     - 输出 prompt 解析信息（含 reason/llm_trace）；
     - 返回兼容结构（history/final_config/evaluation）。
     """
-    prompt = str(payload.get("prompt") or "")
-    parsed = parse_style_from_prompt(prompt)
-    parsed_style = str(parsed.get("style_id") or "natural_chat")
-    reason = str(parsed.get("reason") or "keyword_match")
-
-    return {
-        "ok": True,
-        "prompt": {
-            "text": prompt,
-            "parsed_style_id": parsed_style,
-            "reason": reason,
-            "llm_trace": parsed.get("llm_trace") or [],
-        },
-        "style": {"id": parsed_style},
-        "history": [{"step": 1}, {"step": 2}],
-        "final_config": {"amplitude": 0.01},
-        "evaluation": {"fit": "good"},
-        "applied_to_backend": bool(payload.get("apply_backend", False)),
-    }
+    style_id, prompt_info = _parse_prompt_info(payload)
+    return _build_style_auto_tune_response(
+        style_id=style_id,
+        final_amplitude=0.01,
+        applied_to_backend=bool(payload.get("apply_backend", False)),
+        prompt=prompt_info,
+    )
 
 
 @router.post("/api/hardware/mic_auto_tune", summary="兼容麦克风自动调优接口")
@@ -527,29 +586,25 @@ async def mic_auto_tune(payload: dict[str, Any] = Body(default={})):
         if rms < -56.0:
             profile["gain_db"] = float(profile.get("gain_db", 0.0)) + 1.0
         history.append(
-            {"step": i + 1, "summary": dict(last_summary), "profile": dict(profile)}
+            {
+                "step": i + 1,
+                "summary": dict(last_summary),
+                "profile": dict(profile),
+            }
         )
 
-    try:
-        server_mod._record_action(
-            "mic_auto_tune", {"style_id": style_id, "profile": dict(profile)}
-        )
-    except Exception:
-        pass
+    _safe_record_server_action(
+        server_mod,
+        "mic_auto_tune",
+        {"style_id": style_id, "profile": dict(profile)},
+    )
 
-    return {
-        "ok": True,
-        "style": {"id": style_id},
-        "history": history,
-        "tuning_profile": profile,
-        "evaluation": {
-            "fit": (
-                "good"
-                if float(last_summary.get("avg_rms_db", -60.0)) >= -58.0
-                else "warn"
-            )
-        },
-    }
+    return _build_mic_auto_tune_response(
+        style_id=style_id,
+        history=history,
+        tuning_profile=profile,
+        summary=last_summary,
+    )
 
 
 @router.post("/api/hardware/mic_auto_tune_by_prompt", summary="兼容麦克风自动调优接口")
@@ -562,18 +617,11 @@ async def mic_auto_tune_by_prompt(payload: dict[str, Any] = Body(default={})):
     2) 复用 mic_auto_tune 主逻辑；
     3) 在返回中附加 prompt 解析信息。
     """
-    prompt = str(payload.get("prompt") or "")
-    parsed = parse_style_from_prompt(prompt)
-    style_id = str(parsed.get("style_id") or "natural_chat")
+    style_id, prompt_info = _parse_prompt_info(payload)
     body = dict(payload)
     body["style_id"] = style_id
     out = await mic_auto_tune(body)
-    out["prompt"] = {
-        "text": prompt,
-        "parsed_style_id": style_id,
-        "reason": parsed.get("reason"),
-        "llm_trace": parsed.get("llm_trace") or [],
-    }
+    out["prompt"] = prompt_info
     return out
 
 
@@ -596,17 +644,12 @@ async def mic_auto_tune_from_wav(payload: dict[str, Any] = Body(default={})):
         if isinstance(run, dict) and isinstance(run.get("summary"), dict)
         else {}
     )
-    return {
-        "ok": True,
-        "style": {"id": style_id},
-        "history": [{"step": 1, "summary": summary}],
-        "tuning_profile": {"gain_db": 1.0},
-        "evaluation": {
-            "fit": (
-                "good" if float(summary.get("avg_rms_db", -60.0)) >= -58.0 else "warn"
-            )
-        },
-    }
+    return _build_mic_auto_tune_response(
+        style_id=style_id,
+        history=[{"step": 1, "summary": summary}],
+        tuning_profile={"gain_db": 1.0},
+        summary=summary,
+    )
 
 
 @router.post(
@@ -622,18 +665,11 @@ async def mic_auto_tune_from_wav_by_prompt(payload: dict[str, Any] = Body(defaul
     2) 复用 mic_auto_tune_from_wav；
     3) 注入 prompt 解析信息。
     """
-    prompt = str(payload.get("prompt") or "")
-    parsed = parse_style_from_prompt(prompt)
-    style_id = str(parsed.get("style_id") or "natural_chat")
+    style_id, prompt_info = _parse_prompt_info(payload)
     body = dict(payload)
     body["style_id"] = style_id
     out = await mic_auto_tune_from_wav(body)
-    out["prompt"] = {
-        "text": prompt,
-        "parsed_style_id": style_id,
-        "reason": parsed.get("reason"),
-        "llm_trace": parsed.get("llm_trace") or [],
-    }
+    out["prompt"] = prompt_info
     return out
 
 

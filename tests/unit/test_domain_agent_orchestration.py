@@ -1,6 +1,11 @@
 import numpy as np
 
 from audio_agent.domain.agent.orchestration import run_agent_tuning_loop
+from audio_agent.domain.agent.orchestrator import run_agent_tuning_core
+
+
+def test_orchestration_package_exports_canonical_loop():
+    assert run_agent_tuning_loop is run_agent_tuning_core
 
 
 def test_orchestration_loop_stops_immediately_on_good_fit():

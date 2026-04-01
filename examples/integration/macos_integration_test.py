@@ -41,7 +41,7 @@ def main():
         print("No default input device; exiting")
         return
 
-        # Prefer backend open_input_stream (will use sounddevice if available)
+        # 优先使用 backend.open_input_stream（若可用会走 sounddevice）
         dev_index = None
         if isinstance(default_in, dict):
             dev_index = default_in.get("sd_index") or default_in.get("index")

@@ -2,7 +2,13 @@ import logging
 from collections import deque
 from typing import Any
 
+from audio_agent.logs import attach_buffer_handler
+from audio_agent.logs import detach_buffer_handler
+from audio_agent.logs import get_logger
 from .models import ApplicationComponents, ApplicationSettings
+
+
+logger = get_logger(__name__)
 
 
 class Application:
@@ -94,7 +100,7 @@ class Application:
             self._call_if_exists(self.hardware, "open_streams")
 
         self._status = "running"
-        logging.getLogger(__name__).info("Application started")
+        logger.info("Application started")
         return self
 
     def stop(self):
@@ -113,7 +119,7 @@ class Application:
 
         self._call_if_exists(self.hardware, "close_streams")
         self._status = "stopped"
-        logging.getLogger(__name__).info("Application stopped")
+        logger.info("Application stopped")
         self._detach_log_handler()
         return self
 
@@ -249,39 +255,10 @@ class Application:
         """
         if self._log_handler is not None:
             return
-
-        class _BufferHandler(logging.Handler):
-            """
-            内部日志处理器：将 LogRecord 转成结构化字典写入环形缓冲。
-            """
-
-            def __init__(self, buffer_ref):
-                super().__init__()
-                self.buffer_ref = buffer_ref
-
-            def emit(self, record):
-                try:
-                    message = self.format(record)
-                except Exception:
-                    message = record.getMessage()
-                self.buffer_ref.appendleft(
-                    {
-                        "ts": record.created,
-                        "level": record.levelname,
-                        "msg": message,
-                    }
-                )
-
-        root = logging.getLogger()
-        self._prev_root_level = root.level
-        if root.level > logging.INFO:
-            root.setLevel(logging.INFO)
-
-        handler = _BufferHandler(self._log_buffer)
-        formatter = logging.Formatter("%(asctime)s %(levelname)s %(name)s: %(message)s")
-        handler.setFormatter(formatter)
-        root.addHandler(handler)
-        self._log_handler = handler
+        self._log_handler, self._prev_root_level = attach_buffer_handler(
+            self._log_buffer,
+            min_level=logging.INFO,
+        )
 
     def _detach_log_handler(self):
         """
@@ -291,15 +268,6 @@ class Application:
         """
         if self._log_handler is None:
             return
-        root = logging.getLogger()
-        try:
-            root.removeHandler(self._log_handler)
-        except Exception:
-            pass
-        if self._prev_root_level is not None:
-            try:
-                root.setLevel(self._prev_root_level)
-            except Exception:
-                pass
+        detach_buffer_handler(self._log_handler, self._prev_root_level)
         self._prev_root_level = None
         self._log_handler = None

@@ -19,5 +19,5 @@ def test_supports_sample_rate_edge():
     mb = MockBackend()
     default = mb.get_default_input()
     assert mb.supports_sample_rate(default.get("id"), 48000)
-    # very different rate should be False
+    # 与默认采样率差异较大时应返回 False
     assert not mb.supports_sample_rate(default.get("id"), 8000)

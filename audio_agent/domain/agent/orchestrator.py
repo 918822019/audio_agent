@@ -1,19 +1,279 @@
 from __future__ import annotations
 
+from dataclasses import dataclass
 import time
-from typing import Any
+from typing import Any, Callable, cast
 
 import numpy as np
 
-from .design import (
-    ApplyProfileFn,
-    DefaultProfileFn,
-    EvaluateStepFn,
-    ExtractFeaturesFn,
-    LlmStepFn,
-    NumericStepFn,
-)
+from audio_agent.logs import get_logger
 from .stage import stages
+from .types import BestState, CounterState, RuntimeState
+
+
+logger = get_logger(__name__)
+
+ApplyProfileFn = Callable[[np.ndarray, dict[str, float]], np.ndarray]
+ExtractFeaturesFn = Callable[[np.ndarray, int], dict[str, Any]]
+EvaluateStepFn = Callable[[dict[str, Any], float], dict[str, Any]]
+NumericStepFn = Callable[..., dict[str, float]]
+LlmStepFn = Callable[..., dict[str, Any]]
+DefaultProfileFn = Callable[[], dict[str, float]]
+EmitEventFn = Callable[..., None]
+
+
+@dataclass(frozen=True)
+class UserIntent:
+    """用户对目标声音的结构化偏好。"""
+
+    warmth: float | None = None
+    clarity: float | None = None
+    brightness: float | None = None
+    vocal_presence: float | None = None
+    dynamic_naturalness: float | None = None
+    loudness_preference: float | None = None
+    sibilance_tolerance: float | None = None
+    notes: str | None = None
+
+
+@dataclass(frozen=True)
+class AgentRunRequest:
+    """一次调参运行请求的数据载体。"""
+
+    audio_data: np.ndarray
+    samplerate: int
+    style_id: str
+    target_center: float
+    max_steps: int
+    min_step_ms: int
+    use_llm: bool
+    request_api_key: str
+    request_id: str
+    trace_id: str
+    filename: str
+    initial_profile: dict[str, float] | None = None
+    user_intent: UserIntent | None = None
+
+
+@dataclass(frozen=True)
+class AgentRuntimeDesign:
+    """运行时依赖注入集合（DSP、评估、策略与事件上报）。"""
+
+    apply_profile_fn: ApplyProfileFn
+    extract_features_fn: ExtractFeaturesFn
+    evaluate_step_fn: EvaluateStepFn
+    numeric_step_fn: NumericStepFn
+    llm_step_fn: LlmStepFn
+    default_profile_fn: DefaultProfileFn
+    emit_event_fn: EmitEventFn
+
+
+def _init_runtime(
+    *,
+    audio_data: np.ndarray,
+    samplerate: int,
+    target_center: float,
+    max_steps: int,
+    min_step_ms: int,
+    use_llm: bool,
+    request_api_key: str,
+    initial_profile: dict[str, float] | None,
+    default_profile_fn: DefaultProfileFn,
+    extract_features_fn: ExtractFeaturesFn,
+    evaluate_step_fn: EvaluateStepFn,
+) -> RuntimeState:
+    steps = max(1, min(12, int(max_steps)))
+    step_min_ms = max(0, min(2000, int(min_step_ms)))
+
+    profile = (
+        dict(initial_profile)
+        if isinstance(initial_profile, dict) and initial_profile
+        else default_profile_fn()
+    )
+
+    history: list[dict[str, Any]] = []
+    actions: list[dict[str, Any]] = []
+    domain_events: list[dict[str, Any]] = []
+
+    applied = np.asarray(audio_data, dtype=np.float64)
+    final_features = extract_features_fn(applied, samplerate)
+    final_evaluation = evaluate_step_fn(final_features, target_center)
+    started_at = time.perf_counter()
+
+    llm_enabled = bool(use_llm and str(request_api_key or "").strip())
+
+    best = BestState(
+        score=float("inf"),
+        step=0,
+        profile=dict(profile),
+        features=None,
+        evaluation=None,
+        applied=applied.copy(),
+    )
+
+    counters = CounterState()
+
+    llm_invalid_error_codes = {
+        "llm_invalid_tool_name",
+        "llm_invalid_tool_args",
+        "llm_parse_failed",
+    }
+
+    domain_events.append(
+        {
+            "event_type": "upload_tune_started",
+            "payload": {
+                "mode": "agent",
+                "max_steps": steps,
+                "samplerate": int(samplerate),
+                "samples": int(np.asarray(audio_data).size),
+            },
+        }
+    )
+
+    return RuntimeState(
+        steps=steps,
+        step_min_ms=step_min_ms,
+        profile=profile,
+        history=history,
+        actions=actions,
+        domain_events=domain_events,
+        applied=applied,
+        final_features=final_features,
+        final_evaluation=final_evaluation,
+        started_at=started_at,
+        llm_enabled=llm_enabled,
+        best=best,
+        counters=counters,
+        llm_invalid_error_codes=llm_invalid_error_codes,
+        stop_reason="max_steps_reached",
+    )
+
+
+def _finalize_runtime(runtime: RuntimeState) -> dict[str, Any]:
+    if runtime.best.step > 0 and runtime.best.step != len(runtime.history):
+        runtime.actions.append(
+            {
+                "step": len(runtime.history),
+                "action": "rollback_to_best",
+                "reason": "best_checkpoint_selected",
+                "best_step": int(runtime.best.step),
+                "best_score": (
+                    round(float(runtime.best.score), 4)
+                    if np.isfinite(runtime.best.score)
+                    else None
+                ),
+            }
+        )
+        runtime.profile = dict(runtime.best.profile)
+        if runtime.best.applied is not None:
+            runtime.applied = runtime.best.applied
+        if runtime.best.features is not None:
+            runtime.final_features = runtime.best.features
+        if runtime.best.evaluation is not None:
+            runtime.final_evaluation = runtime.best.evaluation
+
+    total_elapsed_ms = (time.perf_counter() - runtime.started_at) * 1000.0
+    runtime.domain_events.append(
+        {
+            "event_type": "upload_tune_completed",
+            "payload": {
+                "steps": len(runtime.history),
+                "fit": (
+                    runtime.final_evaluation.get("fit")
+                    if runtime.final_evaluation
+                    else None
+                ),
+                "best_score": (
+                    round(float(runtime.best.score), 4)
+                    if np.isfinite(runtime.best.score)
+                    else None
+                ),
+                "best_step": int(runtime.best.step),
+                "stop_reason": runtime.stop_reason,
+                "total_elapsed_ms": round(total_elapsed_ms, 2),
+                "llm_invalid_count": int(runtime.counters.llm_invalid_count),
+                "forced_numeric_count": int(runtime.counters.forced_numeric_count),
+            },
+        }
+    )
+
+    return {
+        "applied_audio": runtime.applied,
+        "profile": runtime.profile,
+        "history": runtime.history,
+        "actions": runtime.actions,
+        "final_features": runtime.final_features,
+        "final_evaluation": runtime.final_evaluation,
+        "best_score": (
+            float(runtime.best.score) if np.isfinite(runtime.best.score) else None
+        ),
+        "best_step": int(runtime.best.step),
+        "steps": runtime.steps,
+        "step_min_ms": runtime.step_min_ms,
+        "stop_reason": runtime.stop_reason,
+        "total_elapsed_ms": total_elapsed_ms,
+        "agent_debug": {
+            "llm_invalid_count": int(runtime.counters.llm_invalid_count),
+            "forced_numeric_count": int(runtime.counters.forced_numeric_count),
+            "llm_cooldown_left": int(max(0, runtime.counters.llm_cooldown_left)),
+            "llm_debug": {
+                "enabled": bool(runtime.llm_enabled),
+                "invalid_error_codes": sorted(list(runtime.llm_invalid_error_codes)),
+            },
+        },
+        "domain_events": runtime.domain_events,
+    }
+
+
+def run_agent_tuning(
+    *, request: AgentRunRequest, design: AgentRuntimeDesign
+) -> dict[str, Any]:
+    logger.info(
+        (
+            "run_agent_tuning(domain entry) start "
+            "request_id=%s trace_id=%s filename=%s"
+        ),
+        request.request_id,
+        request.trace_id,
+        request.filename,
+    )
+
+    out = run_agent_tuning_core(
+        audio_data=request.audio_data,
+        samplerate=request.samplerate,
+        style_id=request.style_id,
+        target_center=request.target_center,
+        max_steps=request.max_steps,
+        min_step_ms=request.min_step_ms,
+        use_llm=request.use_llm,
+        request_api_key=request.request_api_key,
+        initial_profile=request.initial_profile,
+        apply_profile_fn=design.apply_profile_fn,
+        extract_features_fn=design.extract_features_fn,
+        evaluate_step_fn=design.evaluate_step_fn,
+        numeric_step_fn=design.numeric_step_fn,
+        llm_step_fn=design.llm_step_fn,
+        default_profile_fn=design.default_profile_fn,
+    )
+
+    for raw_event in out.get("domain_events", []):
+        if not isinstance(raw_event, dict):
+            continue
+        evt = cast(dict[str, Any], raw_event)
+        event_type = evt.get("event_type")
+        payload = evt.get("payload")
+        if not isinstance(event_type, str):
+            continue
+        design.emit_event_fn(
+            event_type=event_type,
+            request_id=request.request_id,
+            trace_id=request.trace_id,
+            payload=payload if isinstance(payload, dict) else {},
+        )
+
+    out.pop("domain_events", None)
+    return out
 
 
 def run_agent_tuning_core(
@@ -37,7 +297,7 @@ def run_agent_tuning_core(
 ) -> dict[str, Any]:
     """执行音频 Agent 调参主循环。"""
 
-    runtime = stages.init_runtime(
+    runtime = _init_runtime(
         audio_data=audio_data,
         samplerate=samplerate,
         target_center=target_center,
@@ -128,4 +388,4 @@ def run_agent_tuning_core(
             runtime.stop_reason = commit_result["stop_reason"]
             break
 
-    return stages.finalize_run(runtime)
+    return _finalize_runtime(runtime)

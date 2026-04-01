@@ -7,7 +7,7 @@ from typing import Any, Iterable, Optional
 
 try:
     import sounddevice as sd
-except Exception:  # pragma: no cover - optional dependency
+except Exception:  # pragma: no cover - 可选依赖
     sd = None
 
 from ..abstraction import AudioHardwareInterface, AudioDeviceInfo
@@ -16,45 +16,41 @@ from ..abstraction import AudioHardwareInterface, AudioDeviceInfo
 class SoundDeviceBackend(AudioHardwareInterface):
     def __init__(self) -> None:
         if sd is None:
-            raise RuntimeError(
-                "sounddevice not available; install via pip install sounddevice"
-            )
+            raise RuntimeError("未检测到 sounddevice，请先执行 pip install sounddevice")
         # 在初始化时可以选择自动扫描硬件并保存探测信息
         self.probe_info = self.probe_hardware()
 
     def list_devices(self) -> Iterable[AudioDeviceInfo]:
-        """Yield available devices as ``AudioDeviceInfo`` dicts.
+        """以 ``AudioDeviceInfo`` 字典形式返回可用设备。
 
-        The generator yields a lightweight dict per device so callers can
-        inspect fields such as ``name``, ``max_input_channels`` and
-        ``default_samplerate`` without importing sounddevice directly.
+        该生成器会为每个设备返回轻量字典，调用方无需直接依赖 sounddevice
+        即可读取 ``name``、``max_input_channels``、``default_samplerate`` 等字段。
         """
         for d in sd.query_devices():
             yield AudioDeviceInfo(d)
 
     def get_default_input(self) -> Optional[AudioDeviceInfo]:
-        """Return default input device info or ``None`` when unavailable."""
+        """返回默认输入设备信息；不可用时返回 ``None``。"""
         idx = sd.default.device[0]
         if idx is None:
             return None
         return AudioDeviceInfo(sd.query_devices(idx))
 
     def get_default_output(self) -> Optional[AudioDeviceInfo]:
-        """Return default output device info or ``None`` when unavailable."""
+        """返回默认输出设备信息；不可用时返回 ``None``。"""
         idx = sd.default.device[1]
         if idx is None:
             return None
         return AudioDeviceInfo(sd.query_devices(idx))
 
     def get_device_info(self, device_id: Any) -> AudioDeviceInfo:
-        """Return device info for ``device_id`` (delegates to sounddevice)."""
+        """返回 ``device_id`` 对应设备信息（委托给 sounddevice）。"""
         return AudioDeviceInfo(sd.query_devices(device_id))
 
     def supports_sample_rate(self, device_id: Any, rate: float) -> bool:
-        """Return True if device likely supports ``rate`` for input or output.
+        """若设备很可能支持 ``rate``（输入或输出），返回 True。
 
-        Uses sounddevice's check helpers and returns False only when both
-        input and output checks fail.
+        内部使用 sounddevice 的检查方法，仅当输入与输出检查均失败时才返回 False。
         """
         try:
             sd.check_input_settings(device=device_id, samplerate=rate)
@@ -67,9 +63,9 @@ class SoundDeviceBackend(AudioHardwareInterface):
                 return False
 
     def open_input_stream(self, device_id: Any, samplerate: float, channels: int):
-        """Return a sounddevice ``InputStream`` for the given parameters.
+        """按给定参数返回 sounddevice ``InputStream``。
 
-        The caller may use the returned object as a context manager::
+        调用方可将返回对象作为上下文管理器使用::
 
             with backend.open_input_stream(id, 48000, 1) as s:
                 frames = s.read(1024)
@@ -114,7 +110,7 @@ class SoundDeviceBackend(AudioHardwareInterface):
         return list(self.probe_info.get("card_models", []))
 
     def set_default_input(self, device_id: Any) -> bool:
-        """尝试设置 sounddevice 的默认输入设备（best-effort）。"""
+        """尝试设置 sounddevice 默认输入设备（尽力而为）。"""
         try:
             cur_out = sd.default.device[1] if sd.default.device is not None else None
             sd.default.device = (device_id, cur_out)
@@ -123,7 +119,7 @@ class SoundDeviceBackend(AudioHardwareInterface):
             return False
 
     def set_default_output(self, device_id: Any) -> bool:
-        """尝试设置 sounddevice 的默认输出设备（best-effort）。"""
+        """尝试设置 sounddevice 默认输出设备（尽力而为）。"""
         try:
             cur_in = sd.default.device[0] if sd.default.device is not None else None
             sd.default.device = (cur_in, device_id)

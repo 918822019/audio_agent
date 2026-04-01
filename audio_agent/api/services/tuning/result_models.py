@@ -38,10 +38,11 @@ class TuneServiceResult:
         data = _as_dict(raw)
         best_step = data.get("best_step")
         best_score = data.get("best_score")
+        mode = data.get("mode")
         return cls(
             raw=data,
             ok=bool(data.get("ok")),
-            mode=(str(data.get("mode")) if data.get("mode") is not None else None),
+            mode=(str(mode) if mode is not None else None),
             history=_as_list(data.get("history")),
             actions=_as_list(data.get("actions")),
             request=_as_dict(data.get("request")),
@@ -89,12 +90,12 @@ class ABJudgeServiceResult:
         data = _as_dict(raw)
         confidence = data.get("confidence")
         elapsed_ms = data.get("elapsed_ms")
+        winner = data.get("winner")
+        reason = data.get("reason")
         return cls(
             raw=data,
             ok=bool(data.get("ok")),
-            winner=(
-                str(data.get("winner")) if data.get("winner") is not None else None
-            ),
+            winner=(str(winner) if winner is not None else None),
             confidence=(
                 float(confidence) if isinstance(confidence, (int, float)) else None
             ),
@@ -102,9 +103,7 @@ class ABJudgeServiceResult:
                 float(elapsed_ms) if isinstance(elapsed_ms, (int, float)) else None
             ),
             scores=_as_dict(data.get("scores")),
-            reason=(
-                str(data.get("reason")) if data.get("reason") is not None else None
-            ),
+            reason=(str(reason) if reason is not None else None),
             error=_as_dict(data.get("error")),
         )
 
@@ -212,3 +211,12 @@ class ABJudgeTraceSummary:
             "scores": self.scores,
             "reason_preview": self.reason_preview,
         }
+
+
+__all__ = [
+    "TuneServiceResult",
+    "ABJudgeServiceResult",
+    "TuneChainSummary",
+    "TuneTraceSummary",
+    "ABJudgeTraceSummary",
+]

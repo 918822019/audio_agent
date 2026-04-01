@@ -1,11 +1,11 @@
 """
-Multi-Agent Coordination System - Phase 3 Implementation
+多智能体协同系统 - 第三阶段实现
 
-This module implements LangGraph-based multi-agent orchestration for audio mixing.
-Enables Mixer Agent, Mastering Agent, and Critic Agent to coordinate on optimal
-audio processing through structured state transitions.
+本模块实现基于 LangGraph 的多智能体音频混音编排。
+通过结构化状态流转，使 Mixer Agent、Mastering Agent 和 Critic Agent
+协同完成最优音频处理。
 
-Full design specification: docs/planning/INTEGRATION_STRATEGY.md Phase 3 section
+完整设计说明：docs/planning/INTEGRATION_STRATEGY.md 第三阶段章节
 """
 
 from typing import Dict, List, Any, Optional
@@ -14,20 +14,20 @@ from enum import Enum
 
 
 class AgentRole(Enum):
-    """Roles within the multi-agent mixing system."""
+    """多智能体混音系统中的角色定义。"""
 
-    MIXER = "mixer"  # Balance and dynamics for individual tracks
-    MASTERING = "mastering"  # Overall loudness and final processing
-    CRITIC = "critic"  # Quality evaluation and approval
+    MIXER = "mixer"  # 负责各轨道的平衡与动态
+    MASTERING = "mastering"  # 负责整体响度与最终处理
+    CRITIC = "critic"  # 负责质量评估与是否通过
 
 
 @dataclass
 class MixingState:
-    """State representation for multi-agent mixing workflow."""
+    """多智能体混音工作流的状态表示。"""
 
     iteration: int
     current_dsp_params: Dict[str, Any]
-    metrics: Dict[str, float]  # LUFS, THD, headroom, etc.
+    metrics: Dict[str, float]  # LUFS、THD、余量等指标
     history: List[Dict[str, Any]]
     approved: bool = False
     feedback: str = ""
@@ -35,13 +35,13 @@ class MixingState:
 
 class MultiAgentMixer:
     """
-    Coordinates multiple specialized agents for audio mixing.
+    协调多个专用智能体完成音频混音。
 
-    Workflow:
-    1. MIXER Agent: Adjusts per-track parameters (compressor, EQ)
-    2. MASTERING Agent: Adjusts loudness and total chain
-    3. CRITIC Agent: Evaluates quality, approves or requests changes
-    4. Repeat until satisfied
+    工作流：
+    1. MIXER Agent：调整分轨参数（压缩、EQ）
+    2. MASTERING Agent：调整整体响度与总线链路
+    3. CRITIC Agent：评估质量并决定通过或打回
+    4. 循环迭代直到满足目标
     """
 
     def __init__(self, max_iterations: int = 10):
@@ -53,7 +53,7 @@ class MultiAgentMixer:
         initial_dsp_params: Dict[str, Any],
         initial_metrics: Dict[str, float],
     ) -> MixingState:
-        """Initialize mixing workflow state."""
+        """初始化混音工作流状态。"""
         self.state = MixingState(
             iteration=0,
             current_dsp_params=initial_dsp_params.copy(),
@@ -70,20 +70,20 @@ class MultiAgentMixer:
         user_feedback: str,
     ) -> Dict[str, Any]:
         """
-        Mixer Agent: Adjust per-track dynamics and shaping.
+        Mixer Agent：调整分轨动态与音色塑形。
 
-        Responsibilities:
-        - Analyzes user feedback
-        - Adjusts compressor ratio/threshold
-        - Adjusts EQ to shape tone
-        - Returns proposed parameter changes
+        职责：
+        - 分析用户反馈
+        - 调整压缩比与阈值
+        - 调整 EQ 以塑造音色
+        - 返回建议参数改动
 
-        Args:
-            current_state: Current mixing state
-            user_feedback: User's description of desired changes
+        参数：
+            current_state: 当前混音状态
+            user_feedback: 用户对目标变化的描述
 
-        Returns:
-            Proposed DSP parameter modifications
+        返回：
+            建议的 DSP 参数改动
         """
         proposed_changes = {
             "agent": AgentRole.MIXER.value,
@@ -91,7 +91,7 @@ class MultiAgentMixer:
             "proposed_params": current_state.current_dsp_params.copy(),
         }
 
-        # Simple rule-based adjustments based on common keywords
+        # 基于常见关键词的简化规则调参
         feedback_lower = user_feedback.lower()
 
         if "compress" in feedback_lower or "squeeze" in feedback_lower:
@@ -114,26 +114,26 @@ class MultiAgentMixer:
         mixer_proposals: Dict[str, Any],
     ) -> Dict[str, Any]:
         """
-        Mastering Agent: Adjust loudness and final chain.
+        Mastering Agent：调整响度与最终处理链。
 
-        Responsibilities:
-        - Ensures target LUFS level
-        - Prevents clipping
-        - Adds final polish (compression, EQ)
-        - Returns integrated parameters
+        职责：
+        - 保证目标 LUFS
+        - 防止削波
+        - 进行最终润色（压缩、EQ）
+        - 返回整合后的参数
 
-        Args:
-            current_state: Current mixing state
-            mixer_proposals: Changes from Mixer Agent
+        参数：
+            current_state: 当前混音状态
+            mixer_proposals: 来自 Mixer Agent 的建议
 
-        Returns:
-            Final DSP parameters with loudness optimization
+        返回：
+            带响度优化的最终 DSP 参数
         """
         integrated_params = mixer_proposals.get("proposed_params", {})
 
-        # Mastering-level processing
+        # 母带层处理
         current_lufs = current_state.metrics.get("lufs", -23.0)
-        target_lufs = -14.0  # Standard mastering loudness
+        target_lufs = -14.0  # 常见母带响度目标
 
         integrated_params["final_gain_db"] = target_lufs - current_lufs
         integrated_params["master_limiter_threshold_db"] = -0.1
@@ -151,24 +151,24 @@ class MultiAgentMixer:
         audio_metrics: Dict[str, float],
     ) -> Dict[str, Any]:
         """
-        Critic Agent: Evaluate quality and approve/reject.
+        Critic Agent：评估质量并决定通过或打回。
 
-        Responsibilities:
-        - Check audio metrics (THD, headroom, etc.)
-        - Compare before/after using spectral analysis
-        - Approve (approved=True) or request changes
+        职责：
+        - 检查音频指标（THD、余量等）
+        - 对比处理前后质量
+        - 给出通过（approved=True）或修改建议
 
-        Args:
-            current_state: Current mixing state
-            mastering_params: Parameters from Mastering Agent
-            audio_metrics: Metrics of processed audio
+        参数：
+            current_state: 当前混音状态
+            mastering_params: Mastering Agent 的参数结果
+            audio_metrics: 处理后音频指标
 
-        Returns:
-            Approval decision and feedback
+        返回：
+            审批结论与反馈
         """
         integrated = mastering_params.get("integrated_params", {})
 
-        # Quality checks
+        # 质量检查
         thd = audio_metrics.get("thd", 0.0)
         headroom = audio_metrics.get("headroom_db", -3.0)
         clipping = audio_metrics.get("clipping", False)
@@ -204,33 +204,33 @@ class MultiAgentMixer:
         simulated_audio_metrics: Dict[str, float],
     ) -> Dict[str, Any]:
         """
-        Execute one complete mixing cycle with all three agents.
+        执行一轮完整的三智能体混音循环。
 
-        Args:
-            initial_state: Starting mixing state
-            user_feedback: User's desired changes
-            simulated_audio_metrics: Metrics from audio processing
+        参数：
+            initial_state: 初始混音状态
+            user_feedback: 用户期望的调整方向
+            simulated_audio_metrics: 音频处理得到的指标
 
-        Returns:
-            Complete cycle result with all agent outputs
+        返回：
+            含全部智能体输出的完整循环结果
         """
         self.state = initial_state
         self.state.iteration += 1
 
-        # Run all three agents in sequence
+        # 依次运行三个智能体
         mixer_output = self.mixer_agent_step(self.state, user_feedback)
         mastering_output = self.mastering_agent_step(self.state, mixer_output)
         critic_output = self.critic_agent_step(
             self.state, mastering_output, simulated_audio_metrics
         )
 
-        # Update state based on results
+        # 根据结果更新状态
         self.state.current_dsp_params = mastering_output.get("integrated_params", {})
         self.state.approved = critic_output.get("approved", False)
         self.state.feedback = critic_output.get("feedback", "")
         self.state.metrics.update(simulated_audio_metrics)
 
-        # Record in history
+        # 写入历史记录
         self.state.history.append(
             {
                 "iteration": self.state.iteration,
@@ -253,7 +253,7 @@ class MultiAgentMixer:
         }
 
     def get_workflow_summary(self) -> Dict[str, Any]:
-        """Get summary of multi-agent workflow."""
+        """获取多智能体工作流摘要。"""
         if not self.state:
             return {"status": "uninitialized"}
 

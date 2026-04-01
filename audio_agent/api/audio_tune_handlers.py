@@ -1,19 +1,13 @@
-"""兼容层：转发到 `audio_agent.api.routes.audio_tune_handlers`。"""
+"""兼容层：转发到 `audio_agent.api.routes.audio_tune`。"""
 
-from audio_agent.api.routes.audio_tune_handlers import _handle_tune_exception
-from audio_agent.api.routes.audio_tune_handlers import (
-    _handle_tune_service_error,
-)
-from audio_agent.api.routes.audio_tune_handlers import _handle_tune_success
-from audio_agent.api.routes.audio_tune_handlers import _run_tune_service
-from audio_agent.api.routes.audio_tune_handlers import (
-    handle_audio_ab_judge_endpoint,
-)
-from audio_agent.api.routes.audio_tune_handlers import (
-    handle_audio_tune_endpoint,
-)
-from audio_agent.api.routes.audio_tune_handlers import logger
-from audio_agent.api.routes.audio_tune_handlers import tune_service
+from audio_agent.api.routes.audio_tune import _handle_tune_exception
+from audio_agent.api.routes.audio_tune import _handle_tune_service_error
+from audio_agent.api.routes.audio_tune import _handle_tune_success
+from audio_agent.api.routes.audio_tune import _run_tune_service
+from audio_agent.api.routes.audio_tune import handle_audio_ab_judge_endpoint
+from audio_agent.api.routes.audio_tune import handle_audio_tune_endpoint
+from audio_agent.api.routes.audio_tune import logger
+from audio_agent.api.routes.audio_tune import tune_service
 
 __all__ = [
     "logger",

@@ -1,4 +1,4 @@
-"""Compatibility shim for examples/realtime/run_virtual_realtime.py."""
+"""兼容层转发：examples/realtime/run_virtual_realtime.py."""
 
 import runpy
 import sys

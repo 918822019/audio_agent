@@ -1,1 +1,1 @@
-"""Compatibility package for extensions under the audio_agent namespace."""
+"""audio_agent 命名空间下的 extensions 兼容包。"""

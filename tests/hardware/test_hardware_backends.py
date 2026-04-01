@@ -16,7 +16,7 @@ def test_mock_backend_basic():
     default_out = mb.get_default_output()
     assert default_out is not None
 
-    # supports_sample_rate should be True near default
+    # 在默认参数附近，supports_sample_rate 应返回 True
     assert mb.supports_sample_rate(
         default_in.get("id"), 48000
     ) or mb.supports_sample_rate(default_in.get("id"), 48000.0)
@@ -25,9 +25,9 @@ def test_mock_backend_basic():
 def test_mock_backend_stream_read():
     mb = MockBackend()
     default_in = mb.get_default_input()
-    # open stream and read a small number of frames
+    # 打开输入流并读取少量帧
     stream = mb.open_input_stream(default_in.get("id"), samplerate=48000, channels=1)
     with stream as s:
         data = s.read(64)
-        # basic sanity: data-like object (numpy array or list)
+        # 基础有效性检查：应返回可读数据对象（numpy 数组或列表）
         assert data is not None

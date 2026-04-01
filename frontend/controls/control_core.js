@@ -1,4 +1,4 @@
-// control_core.js - shared helpers and websocket glue
+// control_core.js：共享辅助函数与 WebSocket 粘合层
 
 function _getDevLogEl() {
   return document.getElementById('dev-panel-log');
@@ -251,12 +251,12 @@ const _logPanel = {
   },
 };
 
-// WebSocket manager: allow multiple listeners
+// 套接字管理器：支持多个事件监听器
 const _agentWS = {
   ws: null,
   handlers: [],
   connect() {
-    // avoid duplicate connections
+    // 避免重复连接
     if (this.ws && (this.ws.readyState === WebSocket.OPEN || this.ws.readyState === WebSocket.CONNECTING)) {
       devLog('ws_connect_skipped_already_active');
       return;
@@ -352,7 +352,7 @@ document.addEventListener('DOMContentLoaded', ()=>{
   devLog('developer_panel_ready');
 });
 
-// expose utilities
+// 暴露工具函数
 window.agentWS = _agentWS;
 window.addAgentWSHandler = (fn) => _agentWS.addHandler(fn);
 window.devLog = devLog;

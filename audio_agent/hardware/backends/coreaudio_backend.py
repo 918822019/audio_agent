@@ -10,12 +10,12 @@ from typing import Any, Iterable, Optional
 
 try:
     import AVFoundation
-except Exception:  # pragma: no cover - optional dep
+except Exception:  # pragma: no cover - 可选依赖
     AVFoundation = None
 
 try:
     import sounddevice as sd
-except Exception:  # pragma: no cover - optional dep
+except Exception:  # pragma: no cover - 可选依赖
     sd = None
 
 from ..abstraction import AudioHardwareInterface, AudioDeviceInfo
@@ -118,14 +118,13 @@ class CoreAudioBackend(AudioHardwareInterface):
         return list(getattr(self, "probe_info", {}).get("card_models", []))
 
     def list_devices(self) -> Iterable[AudioDeviceInfo]:
-        """Yield available devices discovered via AVFoundation and sounddevice.
+        """返回 AVFoundation 与 sounddevice 发现的可用设备。
 
-        AVFoundation is used to enumerate input devices (macOS only). If
-        ``sounddevice`` is available, its device list is merged as a fallback
-        and to provide output devices.
+        在 macOS 上优先用 AVFoundation 枚举输入设备；若 ``sounddevice``
+        可用，则合并其设备列表，作为回退并补充输出设备信息。
         """
         seen = set()
-        # AVFoundation inputs
+        # AVFoundation 输入设备
         if AVFoundation is not None:
             try:
                 for d in AVFoundation.AVCaptureDevice.devicesWithMediaType_(
@@ -137,10 +136,10 @@ class CoreAudioBackend(AudioHardwareInterface):
                     seen.add(uid)
                     yield AudioDeviceInfo(info)
             except Exception:
-                # best-effort: 忽略不可预期的 pyobjc 错误
+                # 尽力而为：忽略不可预期的 pyobjc 错误
                 pass
 
-        # sounddevice 全部设备（可能包含输出）
+            # sounddevice 全部设备（可能包含输出）
         if sd is not None:
             try:
                 for idx, d in enumerate(sd.query_devices()):
@@ -156,9 +155,9 @@ class CoreAudioBackend(AudioHardwareInterface):
                 pass
 
     def get_default_input(self) -> Optional[AudioDeviceInfo]:
-        """Return the default input device info, preferring sounddevice.
+        """返回默认输入设备信息，优先使用 sounddevice。
 
-        Falls back to AVFoundation when sounddevice is unavailable.
+        当 sounddevice 不可用时，回退到 AVFoundation。
         """
         if sd is not None:
             try:
@@ -187,10 +186,9 @@ class CoreAudioBackend(AudioHardwareInterface):
         return None
 
     def get_default_output(self) -> Optional[AudioDeviceInfo]:
-        """Return the default output device info when available.
+        """返回默认输出设备信息（若可用）。
 
-        AVFoundation does not provide a generic output enumeration, so this
-        method delegates to sounddevice when present.
+        AVFoundation 不提供通用输出枚举，因此优先委托 sounddevice。
         """
         if sd is not None:
             try:
@@ -203,10 +201,10 @@ class CoreAudioBackend(AudioHardwareInterface):
         return None
 
     def get_device_info(self, device_id: Any) -> AudioDeviceInfo:
-        """Resolve ``device_id`` to an ``AudioDeviceInfo``.
+        """将 ``device_id`` 解析为 ``AudioDeviceInfo``。
 
-        Accepts both sounddevice-style ids (``sd:<index>:<name>``) and
-        AVFoundation uniqueIDs. Raises ``KeyError`` if not found.
+        同时支持 sounddevice 风格 id（``sd:<index>:<name>``）与
+        AVFoundation uniqueID；找不到时抛出 ``KeyError``。
         """
         # 尝试以 sd_index 查找
         if (
@@ -241,10 +239,9 @@ class CoreAudioBackend(AudioHardwareInterface):
         raise KeyError(f"device {device_id} not found")
 
     def supports_sample_rate(self, device_id: Any, rate: float) -> bool:
-        """Check whether the device likely supports ``rate``.
+        """检查设备是否很可能支持 ``rate``。
 
-        Delegates to sounddevice checks when available; otherwise returns
-        True to avoid overly conservative failures.
+        若 sounddevice 可用则委托其检查；否则返回 True，避免过度保守。
         """
         if sd is not None:
             try:
@@ -266,9 +263,7 @@ class CoreAudioBackend(AudioHardwareInterface):
         return True
 
     def open_input_stream(self, device_id: Any, samplerate: float, channels: int):
-        """Open an input stream, preferring sounddevice but falling back to
-        AVAudioEngine when only pyobjc is available.
-        """
+        """打开输入流，优先 sounddevice，仅有 pyobjc 时回退 AVAudioEngine。"""
         # 优先使用 sounddevice（若可用），否则尝试使用 AVAudioEngine
         if sd is not None:
             # 如果 device_id 是 sd 风格 id，转换为索引
@@ -339,16 +334,16 @@ class CoreAudioBackend(AudioHardwareInterface):
                         AVFoundation.AVMediaTypeAudio
                     ):
                         if str(d.localizedName()) == str(name):
-                            # found matching UID
+                            # 找到匹配的 UID
                             return self.set_default_input(str(d.uniqueID()))
             except Exception:
                 pass
 
         # 回退到本地编译的 CoreAudio 工具（系统范围更改）
         if _coreaudio_util is not None and isinstance(device_id, str):
-            # accept AVFoundation UID directly
+            # 直接接受 AVFoundation UID
             uid = device_id
-            # if sd: style, attempt to map name->uid via AVFoundation
+            # 若为 sd: 风格 id，则尝试通过 AVFoundation 把名称映射为 uid
             if (
                 device_id.startswith("sd:")
                 and sd is not None
@@ -412,7 +407,7 @@ class CoreAudioBackend(AudioHardwareInterface):
                             break
                 except Exception:
                     pass
-            # If uid still starts with sd: then we can't use the CoreAudio tool
+            # 若 uid 仍是 sd: 前缀，则无法调用 CoreAudio 工具
             if uid.startswith("sd:"):
                 return False
             return _coreaudio_util.set_default_device(uid, mode="output")
@@ -450,11 +445,10 @@ class AVAudioEngineInputStream:
         self._lock = threading.Lock()
 
     def _tap_block(self, buffer, when):
-        """Callback invoked by AVAudioEngine: convert AVAudioPCMBuffer to numpy.
+        """AVAudioEngine 回调：将 AVAudioPCMBuffer 转为 numpy。
 
-        This method attempts multiple strategies (ctypes, memoryview) to
-        extract interleaved float data and enqueue it for ``read()``.
-        It must never raise to avoid disrupting the audio thread.
+        该方法会尝试多种策略（ctypes、memoryview）提取交错浮点数据并入队，
+        供 ``read()`` 使用。为避免打断音频线程，内部不得向外抛异常。
         """
         try:
             frame_len = int(buffer.frameLength())
@@ -669,7 +663,7 @@ class AVAudioEngineInputStream:
             data = np.concatenate(out_chunks, axis=0)
             if data.shape[0] > frames:
                 return data[:frames]
-            # pad if shorter
+            # 若长度不足则补零
             if data.shape[0] < frames:
                 pad = np.zeros(
                     (frames - data.shape[0], data.shape[1]), dtype=data.dtype

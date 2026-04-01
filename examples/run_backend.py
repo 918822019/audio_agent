@@ -1,4 +1,4 @@
-"""Compatibility shim for examples/startup/run_backend.py."""
+"""兼容层转发：examples/startup/run_backend.py."""
 
 import runpy
 import sys

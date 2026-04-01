@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from domain.agent.helpers import (
+from .utils import (
     call_numeric_step_compat,
     compute_combined_score,
     compute_step_elapsed_ms,

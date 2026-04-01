@@ -1,4 +1,4 @@
-"""Compatibility shim for examples/startup/serve_frontend.py."""
+"""兼容层转发：examples/startup/serve_frontend.py."""
 
 import runpy
 from pathlib import Path

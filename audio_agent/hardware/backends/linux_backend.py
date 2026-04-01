@@ -1,10 +1,10 @@
-"""Linux 后端：优先使用 `sounddevice`（PortAudio/ALSA/JACK），作为 ALSA/JACK 的实用回退实现。"""
+"""Linux 音频后端：优先使用 `sounddevice`（PortAudio/ALSA/JACK），作为 ALSA/JACK 的实用回退实现。"""
 
 from typing import Any, Iterable, Optional
 
 try:
     import sounddevice as sd
-except Exception:  # pragma: no cover - optional dependency
+except Exception:  # pragma: no cover - 可选依赖
     sd = None
 
 from ..abstraction import AudioHardwareInterface, AudioDeviceInfo
@@ -13,9 +13,7 @@ from ..abstraction import AudioHardwareInterface, AudioDeviceInfo
 class LinuxBackend(AudioHardwareInterface):
     def __init__(self, preferred_hostapi: Optional[str] = "ALSA") -> None:
         if sd is None:
-            raise RuntimeError(
-                "sounddevice not available; install via pip install sounddevice"
-            )
+            raise RuntimeError("未检测到 sounddevice，请先执行 pip install sounddevice")
         self._preferred_hostapi = preferred_hostapi
         self._hostapi_id = self._select_hostapi(preferred_hostapi)
 
@@ -31,12 +29,12 @@ class LinuxBackend(AudioHardwareInterface):
         return None
 
     def list_devices(self) -> Iterable[AudioDeviceInfo]:
-        """Yield devices reported by sounddevice/PortAudio."""
+        """返回 sounddevice/PortAudio 报告的设备列表。"""
         for d in sd.query_devices():
             yield AudioDeviceInfo(d)
 
     def get_default_input(self) -> Optional[AudioDeviceInfo]:
-        """Return the default input device info, or ``None`` on error."""
+        """返回默认输入设备信息；失败时返回 ``None``。"""
         try:
             idx = sd.default.device[0]
             if idx is None:
@@ -46,7 +44,7 @@ class LinuxBackend(AudioHardwareInterface):
             return None
 
     def get_default_output(self) -> Optional[AudioDeviceInfo]:
-        """Return the default output device info, or ``None`` on error."""
+        """返回默认输出设备信息；失败时返回 ``None``。"""
         try:
             idx = sd.default.device[1]
             if idx is None:
@@ -56,14 +54,13 @@ class LinuxBackend(AudioHardwareInterface):
             return None
 
     def get_device_info(self, device_id: Any) -> AudioDeviceInfo:
-        """Return device info for ``device_id`` (delegates to sounddevice)."""
+        """返回 ``device_id`` 对应设备信息（委托给 sounddevice）。"""
         return AudioDeviceInfo(sd.query_devices(device_id))
 
     def supports_sample_rate(self, device_id: Any, rate: float) -> bool:
-        """Return True when the device can likely run at ``rate``.
+        """若设备很可能能在 ``rate`` 下工作则返回 True。
 
-        Uses sounddevice checks for input/output settings. Returns False
-        only if both checks raise exceptions.
+        使用 sounddevice 输入/输出检查；仅当两者均抛异常时返回 False。
         """
         try:
             sd.check_input_settings(device=device_id, samplerate=rate)
@@ -76,10 +73,9 @@ class LinuxBackend(AudioHardwareInterface):
                 return False
 
     def open_input_stream(self, device_id: Any, samplerate: float, channels: int):
-        """Return a sounddevice ``InputStream`` configured for the hostapi.
+        """返回按 hostapi 配置的 sounddevice ``InputStream``。
 
-        If a preferred host API was selected during initialization, it will be
-        passed to the stream via the ``hostapi`` kwarg.
+        若初始化阶段选择了首选 host API，会通过 ``hostapi`` 参数传入。
         """
         kwargs = dict(device=device_id, samplerate=samplerate, channels=channels)
         if self._hostapi_id is not None:

@@ -1,4 +1,4 @@
-"""Windows 后端：优先使用 `sounddevice`（PortAudio/WASAPI），作为 WASAPI/ASIO 的实用回退实现。
+"""Windows 音频后端：优先使用 `sounddevice`（PortAudio/WASAPI），作为 WASAPI/ASIO 的实用回退实现。
 
 实现要点：
 - 若可用，优先选择 hostapi 名称中包含 "WASAPI" 的 hostapi（Windows 上通常为低延迟路径）。
@@ -9,7 +9,7 @@ from typing import Any, Iterable, Optional
 
 try:
     import sounddevice as sd
-except Exception:  # pragma: no cover - optional dependency
+except Exception:  # pragma: no cover - 可选依赖
     sd = None
 
 from ..abstraction import AudioHardwareInterface, AudioDeviceInfo
@@ -23,9 +23,7 @@ except Exception:
 class WindowsBackend(AudioHardwareInterface):
     def __init__(self, preferred_hostapi: Optional[str] = "WASAPI") -> None:
         if sd is None:
-            raise RuntimeError(
-                "sounddevice not available; install via pip install sounddevice"
-            )
+            raise RuntimeError("未检测到 sounddevice，请先执行 pip install sounddevice")
         self._preferred_hostapi = preferred_hostapi
         self._hostapi_id = self._select_hostapi(preferred_hostapi)
         # 自动探测并缓存硬件摘要
@@ -114,12 +112,12 @@ class WindowsBackend(AudioHardwareInterface):
         return None
 
     def list_devices(self) -> Iterable[AudioDeviceInfo]:
-        """Yield devices reported by sounddevice/PortAudio on Windows."""
+        """返回 Windows 上 sounddevice/PortAudio 报告的设备列表。"""
         for d in sd.query_devices():
             yield AudioDeviceInfo(d)
 
     def get_default_input(self) -> Optional[AudioDeviceInfo]:
-        """Return default input device info or ``None`` on error."""
+        """返回默认输入设备信息；失败时返回 ``None``。"""
         try:
             idx = sd.default.device[0]
             if idx is None:
@@ -129,7 +127,7 @@ class WindowsBackend(AudioHardwareInterface):
             return None
 
     def get_default_output(self) -> Optional[AudioDeviceInfo]:
-        """Return default output device info or ``None`` on error."""
+        """返回默认输出设备信息；失败时返回 ``None``。"""
         try:
             idx = sd.default.device[1]
             if idx is None:
@@ -139,14 +137,13 @@ class WindowsBackend(AudioHardwareInterface):
             return None
 
     def get_device_info(self, device_id: Any) -> AudioDeviceInfo:
-        """Return device info for ``device_id`` (delegates to sounddevice)."""
+        """返回 ``device_id`` 对应设备信息（委托给 sounddevice）。"""
         return AudioDeviceInfo(sd.query_devices(device_id))
 
     def supports_sample_rate(self, device_id: Any, rate: float) -> bool:
-        """Return True if the device supports ``rate`` (input/output).
+        """若设备支持 ``rate``（输入或输出）则返回 True。
 
-        Wraps sounddevice checks and returns False only if both input and
-        output checks fail.
+        封装 sounddevice 的输入/输出检查，仅在两者都失败时返回 False。
         """
         try:
             sd.check_input_settings(device=device_id, samplerate=rate)
@@ -159,9 +156,9 @@ class WindowsBackend(AudioHardwareInterface):
                 return False
 
     def open_input_stream(self, device_id: Any, samplerate: float, channels: int):
-        """Return a sounddevice ``InputStream`` configured for the hostapi.
+        """返回按 hostapi 配置的 sounddevice ``InputStream``。
 
-        Preferred hostapi (e.g., WASAPI) will be applied when available.
+        若初始化时选中了首选 hostapi（例如 WASAPI），会在此优先应用。
         """
         kwargs = dict(device=device_id, samplerate=samplerate, channels=channels)
         if self._hostapi_id is not None:
@@ -169,10 +166,10 @@ class WindowsBackend(AudioHardwareInterface):
         return sd.InputStream(**kwargs)
 
     def set_default_input(self, device_id: Any) -> bool:
-        """Attempt to set default input device. Accepts sd: style id or a device name/ID."""
+        """尝试设置默认输入设备。支持 sd: 风格 id 或设备名称/ID。"""
         if _windows_util is None:
             return False
-        # If sd style, try map to friendly name
+        # 若为 sd 风格 id，尝试映射为可读设备名
         if (
             isinstance(device_id, str)
             and device_id.startswith("sd:")
@@ -189,7 +186,7 @@ class WindowsBackend(AudioHardwareInterface):
         return _windows_util.set_default_device(device_id, mode="input")
 
     def set_default_output(self, device_id: Any) -> bool:
-        """Attempt to set default output device. Accepts sd: style id or a device name/ID."""
+        """尝试设置默认输出设备。支持 sd: 风格 id 或设备名称/ID。"""
         if _windows_util is None:
             return False
         if (

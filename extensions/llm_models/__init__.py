@@ -1,1 +1,1 @@
-"""Compatibility shim for audio_agent.extensions.llm_models."""
+"""兼容层转发：audio_agent.extensions.llm_models."""

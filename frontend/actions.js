@@ -236,7 +236,7 @@ document.addEventListener('DOMContentLoaded', ()=>{
         loadAudit();
       }
     }catch(_){
-      // ignore
+      // 忽略该异常，避免影响页面其他逻辑
     }
   });
 });

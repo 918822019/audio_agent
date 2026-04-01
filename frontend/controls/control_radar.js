@@ -40,7 +40,7 @@ document.addEventListener('DOMContentLoaded', () => {
       ctx.closePath();
       ctx.stroke();
     }
-    // axes
+    // 坐标轴
     for (let i=0;i<labels.length;i++){
       const angle = (Math.PI * 2 / labels.length) * i - Math.PI/2;
       const x = center.x + Math.cos(angle) * radius;
@@ -80,7 +80,7 @@ document.addEventListener('DOMContentLoaded', () => {
     ctx.strokeStyle = 'rgba(11,105,255,0.9)';
     ctx.lineWidth = 2;
     ctx.stroke();
-    // draw points
+    // 绘制顶点
     for (let i=0;i<vals.length;i++){
       const v = Math.max(0, Math.min(1, vals[i]));
       const r = v * radius;
@@ -111,7 +111,7 @@ document.addEventListener('DOMContentLoaded', () => {
     }
   }
 
-  // simple animation between arrays
+  // 两组数据之间的简易过渡动画
   function animateTo(target, duration=400){
     const start = values.slice();
     const startTime = performance.now();
@@ -125,7 +125,7 @@ document.addEventListener('DOMContentLoaded', () => {
     requestAnimationFrame(step);
   }
 
-  // initial render
+  // 初次渲染
   render(values);
 
   document.getElementById('radar-random').addEventListener('click', ()=>{
@@ -133,7 +133,7 @@ document.addEventListener('DOMContentLoaded', () => {
     animateTo(rnd);
   });
 
-  // expose update method for external integration
+  // 暴露更新方法，供外部集成调用
   window.radarUpdate = (newVals)=>{
     if (!Array.isArray(newVals) || newVals.length !== labels.length) return;
     animateTo(newVals.map(v=>Math.max(0, Math.min(1, v))));

@@ -1,4 +1,4 @@
-"""Compatibility shim for examples/decision/decision_demo.py."""
+"""兼容层转发：examples/decision/decision_demo.py."""
 
 import runpy
 import sys

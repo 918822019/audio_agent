@@ -1,13 +1,12 @@
-"""Pure-Python CoreAudio helper using ctypes.
+"""基于 ctypes 的纯 Python CoreAudio 辅助工具。
 
-Provides `set_default_device(uid, mode)` which sets the system default
-input/output device by CoreAudio device UID. This implementation uses
-`ctypes` to call CoreAudio and CoreFoundation APIs directly and does not
-require compiling external code or installing additional system tools.
+提供 `set_default_device(uid, mode)`，可通过 CoreAudio 设备 UID
+设置系统默认输入/输出设备。本实现直接通过 `ctypes` 调用
+CoreAudio/CoreFoundation API，无需编译外部代码或安装额外系统工具。
 
-Limitations:
-- Requires macOS and the CoreAudio/CoreFoundation frameworks (present on macOS).
-- Relies on exported CoreAudio constants being available in the frameworks.
+限制：
+- 仅适用于 macOS，且依赖 CoreAudio/CoreFoundation 框架（macOS 自带）。
+- 依赖框架中可导出的 CoreAudio 常量。
 """
 
 from ctypes import (
@@ -39,7 +38,7 @@ def _load_frameworks():
         cf = CDLL(corefoundation_path)
         return coreaudio, cf
     except Exception:
-        # try find_library fallback
+        # 回退到 find_library 路径
         ca = find_library("CoreAudio")
         cfpath = find_library("CoreFoundation")
         if ca and cfpath:
@@ -50,9 +49,9 @@ def _load_frameworks():
 def set_default_device(
     uid: str, mode: str = "input", timeout: Optional[float] = 5.0
 ) -> bool:
-    """Set the system default device by CoreAudio UID.
+    """通过 CoreAudio UID 设置系统默认设备。
 
-    mode must be 'input' or 'output'. Returns True on success.
+    mode 必须是 'input' 或 'output'。成功返回 True。
     """
     if mode not in ("input", "output"):
         raise ValueError("mode must be 'input' or 'output'")
@@ -62,7 +61,7 @@ def set_default_device(
         return False
 
     try:
-        # Load constants exported by the framework
+        # 读取框架导出的常量
         kDeviceForUID = c_uint32.in_dll(
             coreaudio, "kAudioHardwarePropertyDeviceForUID"
         ).value
@@ -94,21 +93,21 @@ def set_default_device(
     except Exception:
         return False
 
-    # Prepare property address to map UID -> AudioDeviceID
+    # 准备属性地址：将 UID 映射到 AudioDeviceID
     addr = AudioObjectPropertyAddress(kDeviceForUID, kScopeGlobal, kElementMaster)
 
-    # Prepare inData: pointer to CFStringRef variable
+    # 准备 inData：指向 CFStringRef 变量的指针
     uid_ref = c_void_p(uid_cf)
     inQualifierDataSize = c_uint32(
         c_size_t(c_void_p).value if False else c_size_t().value
     )
-    # In practice we pass pointer to CFStringRef: size is sizeof(void*)
+    # 实际上传入的是 CFStringRef 指针：大小为 sizeof(void*)
     import ctypes
 
     inQualifierDataSize = c_uint32(ctypes.sizeof(c_void_p))
     inQualifierData = byref(uid_ref)
 
-    # Call AudioObjectGetPropertyData to get AudioDeviceID
+    # 调用 AudioObjectGetPropertyData 获取 AudioDeviceID
     AudioObjectGetPropertyData = coreaudio.AudioObjectGetPropertyData
     AudioObjectGetPropertyData.argtypes = [
         c_uint32,
@@ -132,13 +131,13 @@ def set_default_device(
     )
     if err != 0:
         try:
-            # release CFString
+            # 释放 CFString
             cf.CFRelease(uid_cf)
         except Exception:
             pass
         return False
 
-    # Now set default input/output device property
+    # 继续设置默认输入/输出设备属性
     selector = kDefaultInput if mode == "input" else kDefaultOutput
     addr2 = AudioObjectPropertyAddress(selector, kScopeGlobal, kElementMaster)
 

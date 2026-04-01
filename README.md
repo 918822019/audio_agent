@@ -96,7 +96,7 @@ export JD_UPSTREAM_API_KEY="<your_api_key>"
 1. 业务主实现优先在 `audio_agent/` 下修改。
 2. `audio_agent/extensions/*` 是当前扩展主路径；根目录 `extensions/` 是兼容层。
 3. `audio_agent/api/services/tuning/*` 是调优 canonical 路径；
-   `tuning_service.py` 等旧入口仅作 shim。
+   `audio_agent.api.services.tuning_service` 等旧导入通过包级兼容别名保留。
 4. 页面资源优先使用 `frontend/controls/` 与 `frontend/styles/`；
    `frontend/` 根下同名文件保留为兼容入口。
 
@@ -221,9 +221,10 @@ SKIP_RUNTIME=1 bash tools/check_e2e.sh
 
 - `fandai/` → `audio_agent/extensions/llm_models/`
 - `audio_agent/request/` → `audio_agent/extensions/request_tools/`
+- `audio_agent.request` 仅保留包级兼容导出，`audio_agent.request.*` 子模块 shim 已移除
 - 根目录 `extensions/` 收敛为兼容层
 - `audio_agent/mcp/` 收敛为兼容层（canonical 在 `audio_agent/hardware/`）
-- 旧 API shim（`audio_agent/api/audio_tune*.py`）固定为 routes 转发层
+- 旧 API shim 已继续收缩；当前仅保留 `audio_agent/api/audio_tune_handlers.py` 作为顶层兼容转发
 
 ### 6.2 自定义代码导入改造示例
 
@@ -246,7 +247,7 @@ from audio_agent.extensions.request_tools.ab_judge import ...
 - 根目录 `extensions/`：仅允许 Python shim，且必须转发到 `audio_agent.extensions.*`
 - `audio_agent/request/`：仅允许 shim，且必须转发到 `audio_agent.extensions.request_tools.*`
 - `audio_agent/mcp/`：仅允许 shim，且必须转发到 `audio_agent.hardware.*`
-- 旧 API shim：`audio_agent/api/audio_tune.py` 与 `audio_agent/api/audio_tune_handlers.py` 必须转发到 `audio_agent.api.routes.*`
+- 旧 API shim：`audio_agent/api/audio_tune_handlers.py` 必须转发到 `audio_agent.api.routes.audio_tune`
 
 ---
 

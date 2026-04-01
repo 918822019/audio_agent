@@ -1,10 +1,8 @@
-"""Provide hardware capability information for runtime startup.
+"""提供运行时启动所需的硬件能力信息。
 
-This module inspects available hardware backends and reports which
-operations that modify audio device configuration are supported.
+本模块会探测可用硬件后端，并报告哪些“设备配置修改类”操作受支持。
 
-The returned structure is JSON-serializable and can be included in
-service capabilities/discovery payloads.
+返回结构可 JSON 序列化，可直接放入服务能力发现/声明载荷。
 """
 
 from typing import Any, Dict
@@ -20,9 +18,9 @@ def _safe_import(module_name: str):
 
 
 def get_hardware_capabilities() -> Dict[str, Any]:
-    """Return a dict describing which hardware operations are available.
+        """返回描述可用硬件操作能力的字典。
 
-    Keys:
+        关键字段：
       - platform: sys.platform
       - backends: map backend_name ->
         {available, set_default_input, set_default_output}

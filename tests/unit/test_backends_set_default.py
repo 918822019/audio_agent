@@ -6,17 +6,16 @@ import pytest
 
 
 def test_coreaudio_set_default_unit(monkeypatch):
-    """Unit test for CoreAudioBackend.set_default_input/output using monkeypatch.
+    """用于 CoreAudioBackend.set_default_input/output 的单元测试。
 
-    This test does not require macOS frameworks because it patches the
-    module-level helpers and AVFoundation flag to force the fallback path.
+    本测试通过 monkeypatch 强制走回退分支，不依赖 macOS 框架。
     """
     try:
         from audio_agent.hardware.backends import coreaudio_backend as cb_mod
     except Exception:
         pytest.skip("coreaudio_backend import failed")
 
-    # Create an instance without calling __init__ to avoid runtime checks
+    # 不调用 __init__ 直接构造实例，避免运行期环境检查
     inst = cb_mod.CoreAudioBackend.__new__(cb_mod.CoreAudioBackend)
 
     called = {}
@@ -27,7 +26,7 @@ def test_coreaudio_set_default_unit(monkeypatch):
             called["args"] = (uid, mode)
             return True
 
-    # Force AVFoundation to None so code will use _coreaudio_util fallback
+    # 强制 AVFoundation 为 None，确保代码走 _coreaudio_util 回退分支
     monkeypatch.setattr(cb_mod, "AVFoundation", None)
     monkeypatch.setattr(cb_mod, "_coreaudio_util", DummyUtil)
 
@@ -40,7 +39,7 @@ def test_coreaudio_set_default_unit(monkeypatch):
 
 
 def test_windows_set_default_unit(monkeypatch):
-    """Unit test for WindowsBackend.set_default_input/output using monkeypatch."""
+    """用于 WindowsBackend.set_default_input/output 的单元测试。"""
     try:
         from audio_agent.hardware.backends import windows_backend as wb_mod
     except Exception:
@@ -58,7 +57,7 @@ def test_windows_set_default_unit(monkeypatch):
 
     monkeypatch.setattr(wb_mod, "_windows_util", DummyWin)
 
-    # sd style id mapping branch: monkeypatch sd to provide query_devices
+    # 覆盖 sd 风格 id 映射分支：mock sd.query_devices
     fake_sd = types.SimpleNamespace()
     fake_sd.query_devices = lambda idx: {"name": "Fake Device %d" % idx}
     monkeypatch.setattr(wb_mod, "sd", fake_sd)
@@ -76,18 +75,17 @@ def test_windows_set_default_unit(monkeypatch):
     reason="macOS integration test",
 )
 def test_coreaudio_integration_real_change():
-    """Optional integration test that will actually attempt to set the default device.
+    """可选集成测试：会实际尝试设置系统默认设备。
 
-    To run locally on macOS: set RUN_PLATFORM_INTEGRATION=1 and ensure AVFoundation
-    or sounddevice is available. This test will change system default and may
-    require user privileges.
+    在 macOS 本地运行需设置 RUN_PLATFORM_INTEGRATION=1，且 AVFoundation
+    或 sounddevice 可用。该测试会修改系统默认设备，可能需要用户权限。
     """
     from audio_agent.hardware.backends.coreaudio_backend import CoreAudioBackend
 
     cb = CoreAudioBackend()
     dev = cb.get_default_input()
     assert dev is not None
-    # Attempt to set the same device as default (idempotent), should return True
+    # 尝试将当前默认设备再次设为默认（幂等），应返回 True
     assert cb.set_default_input(dev.get("id")) is True
 
 

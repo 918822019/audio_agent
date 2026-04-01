@@ -1,11 +1,17 @@
 import logging
 
 from audio_agent.app.application import Application
+from audio_agent.logs import get_logger
+from audio_agent.logs import log_info
 from audio_agent.app.models import ApplicationSettings
 
 
 def test_application_log_capture_and_clear():
-    settings = ApplicationSettings(capture_logs=True, auto_open_streams=False, log_buffer_size=20)
+    settings = ApplicationSettings(
+        capture_logs=True,
+        auto_open_streams=False,
+        log_buffer_size=20,
+    )
     app = Application(settings=settings)
 
     app.start()
@@ -18,6 +24,40 @@ def test_application_log_capture_and_clear():
 
     app.clear_logs()
     assert app.get_logs(limit=10) == []
+
+
+def test_package_logger_integrates_with_application_capture():
+    settings = ApplicationSettings(
+        capture_logs=True,
+        auto_open_streams=False,
+        log_buffer_size=20,
+    )
+    app = Application(settings=settings)
+    package_logger = get_logger("test.package.logger")
+
+    app.start()
+    package_logger.info("hello-package-logger")
+    app.stop()
+
+    logs = app.get_logs(limit=50)
+    assert any("hello-package-logger" in (x.get("msg") or "") for x in logs)
+
+
+def test_package_log_helper_integrates_with_application_capture():
+    settings = ApplicationSettings(
+        capture_logs=True,
+        auto_open_streams=False,
+        log_buffer_size=20,
+    )
+    app = Application(settings=settings)
+    package_logger = get_logger("test.package.log-helper")
+
+    app.start()
+    log_info(package_logger, "hello-package-log-helper")
+    app.stop()
+
+    logs = app.get_logs(limit=50)
+    assert any("hello-package-log-helper" in (x.get("msg") or "") for x in logs)
 
 
 def test_application_summary_has_expected_keys():

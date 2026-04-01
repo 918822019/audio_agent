@@ -1,10 +1,10 @@
 """
-LLM Function Calling Schema Generator - Phase 1 Implementation
+LLM 函数调用 Schema 生成器 - 第一阶段实现
 
-This module generates standardized Function Calling schemas for LLM integration.
-Enables Claude, GPT, and other LLMs to call DSP operators via structured parameters.
+本模块为 LLM 集成生成标准化的函数调用 Schema。
+支持 Claude、GPT 等模型通过结构化参数调用 DSP 算子。
 
-Full design specification: docs/planning/PHASE_1_DETAILED_DESIGN.md § 2.3
+完整设计说明：docs/planning/PHASE_1_DETAILED_DESIGN.md § 2.3
 """
 
 import json
@@ -19,14 +19,14 @@ from audio_agent.analysis.dsp_operators import (
 
 class ToolCallingSchemaGenerator:
     """
-    Generates OpenAI-compatible Function Calling schemas for LLM integration.
+    为 LLM 集成生成兼容 OpenAI 的函数调用 Schema。
 
-    These schemas allow LLMs to generate structured parameters for DSP operations.
+    这些 Schema 允许 LLM 为 DSP 操作生成结构化参数。
     """
 
     @staticmethod
     def compressor_schema() -> Dict[str, Any]:
-        """Generate Function schema for CompressorOperator."""
+        """生成 CompressorOperator 的函数 Schema。"""
         return {
             "name": "apply_compressor",
             "description": "Apply dynamic range compression to audio for leveling and taming peaks.",
@@ -70,7 +70,7 @@ class ToolCallingSchemaGenerator:
 
     @staticmethod
     def eq_band_schema() -> Dict[str, Any]:
-        """Generate Function schema for adding EQ band."""
+        """生成添加 EQ 频段的函数 Schema。"""
         return {
             "name": "add_eq_band",
             "description": "Add a parametric EQ band to shape frequency response.",
@@ -102,7 +102,7 @@ class ToolCallingSchemaGenerator:
 
     @staticmethod
     def reverb_schema() -> Dict[str, Any]:
-        """Generate Function schema for ReverbOperator."""
+        """生成 ReverbOperator 的函数 Schema。"""
         return {
             "name": "apply_reverb",
             "description": "Apply reverb for spatial effects and ambience.",
@@ -140,7 +140,7 @@ class ToolCallingSchemaGenerator:
 
     @staticmethod
     def limiter_schema() -> Dict[str, Any]:
-        """Generate Function schema for LimiterOperator."""
+        """生成 LimiterOperator 的函数 Schema。"""
         return {
             "name": "apply_limiter",
             "description": "Apply peak limiter to prevent clipping and protect hearing.",
@@ -166,7 +166,7 @@ class ToolCallingSchemaGenerator:
 
     @staticmethod
     def get_all_schemas() -> List[Dict[str, Any]]:
-        """Get all available DSP operator schemas."""
+        """获取全部可用的 DSP 算子 Schema。"""
         return [
             ToolCallingSchemaGenerator.compressor_schema(),
             ToolCallingSchemaGenerator.eq_band_schema(),
@@ -177,66 +177,66 @@ class ToolCallingSchemaGenerator:
     @staticmethod
     def get_system_prompt() -> str:
         """
-        Generate system prompt for LLM that uses DSP tools.
+        生成使用 DSP 工具的 LLM 系统提示词。
 
-        This prompt instructs the LLM on how to use the audio tools effectively.
+        该提示词用于指导 LLM 更有效地使用音频工具。
         """
-        return """You are an expert audio engineer LLM assistant. You have access to professional-grade DSP tools to help users improve audio quality.
+        return """你是一名专业音频工程助手型 LLM。你可以调用专业级 DSP 工具来帮助用户提升音频质量。
 
-## Tool Usage Guidelines
+## 工具使用准则
 
-### Safety First
-- ALWAYS apply a limiter with threshold -1dB when processing to prevent hearing damage
-- Never set parameters outside the specified ranges
-- Always prefer conservative settings when unsure
+### 安全优先
+- 处理音频时务必应用阈值为 -1dB 的限制器，避免听力风险
+- 参数不得超出规定范围
+- 不确定时优先采用保守设置
 
-### Audio Processing Strategy
-1. **Analyze**: Understand the problem (too quiet, too muddy, too bright, etc.)
-2. **Process**: Apply appropriate tools in this order: EQ → Compressor → Reverb → Limiter
-3. **Validate**: Check that output levels are safe (-1dB headroom minimum)
+### 音频处理策略
+1. **分析**：先识别问题（音量偏小、发闷、过亮等）
+2. **处理**：按 EQ → Compressor → Reverb → Limiter 的顺序应用
+3. **校验**：确认输出电平安全（至少保留 -1dB 余量）
 
-### Common Problems and Solutions
+### 常见问题与建议
 
-**Problem: Audio too quiet**
-- Solution: Use compressor (lower threshold, higher ratio) then apply makeup gain
+**问题：音频太小**
+- 建议：使用压缩器（更低阈值、更高比率）并适度补偿增益
 
-**Problem: Audio too muddy**
-- Solution: Use EQ to cut low-mid frequencies (200-500Hz, -3dB to -6dB)
+**问题：音频发闷**
+- 建议：用 EQ 衰减低中频（200-500Hz，约 -3dB 到 -6dB）
 
-**Problem: Audio too thin**
-- Solution: Use EQ to boost bass (60-120Hz, +3dB to +6dB)
+**问题：音频偏薄**
+- 建议：用 EQ 提升低频（60-120Hz，约 +3dB 到 +6dB）
 
-**Problem: Audio too bright/harsh**
-- Solution: Use EQ to cut high frequencies (5kHz-8kHz, -3dB to -6dB)
+**问题：音频过亮/刺耳**
+- 建议：用 EQ 衰减高频（5kHz-8kHz，约 -3dB 到 -6dB）
 
-**Problem: Audio lacks space/depth**
-- Solution: Apply reverb (room_size 0.5, damping 0.5, wet 0.2)
+**问题：空间感不足**
+- 建议：添加混响（room_size 0.5，damping 0.5，wet 0.2）
 
-### Parameter Ranges (Hard Safety Limits)
-- Compressor threshold: -60dB to 0dB
-- Compressor ratio: 1:1 to 8:1
-- EQ gain: -12dB to +12dB
-- Limiter threshold: NEVER above -1dB (hearing protection)
+### 参数范围（硬性安全边界）
+- 压缩阈值：-60dB 到 0dB
+- 压缩比：1:1 到 8:1
+- EQ 增益：-12dB 到 +12dB
+- 限制器阈值：不得高于 -1dB（听力保护）
 
-### Best Practices
-- Document your choices: "I'm applying X because Y"
-- Make incremental changes, don't apply extreme settings
-- Always suggest the limiter as final safety step
-- Explain technical terms in user-friendly language
+### 最佳实践
+- 说明决策原因：例如“因为 Y，所以应用 X”
+- 逐步微调，避免一次性极端设置
+- 始终建议把限制器作为最后一道安全步骤
+- 用用户易懂的语言解释技术术语
 
-Remember: Your goal is to help achieve audio goals while protecting the user's hearing."""
+目标：在保护听力的前提下，帮助用户达到预期音频效果。"""
 
     @staticmethod
     def validate_tool_call(tool_name: str, params: Dict[str, Any]) -> tuple[bool, str]:
         """
-        Validate a tool call before execution.
+        在执行前校验工具调用参数。
 
-        Args:
-            tool_name: Name of the tool (e.g., 'apply_compressor')
-            params: Parameters dictionary
+        参数：
+            tool_name: 工具名（例如 "apply_compressor"）
+            params: 参数字典
 
-        Returns:
-            (valid, error_message)
+        返回：
+            (是否有效, 错误信息)
         """
         if tool_name == "apply_compressor":
             compressor = CompressorOperator()
@@ -265,9 +265,9 @@ Remember: Your goal is to help achieve audio goals while protecting the user's h
 
 class LLMToolIntegration:
     """
-    Bridge between LLM tool calls and actual DSP processing.
+    LLM 工具调用与实际 DSP 处理之间的桥接层。
 
-    Converts LLM-generated tool calls into actual audio processing operations.
+    将 LLM 生成的工具调用转换为真实音频处理操作。
     """
 
     def __init__(self):
@@ -281,23 +281,23 @@ class LLMToolIntegration:
         self, tool_name: str, params: Dict[str, Any]
     ) -> tuple[bool, str]:
         """
-        Execute a tool call and apply it to audio.
+        执行一次工具调用并应用到音频流程。
 
-        Args:
-            tool_name: Name of the tool
-            params: Parameters from LLM
+        参数：
+            tool_name: 工具名
+            params: 来自 LLM 的参数
 
-        Returns:
-            (success, message)
+        返回：
+            (是否成功, 消息)
         """
-        # Validate first
+        # 先校验参数
         valid, err_msg = ToolCallingSchemaGenerator.validate_tool_call(
             tool_name, params
         )
         if not valid:
             return False, f"Parameter validation failed: {err_msg}"
 
-        # Execute
+        # 再执行
         try:
             if tool_name == "apply_compressor":
                 self.compressor.set_params(**params)
@@ -327,7 +327,7 @@ class LLMToolIntegration:
             return False, f"Error executing {tool_name}: {str(e)}"
 
     def get_tools_for_prompt(self) -> Dict[str, Any]:
-        """Get formatted tools for Claude/GPT system prompt."""
+        """返回适配 Claude/GPT 系统提示词的工具列表。"""
         return {
             "type": "function",
             "tools": ToolCallingSchemaGenerator.get_all_schemas(),

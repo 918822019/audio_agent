@@ -1,1 +1,1 @@
-"""Project test package marker to ensure local tests imports resolve first."""
+"""测试包标记，确保优先解析本地 tests 导入。"""

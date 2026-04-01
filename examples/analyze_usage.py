@@ -1,4 +1,4 @@
-"""Compatibility shim for examples/analysis/analyze_usage.py."""
+"""兼容层转发：examples/analysis/analyze_usage.py."""
 
 import runpy
 import sys

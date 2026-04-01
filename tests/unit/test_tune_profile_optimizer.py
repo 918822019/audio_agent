@@ -22,22 +22,21 @@ def test_normalize_agent_profile_clamps_bounds():
 
 def test_apply_soft_compressor_reduces_over_threshold():
     sr = 44100
-    n = sr  # 1 second of audio
-    # Loud steady signal (~0.8 amplitude → well above -20 dBFS threshold)
+    n = sr  # 1 秒音频
+    # 较大的稳定信号（约 0.8 幅度，明显高于 -20 dBFS 阈值）
     loud = np.ones(n, dtype=np.float64) * 0.8
     out = po.apply_soft_compressor(loud, ratio=4.0, threshold_db=-20.0, sr=sr)
     assert out.shape == loud.shape
-    # After the compressor ramps in (skip first 50ms startup),
-    # the steady-state output should be reduced.
-    startup = int(sr * 0.1)  # skip first 100ms for ramp-in
+    # 压缩器完成渐入后（跳过前 100ms），稳态输出应明显下降。
+    startup = int(sr * 0.1)  # 跳过前 100ms 渐入阶段
     assert np.max(np.abs(out[startup:])) < np.max(np.abs(loud))
 
-    # Quiet signal below threshold should pass through unchanged
+    # 阈值以下的安静信号应基本保持不变
     quiet = np.ones(n, dtype=np.float64) * 0.05
     out_q = po.apply_soft_compressor(quiet, ratio=4.0, threshold_db=-20.0, sr=sr)
     np.testing.assert_allclose(out_q, quiet, atol=1e-10)
 
-    # ratio=1 should pass through unchanged
+    # ratio=1 应等价于不压缩
     out_r1 = po.apply_soft_compressor(loud, ratio=1.0, threshold_db=-20.0, sr=sr)
     np.testing.assert_allclose(out_r1, loud, atol=1e-10)
 

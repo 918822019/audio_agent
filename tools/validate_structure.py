@@ -19,12 +19,8 @@ REQUIRED_ASSET_DIRS = [
 
 LEGACY_API_SHIMS: tuple[tuple[Path, str], ...] = (
     (
-        PKG_API / "audio_tune.py",
-        "audio_agent.api.routes.audio_tune",
-    ),
-    (
         PKG_API / "audio_tune_handlers.py",
-        "audio_agent.api.routes.audio_tune_handlers",
+        "audio_agent.api.routes.audio_tune",
     ),
 )
 
@@ -161,7 +157,10 @@ def run() -> int:
             base=PKG_REQUEST,
             expected_targets=("audio_agent.extensions.request_tools",),
             rule="request_shim_only",
-            detail="audio_agent/request 仅允许转发到 audio_agent.extensions.request_tools.*",
+            detail=(
+                "audio_agent/request 仅允许转发到 "
+                "audio_agent.extensions.request_tools.*"
+            ),
         ),
         *find_non_shim_python_files_in_package(
             base=PKG_MCP,
@@ -177,7 +176,7 @@ def run() -> int:
         print("✅ Structure validation passed")
         print("- root extensions: Python shim only")
         print("- package request/mcp: shim-only verified")
-        print("- legacy api shims: route-forwarding verified")
+        print("- legacy api compatibility shims: route-forwarding verified")
         print("- package assets: required directories exist")
         return 0
 

@@ -1,19 +1,23 @@
 from __future__ import annotations
 
+from functools import partial
 from typing import Any, Callable
 import base64
 import json
 import os
-import random
 import re
-import socket
 import subprocess
 import time
 import urllib.error
 import urllib.request
-import logging
 
-from audio_agent.api import events as api_events
+import audio_agent.api.llm as llm_api
+from audio_agent.logs import current_trace_ids
+from audio_agent.logs import get_logger
+from audio_agent.logs import log_debug as emit_log_debug
+from audio_agent.logs import log_exception as emit_log_exception
+from audio_agent.logs import log_info as emit_log_info
+from audio_agent.logs import log_warning as emit_log_warning
 from audio_agent.api.services.error_utils import normalize_error_code
 from audio_agent.api.tune.profile_optimizer import normalize_agent_profile
 
@@ -22,42 +26,27 @@ class AbJudgeError(RuntimeError):
     """自定义异常：A/B 判定调用最终失败时抛出。"""
 
     def __init__(
-        self, message: str, *, code: str | None = None, preview: str | None = None
+        self,
+        message: str,
+        *,
+        code: str | None = None,
+        preview: str | None = None,
     ):
         super().__init__(message)
         self.code = normalize_error_code(code)
         self.preview = preview
 
 
-logger = logging.getLogger("audio_agent.api.tune.llm_adapter")
+logger = get_logger("audio_agent.api.services.tuning.llm_adapter")
 
+_log_info = partial(emit_log_info, logger)
+_log_warning = partial(emit_log_warning, logger)
+_log_debug = partial(emit_log_debug, logger)
+_log_exception = partial(emit_log_exception, logger)
 
-def _current_trace_ids() -> tuple[str, str]:
-    try:
-        req_id, trc_id = api_events.get_trace_context()
-        return str(req_id or "-"), str(trc_id or "-")
-    except Exception:
-        return "-", "-"
-
-
-def _log_info(msg: str, *args: Any) -> None:
-    req_id, trc_id = _current_trace_ids()
-    logger.info(msg, *args, extra={"request_id": req_id, "trace_id": trc_id})
-
-
-def _log_warning(msg: str, *args: Any) -> None:
-    req_id, trc_id = _current_trace_ids()
-    logger.warning(msg, *args, extra={"request_id": req_id, "trace_id": trc_id})
-
-
-def _log_debug(msg: str, *args: Any) -> None:
-    req_id, trc_id = _current_trace_ids()
-    logger.debug(msg, *args, extra={"request_id": req_id, "trace_id": trc_id})
-
-
-def _log_exception(msg: str, *args: Any) -> None:
-    req_id, trc_id = _current_trace_ids()
-    logger.exception(msg, *args, extra={"request_id": req_id, "trace_id": trc_id})
+extract_llm_message_content = llm_api.extract_llm_message_content
+_http_error_body_preview = llm_api.http_error_body_preview
+_post_json_with_retry = llm_api.post_json_with_retry
 
 
 def maybe_load_env_file() -> None:
@@ -220,86 +209,6 @@ def parse_llm_profile_from_text(content: str) -> dict[str, Any]:
     return out
 
 
-def extract_llm_message_content(response_text: str) -> str:
-    text = str(response_text or "").strip()
-    if not text:
-        raise ValueError("empty_llm_http_body")
-
-    try:
-        raw = json.loads(text)
-    except Exception:
-        return text
-
-    if not isinstance(raw, dict):
-        return text
-
-    def _extract_text_from_any(value: Any) -> str | None:
-        if isinstance(value, str):
-            s = value.strip()
-            return s or None
-        if isinstance(value, list):
-            for item in value:
-                txt = _extract_text_from_any(item)
-                if txt:
-                    return txt
-            return None
-        if isinstance(value, dict):
-            for key in (
-                "text",
-                "content",
-                "value",
-                "output_text",
-                "message",
-                "reasoning_content",
-                "parts",
-            ):
-                if key in value:
-                    txt = _extract_text_from_any(value.get(key))
-                    if txt:
-                        return txt
-            return None
-        return None
-
-    choices = raw.get("choices")
-    if isinstance(choices, list) and choices:
-        first = choices[0] if isinstance(choices[0], dict) else {}
-        message = first.get("message") if isinstance(first, dict) else None
-        if isinstance(message, dict):
-            content = message.get("content")
-            txt = _extract_text_from_any(content)
-            if txt:
-                return txt
-        maybe_text = first.get("text") if isinstance(first, dict) else None
-        if isinstance(maybe_text, str) and maybe_text.strip():
-            return maybe_text
-
-    output = raw.get("output")
-    if isinstance(output, list) and output:
-        for item in output:
-            if not isinstance(item, dict):
-                continue
-            content = item.get("content")
-            txt = _extract_text_from_any(content)
-            if txt:
-                return txt
-
-    output_text = raw.get("output_text")
-    if isinstance(output_text, str) and output_text.strip():
-        return output_text
-
-    # Google Gemini 原生格式：candidates[0].content.parts[].text
-    candidates = raw.get("candidates")
-    if isinstance(candidates, list) and candidates:
-        first_cand = candidates[0] if isinstance(candidates[0], dict) else {}
-        cand_content = first_cand.get("content")
-        if isinstance(cand_content, dict):
-            txt = _extract_text_from_any(cand_content.get("parts"))
-            if txt:
-                return txt
-
-    return json.dumps(raw, ensure_ascii=False)
-
-
 def _sanitize_thought_short(text: str, max_len: int = 120) -> str:
     s = re.sub(r"\s+", " ", str(text or "")).strip()
     if not s:
@@ -313,15 +222,28 @@ def _elapsed_ms(started: float) -> float:
     return round((time.perf_counter() - started) * 1000.0, 2)
 
 
-def _http_error_body_preview(exc: urllib.error.HTTPError, limit: int = 800) -> str:
-    try:
-        body = exc.read().decode("utf-8", errors="replace")
-    except Exception:
-        return ""
-    body = re.sub(r"\s+", " ", str(body or "")).strip()
-    if len(body) > limit:
-        return body[: limit - 1] + "…"
-    return body
+def _log_retry_429(**kwargs: Any) -> None:
+    _log_warning(
+        ("llm_retry_on_429 attempt=%s max_retries=%s " "wait_s=%.2f code=%s reason=%s"),
+        kwargs["attempt"],
+        kwargs["max_retries"],
+        kwargs["wait_s"],
+        getattr(kwargs["error"], "code", None),
+        str(kwargs["error"]),
+    )
+
+
+def _log_retry_network_error(**kwargs: Any) -> None:
+    _log_warning(
+        (
+            "llm_retry_on_network_error attempt=%s max_retries=%s "
+            "wait_s=%.2f error=%s"
+        ),
+        kwargs["attempt"],
+        kwargs["max_retries"],
+        kwargs["wait_s"],
+        str(kwargs["error"]),
+    )
 
 
 def _numeric_fallback_result(
@@ -366,7 +288,7 @@ def _apply_prompt_feedback_numeric_hint(
     prompt_feedback: str,
 ) -> tuple[dict[str, float], str]:
     combined = (
-        f"{str(prompt_text or '').strip()}\n{str(prompt_feedback or '').strip()}"
+        f"{str(prompt_text or '').strip()}\n" f"{str(prompt_feedback or '').strip()}"
     ).lower()
     next_profile = dict(profile or {})
     notes: list[str] = []
@@ -454,62 +376,6 @@ def _build_responses_body(
     }
 
 
-def _post_json_with_retry(
-    *,
-    api_url: str,
-    body: dict[str, Any],
-    headers: dict[str, str],
-    timeout: int,
-    max_retries: int,
-    backoff_base: float,
-    max_backoff: float,
-) -> str:
-    encoded = json.dumps(body).encode("utf-8")
-    attempt = 0
-    while True:
-        attempt += 1
-        req = urllib.request.Request(
-            api_url,
-            data=encoded,
-            headers=headers,
-            method="POST",
-        )
-        try:
-            with urllib.request.urlopen(req, timeout=timeout) as resp:
-                return resp.read().decode("utf-8", errors="replace")
-        except urllib.error.HTTPError as exc:
-            if getattr(exc, "code", None) == 429 and attempt < max_retries:
-                wait = min(
-                    backoff_base * (2 ** (attempt - 1)), max_backoff
-                ) + random.uniform(0, 0.5)
-                _log_warning(
-                    "llm_retry_on_429 attempt=%s max_retries=%s wait_s=%.2f code=%s reason=%s",
-                    attempt,
-                    max_retries,
-                    wait,
-                    getattr(exc, "code", None),
-                    str(exc),
-                )
-                time.sleep(wait)
-                continue
-            raise
-        except (urllib.error.URLError, socket.timeout) as exc:
-            if attempt < max_retries:
-                wait = min(
-                    backoff_base * (2 ** (attempt - 1)), max_backoff
-                ) + random.uniform(0, 0.5)
-                _log_warning(
-                    "llm_retry_on_network_error attempt=%s max_retries=%s wait_s=%.2f error=%s",
-                    attempt,
-                    max_retries,
-                    wait,
-                    str(exc),
-                )
-                time.sleep(wait)
-                continue
-            raise
-
-
 def _build_prompt_fallback_result(
     prompt: str,
     fallback_fn: Callable[[str], dict[str, Any]],
@@ -586,8 +452,11 @@ def llm_parse_prompt(
         )
 
     system_msg = (
-        "Map prompt to one style_id from: natural_chat, clear_bright, warm_close, radio_host. "
-        'Return JSON only: {"style_id":"...","confidence":0~1,"reason":"...","matched":[],"scores":{}}'
+        "Map prompt to one style_id from: natural_chat, "
+        "clear_bright, warm_close, radio_host. "
+        'Return JSON only: {"style_id":"...",'
+        '"confidence":0~1,"reason":"...",'
+        '"matched":[],"scores":{}}'
     )
     payload = {
         "model": model_name,
@@ -598,18 +467,19 @@ def llm_parse_prompt(
         "temperature": 0.2,
         "max_tokens": 1024,
     }
-    headers = {"Content-Type": "application/json", "Authorization": f"Bearer {api_key}"}
+    headers = {
+        "Content-Type": "application/json",
+        "Authorization": f"Bearer {api_key}",
+    }
     started = time.perf_counter()
 
     try:
-        req = urllib.request.Request(
-            api_url,
-            data=json.dumps(payload).encode("utf-8"),
+        raw = llm_api.post_json(
+            api_url=api_url,
+            body=payload,
             headers=headers,
-            method="POST",
+            timeout=15,
         )
-        with urllib.request.urlopen(req, timeout=15) as resp:
-            raw = resp.read().decode("utf-8", errors="replace")
         content = extract_llm_message_content(raw)
         parsed = parse_llm_json_object(content)
         style_id = _resolve_prompt_style_id(parsed, style_target_center_db)
@@ -711,7 +581,12 @@ def _build_llm_attempt_plan(
     def _to_base(url: str) -> str:
         base = re.sub(r"/chat/completions/?$", "", url, flags=re.IGNORECASE)
         base = re.sub(r"/messages/?$", "", base, flags=re.IGNORECASE)
-        base = re.sub(r"/responses/?$", "", base, flags=re.IGNORECASE).rstrip("/")
+        base = re.sub(
+            r"/responses/?$",
+            "",
+            base,
+            flags=re.IGNORECASE,
+        ).rstrip("/")
         return base
 
     base_candidates: list[str] = []
@@ -775,7 +650,8 @@ def _build_llm_step_user_content(
             f"当前频段能量: {json.dumps(bands, ensure_ascii=False)}\n"
             "EQ 调参规则:\n"
             "  - bands['30-150Hz'] 相对 bands['150-500Hz'] 偏低 → 提高 eq_low_db\n"
-            "  - bands['500-5000Hz'] 相对 bands['150-500Hz'] 偏低 → 提高 eq_presence_db\n"
+            "  - bands['500-5000Hz'] 相对 "
+            "bands['150-500Hz'] 偏低 → 提高 eq_presence_db\n"
             "  - 反之则降低对应 EQ 参数\n"
             "  - EQ 范围 [-6, 6]，每步建议变化 ≤ 2dB\n"
         )
@@ -832,7 +708,14 @@ def llm_step_agent_profile(
     has_api_key = bool(str(cfg["api_key_resolved"] or "").strip())
 
     _log_info(
-        "llm_step_agent_profile_start model=%s api_url=%s response_api_url=%s timeout=%s temperature=%s max_tokens=%s max_retries=%s backoff_base=%.2f max_backoff=%.2f style_id=%s prompt_chars=%s tools_count=%s history_len=%s history_tail_len=%s features_keys=%s profile_keys=%s has_api_key=%s",
+        (
+            "llm_step_agent_profile_start model=%s api_url=%s "
+            "response_api_url=%s timeout=%s temperature=%s max_tokens=%s "
+            "max_retries=%s backoff_base=%.2f max_backoff=%.2f "
+            "style_id=%s prompt_chars=%s tools_count=%s history_len=%s "
+            "history_tail_len=%s features_keys=%s profile_keys=%s "
+            "has_api_key=%s"
+        ),
         cfg["model_name"],
         cfg["api_url"],
         cfg["response_api_url"],
@@ -854,7 +737,10 @@ def llm_step_agent_profile(
 
     if not cfg["api_key_resolved"]:
         _log_warning(
-            "llm_step_agent_profile_missing_api_key fallback=numeric error_code=llm_missing_api_key"
+            (
+                "llm_step_agent_profile_missing_api_key "
+                "fallback=numeric error_code=llm_missing_api_key"
+            )
         )
         return _numeric_fallback_result(
             profile=profile,
@@ -917,7 +803,11 @@ def llm_step_agent_profile(
         )
 
         _log_info(
-            "llm_step_agent_profile_attempt start attempt_id=%s style=%s url=%s messages_or_input=%s user_content_chars=%s",
+            (
+                "llm_step_agent_profile_attempt start attempt_id=%s "
+                "style=%s url=%s messages_or_input=%s "
+                "user_content_chars=%s"
+            ),
             attempt_id,
             style,
             url,
@@ -941,6 +831,8 @@ def llm_step_agent_profile(
                 max_retries=cfg["max_retries"],
                 backoff_base=cfg["backoff_base"],
                 max_backoff=cfg["max_backoff"],
+                on_retry_429=_log_retry_429,
+                on_retry_network_error=_log_retry_network_error,
             )
             used_style = style
             used_url = url
@@ -953,7 +845,10 @@ def llm_step_agent_profile(
             )
             attempt_trace.append(trace_item)
             _log_info(
-                "llm_step_agent_profile_attempt success attempt_id=%s style=%s elapsed_ms=%.2f response_chars=%s",
+                (
+                    "llm_step_agent_profile_attempt success attempt_id=%s "
+                    "style=%s elapsed_ms=%.2f response_chars=%s"
+                ),
                 attempt_id,
                 style,
                 _elapsed_ms(started),
@@ -976,7 +871,11 @@ def llm_step_agent_profile(
             )
             attempt_trace.append(trace_item)
             _log_warning(
-                "llm_step_agent_profile_attempt http_error attempt_id=%s code=%s reason=%s body_preview=%s elapsed_ms=%.2f continue=%s",
+                (
+                    "llm_step_agent_profile_attempt http_error "
+                    "attempt_id=%s code=%s reason=%s body_preview=%s "
+                    "elapsed_ms=%.2f continue=%s"
+                ),
                 attempt_id,
                 getattr(exc, "code", None),
                 str(exc),
@@ -998,7 +897,11 @@ def llm_step_agent_profile(
             )
             attempt_trace.append(trace_item)
             _log_exception(
-                "llm_step_agent_profile_attempt exception attempt_id=%s style=%s elapsed_ms=%.2f error=%s continue=%s",
+                (
+                    "llm_step_agent_profile_attempt exception "
+                    "attempt_id=%s style=%s elapsed_ms=%.2f "
+                    "error=%s continue=%s"
+                ),
                 attempt_id,
                 style,
                 _elapsed_ms(started),
@@ -1052,7 +955,10 @@ def llm_step_agent_profile(
     try:
         content = extract_llm_message_content(response_text)
         _log_debug(
-            "llm_step_agent_profile_content_extracted style=%s url=%s content_preview=%s",
+            (
+                "llm_step_agent_profile_content_extracted style=%s "
+                "url=%s content_preview=%s"
+            ),
             used_style,
             used_url,
             str(content).strip().replace("\n", " ")[:240],
@@ -1063,7 +969,10 @@ def llm_step_agent_profile(
             parse_reason = "json_object"
         except ValueError as parse_exc:
             _log_warning(
-                "llm_step_agent_profile_json_parse_failed style=%s reason=%s fallback_parser=plain_text",
+                (
+                    "llm_step_agent_profile_json_parse_failed style=%s "
+                    "reason=%s fallback_parser=plain_text"
+                ),
                 used_style,
                 str(parse_exc),
             )
@@ -1071,9 +980,16 @@ def llm_step_agent_profile(
             parse_reason = "plain_text_profile"
             if not isinstance(parsed, dict) or not parsed.get("args"):
                 preview = str(content).strip().replace("\n", " ")[:160]
-                thought = f"LLM 解析失败（llm_content_not_json_object），回退到数值公式。原始返回预览：{preview}"
+                thought = (
+                    "LLM 解析失败（llm_content_not_json_object），"
+                    f"回退到数值公式。原始返回预览：{preview}"
+                )
                 _log_warning(
-                    "llm_step_agent_profile_parse_unrecoverable style=%s fallback=numeric error_code=llm_parse_failed content_preview=%s",
+                    (
+                        "llm_step_agent_profile_parse_unrecoverable "
+                        "style=%s fallback=numeric "
+                        "error_code=llm_parse_failed content_preview=%s"
+                    ),
                     used_style,
                     preview,
                 )
@@ -1112,15 +1028,21 @@ def llm_step_agent_profile(
             tool_name = "adjust_all"
 
         _log_debug(
-            "llm_step_agent_profile_parsed style=%s parse_reason=%s raw_tool=%s raw_args_keys=%s thought_preview=%s",
+            (
+                "llm_step_agent_profile_parsed style=%s parse_reason=%s "
+                "raw_tool=%s raw_args_keys=%s thought_preview=%s"
+            ),
             used_style,
             parse_reason,
             tool_name,
-            sorted(list(tool_args.keys())) if isinstance(tool_args, dict) else [],
+            (sorted(list(tool_args.keys())) if isinstance(tool_args, dict) else []),
             thought[:120],
         )
 
-        from .tools import sanitize_tool_name, sanitize_tool_args
+        from audio_agent.api.services.tuning.tools import (
+            sanitize_tool_args,
+            sanitize_tool_name,
+        )
 
         resolved_tool_name, tool_valid = sanitize_tool_name(tool_name)
         sanitized_tool_args, has_invalid_arg = sanitize_tool_args(
@@ -1128,7 +1050,11 @@ def llm_step_agent_profile(
         )
 
         _log_info(
-            "llm_step_agent_profile_tool_sanitized style=%s raw_tool=%s resolved_tool=%s tool_valid=%s has_invalid_arg=%s sanitized_args=%s",
+            (
+                "llm_step_agent_profile_tool_sanitized style=%s "
+                "raw_tool=%s resolved_tool=%s tool_valid=%s "
+                "has_invalid_arg=%s sanitized_args=%s"
+            ),
             used_style,
             tool_name,
             resolved_tool_name,
@@ -1139,7 +1065,11 @@ def llm_step_agent_profile(
 
         if not tool_valid:
             _log_warning(
-                "llm_step_agent_profile_invalid_tool_name style=%s fallback=numeric error_code=llm_invalid_tool_name raw_tool=%s resolved_tool=%s",
+                (
+                    "llm_step_agent_profile_invalid_tool_name style=%s "
+                    "fallback=numeric error_code=llm_invalid_tool_name "
+                    "raw_tool=%s resolved_tool=%s"
+                ),
                 used_style,
                 tool_name,
                 resolved_tool_name,
@@ -1159,7 +1089,10 @@ def llm_step_agent_profile(
 
         if resolved_tool_name == "finish":
             _log_info(
-                "llm_step_agent_profile_finish_tool_selected style=%s elapsed_ms=%.2f reason=%s",
+                (
+                    "llm_step_agent_profile_finish_tool_selected "
+                    "style=%s elapsed_ms=%.2f reason=%s"
+                ),
                 used_style,
                 _elapsed_ms(started),
                 str(sanitized_tool_args.get("reason", "")),
@@ -1177,7 +1110,11 @@ def llm_step_agent_profile(
                 "attempt_trace": attempt_trace,
             }
 
-        next_profile = execute_tool_fn(resolved_tool_name, sanitized_tool_args, profile)
+        next_profile = execute_tool_fn(
+            resolved_tool_name,
+            sanitized_tool_args,
+            profile,
+        )
         out = {
             "next_profile": next_profile,
             "thought": thought,
@@ -1193,14 +1130,22 @@ def llm_step_agent_profile(
         if has_invalid_arg:
             out["error_code"] = "llm_invalid_tool_args"
             _log_warning(
-                "llm_step_agent_profile_invalid_tool_args_adjusted style=%s error_code=llm_invalid_tool_args resolved_tool=%s sanitized_args=%s",
+                (
+                    "llm_step_agent_profile_invalid_tool_args_adjusted "
+                    "style=%s error_code=llm_invalid_tool_args "
+                    "resolved_tool=%s sanitized_args=%s"
+                ),
                 used_style,
                 resolved_tool_name,
                 sanitized_tool_args,
             )
 
         _log_info(
-            "llm_step_agent_profile_success style=%s url=%s elapsed_ms=%.2f resolved_tool=%s llm_used=%s error_code=%s",
+            (
+                "llm_step_agent_profile_success style=%s url=%s "
+                "elapsed_ms=%.2f resolved_tool=%s llm_used=%s "
+                "error_code=%s"
+            ),
             used_style,
             used_url,
             out["elapsed_ms"],
@@ -1212,7 +1157,11 @@ def llm_step_agent_profile(
 
     except urllib.error.HTTPError as exc:
         _log_warning(
-            "llm_step_agent_profile_http_error style=%s url=%s fallback=numeric error_code=llm_http_error code=%s reason=%s body_preview=%s elapsed_ms=%.2f",
+            (
+                "llm_step_agent_profile_http_error style=%s url=%s "
+                "fallback=numeric error_code=llm_http_error code=%s "
+                "reason=%s body_preview=%s elapsed_ms=%.2f"
+            ),
             used_style,
             used_url,
             getattr(exc, "code", None),
@@ -1234,7 +1183,11 @@ def llm_step_agent_profile(
         )
     except ValueError as exc:
         _log_warning(
-            "llm_step_agent_profile_value_error style=%s url=%s fallback=numeric error_code=llm_parse_failed reason=%s elapsed_ms=%.2f",
+            (
+                "llm_step_agent_profile_value_error style=%s url=%s "
+                "fallback=numeric error_code=llm_parse_failed "
+                "reason=%s elapsed_ms=%.2f"
+            ),
             used_style,
             used_url,
             str(exc),
@@ -1254,7 +1207,11 @@ def llm_step_agent_profile(
         )
     except Exception as exc:
         _log_exception(
-            "llm_step_agent_profile_exception style=%s url=%s fallback=numeric error_code=llm_exception elapsed_ms=%.2f error=%s",
+            (
+                "llm_step_agent_profile_exception style=%s url=%s "
+                "fallback=numeric error_code=llm_exception "
+                "elapsed_ms=%.2f error=%s"
+            ),
             used_style,
             used_url,
             _elapsed_ms(started),
@@ -1282,7 +1239,7 @@ def _compress_audio_for_ab_judge(
 ) -> tuple[str, str, str]:
     """压缩音频以减小 API 请求体积（京东云网关限制 4MB body）。
 
-    Returns (compressed_base64, format, mime_type).
+    返回 (compressed_base64, format, mime_type)。
     若 ffmpeg 不可用或压缩失败，返回原始数据。
     """
     try:
@@ -1319,7 +1276,10 @@ def _compress_audio_for_ab_judge(
         if proc.returncode == 0 and proc.stdout:
             compressed_b64 = base64.b64encode(proc.stdout).decode("ascii")
             _log_info(
-                "ab_judge_audio_compressed original_bytes=%d compressed_bytes=%d ratio=%.1f%%",
+                (
+                    "ab_judge_audio_compressed original_bytes=%d "
+                    "compressed_bytes=%d ratio=%.1f%%"
+                ),
                 len(raw),
                 len(proc.stdout),
                 len(proc.stdout) / len(raw) * 100,
@@ -1328,7 +1288,10 @@ def _compress_audio_for_ab_judge(
     except FileNotFoundError:
         _log_warning("ab_judge_compress_ffmpeg_not_found falling_back_to_original")
     except Exception as exc:
-        _log_warning("ab_judge_compress_failed error=%s falling_back_to_original", exc)
+        _log_warning(
+            "ab_judge_compress_failed error=%s falling_back_to_original",
+            exc,
+        )
 
     return audio_base64, source_format, f"audio/{source_format}"
 
@@ -1425,7 +1388,7 @@ def llm_ab_judge_audio_pair(
         '返回 JSON: {"winner":"sample_a|sample_b|tie","confidence":0~1,'
         '"reason":"...","scores":{"sample_a":0~1,"sample_b":0~1}}'
     )
-    req_id, trc_id = _current_trace_ids()
+    req_id, trc_id = current_trace_ids()
     headers = {
         "Content-Type": "application/json",
         "Authorization": f"Bearer {api_key}",
@@ -1481,7 +1444,7 @@ def llm_ab_judge_audio_pair(
         {
             "type": "image_url",
             "image_url": {
-                "url": f"data:{before_audio_mime};base64,{before_audio_base64}",
+                "url": (f"data:{before_audio_mime};base64," f"{before_audio_base64}"),
             },
         },
         {"type": "text", "text": "以下是 sample_b 的音频："},
@@ -1545,6 +1508,8 @@ def llm_ab_judge_audio_pair(
                     max_retries=3,
                     backoff_base=0.8,
                     max_backoff=10.0,
+                    on_retry_429=_log_retry_429,
+                    on_retry_network_error=_log_retry_network_error,
                 )
                 used_model = model_name
                 used_url = gemini_url
@@ -1554,7 +1519,10 @@ def llm_ab_judge_audio_pair(
                 body_preview = _http_error_body_preview(exc)
                 last_exc = exc
                 _log_warning(
-                    "llm_ab_judge_gemini_http_error model=%s url=%s code=%s body=%s",
+                    (
+                        "llm_ab_judge_gemini_http_error model=%s "
+                        "url=%s code=%s body=%s"
+                    ),
                     model_name,
                     gemini_url,
                     getattr(exc, "code", None),
@@ -1592,6 +1560,8 @@ def llm_ab_judge_audio_pair(
                     max_retries=3,
                     backoff_base=0.8,
                     max_backoff=10.0,
+                    on_retry_429=_log_retry_429,
+                    on_retry_network_error=_log_retry_network_error,
                 )
                 used_model = model_name
                 used_url = url
@@ -1601,7 +1571,11 @@ def llm_ab_judge_audio_pair(
                 body_preview = _http_error_body_preview(exc)
                 last_exc = exc
                 _log_warning(
-                    "llm_ab_judge_attempt_http_error model=%s model_attempt=%s/%s attempt=%s/%s url=%s code=%s body=%s",
+                    (
+                        "llm_ab_judge_attempt_http_error model=%s "
+                        "model_attempt=%s/%s attempt=%s/%s url=%s "
+                        "code=%s body=%s"
+                    ),
                     model_name,
                     model_idx,
                     len(dedup_models),
@@ -1631,7 +1605,10 @@ def llm_ab_judge_audio_pair(
                             f"HTTP {error_code_http}: {detail[:240]}"
                         ).strip()
                     _log_warning(
-                        "llm_ab_judge_audio_format_rejected model=%s url=%s code=%s switching_to_text_only",
+                        (
+                            "llm_ab_judge_audio_format_rejected model=%s "
+                            "url=%s code=%s switching_to_text_only"
+                        ),
                         model_name,
                         url,
                         error_code_http,
@@ -1646,7 +1623,11 @@ def llm_ab_judge_audio_pair(
             except Exception as exc:
                 last_exc = exc
                 _log_warning(
-                    "llm_ab_judge_attempt_exception model=%s model_attempt=%s/%s attempt=%s/%s url=%s error=%s",
+                    (
+                        "llm_ab_judge_attempt_exception model=%s "
+                        "model_attempt=%s/%s attempt=%s/%s url=%s "
+                        "error=%s"
+                    ),
                     model_name,
                     model_idx,
                     len(dedup_models),
@@ -1667,7 +1648,10 @@ def llm_ab_judge_audio_pair(
 
     if not response_text and audio_format_rejected:
         _log_warning(
-            "llm_ab_judge_all_audio_attempts_rejected falling_back_to_text_only models=%s",
+            (
+                "llm_ab_judge_all_audio_attempts_rejected "
+                "falling_back_to_text_only models=%s"
+            ),
             dedup_models,
         )
         text_url = attempts[0][1] if attempts else api_url
@@ -1697,6 +1681,8 @@ def llm_ab_judge_audio_pair(
                     max_retries=2,
                     backoff_base=0.8,
                     max_backoff=5.0,
+                    on_retry_429=_log_retry_429,
+                    on_retry_network_error=_log_retry_network_error,
                 )
                 used_model = text_model
                 used_url = text_url
@@ -1796,7 +1782,9 @@ def llm_ab_judge_audio_pair(
 
         confidence = 0.0
         conf_match = re.search(
-            r"confidence[^0-9]*([0-9]+(?:\.[0-9]+)?)\s*%?", s, flags=re.IGNORECASE
+            r"confidence[^0-9]*([0-9]+(?:\.[0-9]+)?)\s*%?",
+            s,
+            flags=re.IGNORECASE,
         )
         if conf_match:
             try:
@@ -1852,7 +1840,7 @@ def llm_ab_judge_audio_pair(
         if not isinstance(parsed, dict):
             raise RuntimeError("ab_judge_parse_failed:bad json")
         _log_warning(
-            "llm_ab_judge_text_fallback_used model=%s url=%s content_preview=%s",
+            ("llm_ab_judge_text_fallback_used model=%s " "url=%s content_preview=%s"),
             used_model,
             used_url,
             str(content).strip().replace("\n", " ")[:240],

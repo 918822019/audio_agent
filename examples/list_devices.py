@@ -1,4 +1,4 @@
-"""Compatibility shim for examples/hardware/list_devices.py."""
+"""兼容层转发：examples/hardware/list_devices.py."""
 
 import runpy
 import sys

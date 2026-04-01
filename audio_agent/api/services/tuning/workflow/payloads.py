@@ -4,10 +4,11 @@ from typing import Any
 
 import numpy as np
 
+from audio_agent.api.services.tuning import response_builder
 from audio_agent.api.services.tuning.audio_processing import (
-    wav_bytes_from_float64,
+    wav_bytes_from_float64 as _wav_bytes_from_float64,
 )
-from audio_agent.api.tune import response_builder
+
 
 JsonDict = dict[str, Any]
 
@@ -42,7 +43,7 @@ def build_agent_tune_success_out(
     total_elapsed: float,
 ) -> JsonDict:
     applied_audio = np.asarray(result.get("applied_audio"), dtype=np.float64)
-    out_wav = wav_bytes_from_float64(applied_audio, sr)
+    out_wav = _wav_bytes_from_float64(applied_audio, sr)
 
     out = response_builder.build_agent_response(
         request_id=request_id,

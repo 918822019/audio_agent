@@ -4,8 +4,9 @@ import json
 import os
 import time
 import urllib.error
-import urllib.request
 from typing import Any, Callable, cast
+
+import audio_agent.api.llm as llm_api
 
 JsonDict = dict[str, Any]
 
@@ -129,17 +130,6 @@ def _mask_api_key_for_log(api_key: str, min_len: int) -> str:
     return f"{key[:4]}...{key[-4:]}"
 
 
-def _http_error_body_preview(exc: urllib.error.HTTPError, limit: int = 1200) -> str:
-    try:
-        raw = exc.read().decode("utf-8", errors="replace")
-    except Exception:
-        return ""
-    text = " ".join(str(raw).split())
-    if len(text) > limit:
-        return text[: limit - 1] + "…"
-    return text
-
-
 def run_llm_parse_prompt(
     *,
     prompt: str,
@@ -150,9 +140,6 @@ def run_llm_parse_prompt(
     trace_emit_fn: Callable[..., None],
     log_info_fn: Callable[..., None],
     log_warning_fn: Callable[..., None],
-    infer_api_style_from_url_fn: Callable[[str], str],
-    build_prompt_parse_payload_fn: Callable[..., JsonDict],
-    parse_openai_style_response_fn: Callable[[str], JsonDict | None],
     span_root: str,
     span_http: str,
     span_parse_response: str,
@@ -241,7 +228,7 @@ def run_llm_parse_prompt(
             seen.add(key)
             attempts.append(key)
 
-        primary_style = infer_api_style_from_url_fn(api_url)
+        primary_style = llm_api.infer_api_style_from_url(api_url)
         _add_attempt(primary_style, api_url)
         if response_api_url:
             _add_attempt("responses", response_api_url)
@@ -263,7 +250,7 @@ def run_llm_parse_prompt(
         last_error_code = "llm_http_error"
 
         for idx, (style, url) in enumerate(attempts, start=1):
-            payload = build_prompt_parse_payload_fn(
+            payload = llm_api.build_prompt_parse_payload(
                 style=style,
                 model_name=model_name,
                 system_msg=system_msg,
@@ -293,14 +280,12 @@ def run_llm_parse_prompt(
                         "attempt_id": attempt_id,
                     },
                 ):
-                    req = urllib.request.Request(
-                        url,
-                        data=json.dumps(payload).encode("utf-8"),
+                    raw = llm_api.post_json(
+                        api_url=url,
+                        body=payload,
                         headers=headers,
-                        method="POST",
+                        timeout=15,
                     )
-                    with urllib.request.urlopen(req, timeout=15) as resp:
-                        raw = resp.read().decode("utf-8", errors="replace")
 
                 log_info_fn(
                     ("llm_parse_prompt_attempt_success " "attempt_id=%s url=%s raw=%s"),
@@ -317,7 +302,7 @@ def run_llm_parse_prompt(
                     parent_span=root_span,
                     kind="compute",
                 ):
-                    parsed = parse_openai_style_response_fn(raw)
+                    parsed = llm_api.parse_openai_style_response(raw)
 
                 elapsed_ms = round((time.perf_counter() - started) * 1000.0, 2)
                 if not isinstance(parsed, dict):
@@ -385,7 +370,7 @@ def run_llm_parse_prompt(
                 return out
 
             except urllib.error.HTTPError as exc:
-                error_body = _http_error_body_preview(exc)
+                error_body = llm_api.http_error_body_preview(exc)
                 last_error = str(exc)
                 last_error_code = "llm_http_error"
                 log_warning_fn(

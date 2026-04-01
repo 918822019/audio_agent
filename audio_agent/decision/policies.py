@@ -43,7 +43,8 @@ class SimplePolicy(BasePolicy):
         返回:
           筛选后的候选动作子列表。
         """
-        # candidates can be either dicts or RuleResult objects
+
+        # candidates 既可能是 dict，也可能是 RuleResult 对象
         def key_fn(a: Any) -> int:
             if isinstance(a, RuleResult):
                 return -a.priority
@@ -105,7 +106,9 @@ class ContextAwarePolicy(BasePolicy):
         cap_filtered = [x for x in normalized if self._capability_allowed(x, context)]
 
         # C) cooldown 过滤
-        cooldown_filtered = [x for x in cap_filtered if self._cooldown_allowed(x, context)]
+        cooldown_filtered = [
+            x for x in cap_filtered if self._cooldown_allowed(x, context)
+        ]
 
         # D) 冲突消解：同 action.name 仅保留优先级最高项
         dedup = self._deduplicate_by_action_name(cooldown_filtered)
@@ -115,7 +118,9 @@ class ContextAwarePolicy(BasePolicy):
         selected = dedup[: self.max_actions]
 
         # 输出格式兼容输入格式
-        return [x if isinstance(candidates[0], RuleResult) else x.action for x in selected]
+        return [
+            x if isinstance(candidates[0], RuleResult) else x.action for x in selected
+        ]
 
     def _to_rule_result(self, item: Any) -> RuleResult | None:
         """

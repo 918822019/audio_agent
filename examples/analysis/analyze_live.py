@@ -25,9 +25,7 @@ def main():
     try:
         import sounddevice as sd  # type: ignore[import-untyped]
     except Exception:
-        print(
-            "sounddevice not available; install it in the venv " "to run live capture."
-        )
+        print("sounddevice 不可用；请在当前虚拟环境安装后再执行实时采样。")
         sys.exit(1)
 
     from audio_agent.analysis.fft import compute_spectrum
@@ -45,12 +43,12 @@ def main():
     if rec.ndim > 1 and rec.shape[1] == 1:
         rec = rec[:, 0]
 
-    # dynamics
+    # 动态指标
     print("RMS dB:", rms_db(rec))
     print("Peak dB:", peak_db(rec))
     print("Dynamic range dB:", dynamic_range_db(rec))
 
-    # spectrum (first 0.1s)
+    # 频谱（截取前 0.1 秒）
     win = rec[: int(0.1 * sr)]
     freqs, mag = compute_spectrum(win, sr)
     top_idx = np.argsort(mag)[-5:][::-1]

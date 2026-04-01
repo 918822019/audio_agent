@@ -3,7 +3,8 @@
 如果你希望把注意力放在 Agent 行为，而不是底层实现细节，建议只关注：
 
 - `tuning/`：调优领域主目录（推荐入口）
-- `tuning/agent_api.py`：高层 API façade
+- `audio_agent.api.services.tuning`：高层 API façade
+- `audio_agent.api.services.tuning.llm_adapter`：调优专属 LLM 编排 canonical 路径
 
 ### 推荐调用入口
 
@@ -15,8 +16,9 @@
 
 ### 兼容文件（尽量不要新增依赖）
 
-- `tuning_service.py`：兼容旧调用路径
+- `audio_agent.api.services.tuning_service`：兼容旧调用路径的包级别名
 - `tuning_llm.py`：历史实现聚合层（正在持续拆分）
-- `tuning_port.py`：接口端口与适配
+- `audio_agent.api.services.tuning_port`：接口端口与适配的包级别名
 
-新增业务逻辑时，优先放到 `tuning/` 子目录并通过 `agent_api.py` 暴露高层能力。
+新增业务逻辑时，优先放到 `tuning/` 子目录并通过 `tuning/__init__.py`
+暴露高层能力。

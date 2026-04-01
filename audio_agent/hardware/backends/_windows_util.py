@@ -1,12 +1,12 @@
-"""Windows helper to set default audio device using PowerShell/.NET interop.
+"""用于 Windows 的默认音频设备设置辅助工具（基于 PowerShell/.NET 互操作）。
 
-This implementation invokes PowerShell (available on Windows by default)
-and uses Add-Type to compile a small C# COM interop wrapper that calls
-the undocumented IPolicyConfig::SetDefaultEndpoint method to change the
-system default audio endpoint. No external Python packages required.
+该实现会调用 Windows 默认可用的 PowerShell，并通过 Add-Type
+动态编译一段 C# COM 互操作封装，调用未公开的
+IPolicyConfig::SetDefaultEndpoint 来修改系统默认音频端点。
+无需额外安装第三方 Python 包。
 
-`device` may be either an MMDevice ID (string) or a friendly device name;
-when a friendly name is provided the script will attempt to match it.
+`device` 可以是 MMDevice ID（字符串）或设备友好名称；
+传入名称时脚本会尝试匹配对应设备。
 """
 
 import sys
@@ -15,17 +15,17 @@ from typing import Optional
 
 
 def set_default_device(device: str, mode: str = "output") -> bool:
-    """Set default audio device. mode is 'input' or 'output'.
+    """设置默认音频设备，``mode`` 取值为 'input' 或 'output'。
 
-    Returns True on success.
+    成功返回 True。
     """
     if sys.platform != "win32":
         return False
     if mode not in ("input", "output"):
         raise ValueError("mode must be 'input' or 'output'")
 
-    # PowerShell script: find device ID by friendly name if necessary,
-    # then call SetDefaultEndpoint via COM interop implemented in C#.
+    # PowerShell 脚本：必要时先用设备名解析设备 ID，
+    # 然后通过 C# COM 互操作调用 SetDefaultEndpoint。
     ps = r"""
 param($deviceName, $mode)
 Add-Type -TypeDefinition @'
@@ -44,9 +44,9 @@ interface IPolicyConfig {
 function Get-DeviceIdByName($name, $isInput) {
     $MMDeviceEnumerator = New-Object -ComObject MMDeviceEnumerator
     if ($isInput) {
-        $col = $MMDeviceEnumerator.EnumerateAudioEndPoints(0,0) # eCapture
+        $col = $MMDeviceEnumerator.EnumerateAudioEndPoints(0,0) # 输入端点
     } else {
-        $col = $MMDeviceEnumerator.EnumerateAudioEndPoints(1,0) # eRender
+        $col = $MMDeviceEnumerator.EnumerateAudioEndPoints(1,0) # 输出端点
     }
     foreach ($d in $col) {
         if ($d.FriendlyName -eq $name -or $d.FriendlyName -like "*$name*") {
@@ -58,7 +58,7 @@ function Get-DeviceIdByName($name, $isInput) {
 
 $isInput = $mode -eq 'input'
 $devId = $null
-# If deviceName looks like an ID (contains '{' or '\\') assume it's an ID
+# 若 deviceName 看起来像 ID（包含 '{' 或 '\\'），则直接按 ID 处理
 if ($deviceName -match '^[0-9a-fA-F-]{36}$' -or $deviceName -like '*{*') {
     $devId = $deviceName
 } else {
@@ -66,7 +66,7 @@ if ($deviceName -match '^[0-9a-fA-F-]{36}$' -or $deviceName -like '*{*') {
 }
 if (-not $devId) { exit 2 }
 
-$role = 0 # eConsole
+$role = 0 # 控制台角色
 $policy = New-Object PolicyConfigClient
 $p = [System.Runtime.InteropServices.Marshal]::GetTypedObjectForIUnknown([System.Runtime.InteropServices.Marshal]::GetIUnknownForObject($policy), [type]::GetType("IPolicyConfig"))
 try {
@@ -77,7 +77,7 @@ exit 0
 """
 
     try:
-        # Use -NoProfile to avoid user profile scripts
+        # 使用 -NoProfile，避免受用户 PowerShell 配置脚本影响
         completed = subprocess.run(
             [
                 "powershell",

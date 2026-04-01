@@ -1,3 +1,4 @@
+import importlib
 from io import BytesIO
 
 import pytest
@@ -5,7 +6,9 @@ from _pytest.monkeypatch import MonkeyPatch
 from fastapi import UploadFile
 
 from audio_agent.api import audio_tune_handlers as legacy_handlers
-from audio_agent.api.routes import audio_tune_handlers as handlers
+from audio_agent.api.routes import audio_tune as handlers
+from audio_agent.api.routes import audio_tune_handlers as route_handlers_shim
+from audio_agent.api.tune import handler_support
 from audio_agent.api.tune.models import TuneServiceResult
 
 
@@ -16,6 +19,10 @@ def make_upload_file(name: str = "demo.wav") -> UploadFile:
 @pytest.mark.compat
 def test_audio_tune_handlers_shim_exports_match_canonical():
     assert (
+        importlib.import_module("audio_agent.api.routes.audio_tune_handlers")
+        is handlers
+    )
+    assert (
         legacy_handlers.handle_audio_tune_endpoint
         is handlers.handle_audio_tune_endpoint
     )
@@ -23,6 +30,20 @@ def test_audio_tune_handlers_shim_exports_match_canonical():
         legacy_handlers.handle_audio_ab_judge_endpoint
         is handlers.handle_audio_ab_judge_endpoint
     )
+    assert (
+        route_handlers_shim.handle_audio_tune_endpoint
+        is handlers.handle_audio_tune_endpoint
+    )
+    assert (
+        route_handlers_shim.handle_audio_ab_judge_endpoint
+        is handlers.handle_audio_ab_judge_endpoint
+    )
+
+
+@pytest.mark.compat
+def test_handler_support_legacy_exports_match_canonical():
+    assert handler_support.build_tune_query_context is handlers.build_tune_query_context
+    assert handler_support.handle_ab_exception is handlers.handle_ab_exception
 
 
 def test_handle_audio_tune_endpoint_success(monkeypatch: MonkeyPatch):
