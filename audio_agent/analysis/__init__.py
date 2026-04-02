@@ -9,6 +9,17 @@
     from audio_agent.analysis import extract_features, snr_db, estimate_delay
 """
 
+# 约束与 DSP 子包
+from . import constraints
+from . import dsp
+
+# 环境感知子包
+from . import environment
+
+# 检索增强子包：Audio-RAG / 风格记忆
+from . import features
+from . import retrieval
+
 # 频域基础工具：计算单边频谱
 from .fft import compute_spectrum
 
@@ -19,7 +30,7 @@ from .dynamics import rms_db, peak_db, dynamic_range_db
 from .latency import estimate_delay
 
 # 指标与特征提取核心函数
-from .metrics import (
+from .features import (
     snr_db,
     thd_percent,
     band_levels_db,
@@ -56,6 +67,12 @@ from .metrics import (
 # - 调用方使用 `from audio_agent.analysis import *` 时只会导入这里列出的名称；
 # - 也作为“文档化接口”，告诉开发者哪些是稳定能力。
 __all__ = [
+    # 子包
+    "constraints",
+    "dsp",
+    "environment",
+    "features",
+    "retrieval",
     # 基础
     "compute_spectrum",
     "rms_db",

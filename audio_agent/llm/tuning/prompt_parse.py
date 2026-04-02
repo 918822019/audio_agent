@@ -1,12 +1,15 @@
 from __future__ import annotations
 
+# flake8: noqa: E501
+# ruff: noqa: E501
+
 import json
 import os
 import time
 import urllib.error
 from typing import Any, Callable, cast
 
-import audio_agent.api.llm as llm_api
+import audio_agent.llm as llm_api
 
 JsonDict = dict[str, Any]
 

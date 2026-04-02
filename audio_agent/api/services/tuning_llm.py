@@ -22,10 +22,8 @@ from audio_agent.logs import log_error as emit_log_error
 from audio_agent.logs import log_info as emit_log_info
 from audio_agent.logs import log_warning as emit_log_warning
 from audio_agent.api.services.tuning.judgement import ab_judge_service
-from audio_agent.api.services.tuning.llm import adapter as llm_adapter
-from audio_agent.api.services.tuning.llm import (
-    prompt_parse as llm_prompt_parse,
-)
+from audio_agent.llm.tuning import adapter as llm_adapter
+from audio_agent.llm.tuning import prompt_parse as llm_prompt_parse
 from audio_agent.api.services.tuning.workflow import audio_tune_flow
 from audio_agent.api.services.tuning.workflow import (
     audio_tune_runtime,

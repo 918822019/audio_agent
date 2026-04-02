@@ -6,7 +6,7 @@ from typing import Any, cast
 
 import numpy as np
 
-from audio_agent.analysis.metrics import band_levels_db
+from audio_agent.analysis.features import band_levels_db
 
 FIT_GOOD_MAX_ERROR_DB = 1.5
 FIT_OK_MAX_ERROR_DB = 4.0

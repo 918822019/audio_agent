@@ -13,11 +13,19 @@ from loguru import logger as _raw_loguru_logger
 _CONFIGURED_ATTR = "_audio_agent_loguru_configured"
 _DEFAULT_LOGGER_NAME = "audio_agent"
 _LLM_PREFIXES = (
+    "audio_agent.llm.tuning",
     "audio_agent.api.services.tuning_llm",
     "audio_agent.api.services.tuning.llm_adapter",
     "audio_agent.api.tune.llm_adapter",
 )
-_TRACE_PREFIXES = ("audio_agent.api.events",)
+_TRACE_PREFIXES = (
+    "audio_agent.api.events",
+    "audio_agent.observability",
+)
+_TRACE_CONTEXT_MODULES = (
+    "audio_agent.observability.events",
+    "audio_agent.api.events",
+)
 _LOG_FORMAT = (
     "{time:YYYY-MM-DD HH:mm:ss,SSS} | {level} | {extra[logger_name]} | "
     "request_id={extra[request_id]} trace_id={extra[trace_id]} | {message}"
@@ -38,20 +46,23 @@ def _ensure_log_file_ready(file_path: Path) -> None:
 
 
 def _current_trace_context() -> tuple[str, str]:
-    events_module = sys.modules.get("audio_agent.api.events")
-    if events_module is None:
-        return "", ""
+    for module_name in _TRACE_CONTEXT_MODULES:
+        events_module = sys.modules.get(module_name)
+        if events_module is None:
+            continue
 
-    get_trace_context = getattr(events_module, "get_trace_context", None)
-    if not callable(get_trace_context):
-        return "", ""
+        get_trace_context = getattr(events_module, "get_trace_context", None)
+        if not callable(get_trace_context):
+            continue
 
-    try:
-        request_id, trace_id = get_trace_context()
-    except Exception:
-        return "", ""
+        try:
+            request_id, trace_id = get_trace_context()
+        except Exception:
+            continue
 
-    return str(request_id or ""), str(trace_id or "")
+        return str(request_id or ""), str(trace_id or "")
+
+    return "", ""
 
 
 def current_trace_ids() -> tuple[str, str]:

@@ -28,7 +28,7 @@ def run_realtime(
     frames_per_block=4800,
 ):
     from audio_agent.analysis.dynamics import rms_db
-    from audio_agent.analysis.metrics import band_levels_db
+    from audio_agent.analysis.features import band_levels_db
     from audio_agent.hardware.backends.miniaudio_virtual import (
         MiniaudioVirtualBackend,
     )

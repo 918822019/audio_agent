@@ -1,10 +1,13 @@
 from __future__ import annotations
 
+# flake8: noqa: E501
+# ruff: noqa: E501
+
 import base64
 import time
 from typing import Any, Callable
 
-from audio_agent.api.services.tuning.llm import adapter as llm_adapter
+from audio_agent.llm.tuning import adapter as llm_adapter
 
 JsonDict = dict[str, Any]
 NotifyFn = Callable[[JsonDict], None]
@@ -300,8 +303,7 @@ def run_make_ab_judge_result(
         return err_builder(
             code="ab_judge_invalid_request",
             message=(
-                "ab_judge_invalid_request: "
-                "prompt and audio files are required"
+                "ab_judge_invalid_request: " "prompt and audio files are required"
             ),
             request_id=request_id,
             trace_id=trace_id,

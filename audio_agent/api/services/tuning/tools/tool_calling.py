@@ -1,15 +1,8 @@
-"""
-LLM 函数调用 Schema 生成器 - 第一阶段实现
+"""LLM 函数调用 Schema 生成器。"""
 
-本模块为 LLM 集成生成标准化的函数调用 Schema。
-支持 Claude、GPT 等模型通过结构化参数调用 DSP 算子。
+from typing import Any, Dict, List
 
-完整设计说明：docs/planning/PHASE_1_DETAILED_DESIGN.md § 2.3
-"""
-
-import json
-from typing import Dict, List, Any, Optional
-from audio_agent.analysis.dsp_operators import (
+from audio_agent.analysis.dsp import (
     CompressorOperator,
     EQOperator,
     ReverbOperator,
@@ -29,31 +22,36 @@ class ToolCallingSchemaGenerator:
         """生成 CompressorOperator 的函数 Schema。"""
         return {
             "name": "apply_compressor",
-            "description": "Apply dynamic range compression to audio for leveling and taming peaks.",
+            "description": (
+                "Apply dynamic range compression to audio "
+                "for leveling and taming peaks."
+            ),
             "parameters": {
                 "type": "object",
                 "properties": {
                     "threshold_db": {
                         "type": "number",
-                        "description": "Compression threshold in dB (-60 to 0)",
+                        "description": ("Compression threshold in dB " "(-60 to 0)"),
                         "minimum": -60,
                         "maximum": 0,
                     },
                     "ratio": {
                         "type": "number",
-                        "description": "Compression ratio (1.0 = no compression, 8.0 = max)",
+                        "description": (
+                            "Compression ratio (1.0 = no compression, " "8.0 = max)"
+                        ),
                         "minimum": 1.0,
                         "maximum": 8.0,
                     },
                     "attack_ms": {
                         "type": "number",
-                        "description": "Attack time in milliseconds (0.01 to 500)",
+                        "description": ("Attack time in milliseconds " "(0.01 to 500)"),
                         "minimum": 0.01,
                         "maximum": 500,
                     },
                     "release_ms": {
                         "type": "number",
-                        "description": "Release time in milliseconds (10 to 1000)",
+                        "description": ("Release time in milliseconds " "(10 to 1000)"),
                         "minimum": 10,
                         "maximum": 1000,
                     },
@@ -73,7 +71,7 @@ class ToolCallingSchemaGenerator:
         """生成添加 EQ 频段的函数 Schema。"""
         return {
             "name": "add_eq_band",
-            "description": "Add a parametric EQ band to shape frequency response.",
+            "description": ("Add a parametric EQ band " "to shape frequency response."),
             "parameters": {
                 "type": "object",
                 "properties": {
@@ -117,7 +115,7 @@ class ToolCallingSchemaGenerator:
                     },
                     "damping": {
                         "type": "number",
-                        "description": "Damping factor (0.0 = bright, 1.0 = dark)",
+                        "description": ("Damping factor " "(0.0 = bright, 1.0 = dark)"),
                         "minimum": 0.0,
                         "maximum": 1.0,
                     },
@@ -143,19 +141,24 @@ class ToolCallingSchemaGenerator:
         """生成 LimiterOperator 的函数 Schema。"""
         return {
             "name": "apply_limiter",
-            "description": "Apply peak limiter to prevent clipping and protect hearing.",
+            "description": (
+                "Apply peak limiter to prevent " "clipping and protect hearing."
+            ),
             "parameters": {
                 "type": "object",
                 "properties": {
                     "threshold_db": {
                         "type": "number",
-                        "description": "Limiter threshold in dB (-20 to 0). Default -1dB for safety.",
+                        "description": (
+                            "Limiter threshold in dB (-20 to 0). "
+                            "Default -1dB for safety."
+                        ),
                         "minimum": -20,
                         "maximum": 0,
                     },
                     "release_ms": {
                         "type": "number",
-                        "description": "Release time in milliseconds (1 to 1000)",
+                        "description": ("Release time in milliseconds " "(1 to 1000)"),
                         "minimum": 1,
                         "maximum": 1000,
                     },
@@ -227,7 +230,10 @@ class ToolCallingSchemaGenerator:
 目标：在保护听力的前提下，帮助用户达到预期音频效果。"""
 
     @staticmethod
-    def validate_tool_call(tool_name: str, params: Dict[str, Any]) -> tuple[bool, str]:
+    def validate_tool_call(
+        tool_name: str,
+        params: Dict[str, Any],
+    ) -> tuple[bool, str]:
         """
         在执行前校验工具调用参数。
 
@@ -305,7 +311,9 @@ class LLMToolIntegration:
 
             elif tool_name == "add_eq_band":
                 success, msg = self.eq.add_band(
-                    params["center_frequency_hz"], params["gain_db"], params["q_factor"]
+                    params["center_frequency_hz"],
+                    params["gain_db"],
+                    params["q_factor"],
                 )
                 return success, msg
 
@@ -317,7 +325,7 @@ class LLMToolIntegration:
                 self.limiter.set_params(**params)
                 return (
                     True,
-                    "Limiter configured successfully (safety threshold enforced)",
+                    ("Limiter configured successfully " "(safety threshold enforced)"),
                 )
 
             else:

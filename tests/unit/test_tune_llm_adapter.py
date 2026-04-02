@@ -3,10 +3,14 @@ import io
 import json
 import urllib.error
 
-import audio_agent.api.llm as llm_api
-import audio_agent.api.services.tuning.llm_adapter as tuning_llm_adapter
+import audio_agent.api.llm as legacy_llm_api
+import audio_agent.llm as llm_api
 
 from audio_agent.api.tune import llm_adapter
+
+
+tuning_llm_adapter = importlib.import_module("audio_agent.llm.tuning.adapter")
+tuning_prompt_parse = importlib.import_module("audio_agent.llm.tuning.prompt_parse")
 
 
 _TEST_AGENT_TOOLS = {
@@ -39,12 +43,24 @@ class _FakeHTTPResponse:
         return self._body.encode("utf-8")
 
 
-def test_tune_llm_parse_http_alias_resolves_to_api_llm():
+def test_api_llm_shim_exports_match_canonical():
+    assert (
+        legacy_llm_api.extract_llm_message_content
+        is llm_api.extract_llm_message_content
+    )
+    assert legacy_llm_api.post_json_with_retry is llm_api.post_json_with_retry
+
+
+def test_tune_llm_parse_http_alias_resolves_to_canonical_llm():
     module = importlib.import_module("audio_agent.api.tune.llm_parse_http")
     assert module is llm_api
 
 
-def test_tune_llm_adapter_alias_resolves_to_services_tuning_module():
+def test_tune_llm_adapter_alias_resolves_to_canonical_module():
+    assert (
+        importlib.import_module("audio_agent.api.services.tuning.llm.adapter")
+        is tuning_llm_adapter
+    )
     assert (
         importlib.import_module("audio_agent.api.tune.llm_adapter")
         is tuning_llm_adapter
@@ -70,9 +86,14 @@ def test_services_tool_calling_alias_resolves_to_tools_module():
 
 
 def test_tuning_prompt_parse_alias_resolves_to_llm_prompt_module():
-    assert importlib.import_module(
-        "audio_agent.api.services.tuning.prompt_parse_service"
-    ) is importlib.import_module("audio_agent.api.services.tuning.llm.prompt_parse")
+    assert (
+        importlib.import_module("audio_agent.api.services.tuning.prompt_parse_service")
+        is tuning_prompt_parse
+    )
+    assert (
+        importlib.import_module("audio_agent.api.services.tuning.llm.prompt_parse")
+        is tuning_prompt_parse
+    )
 
 
 def test_tune_response_builder_alias_resolves_to_services_tuning_module():

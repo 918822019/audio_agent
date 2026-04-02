@@ -198,7 +198,10 @@ def test_spectral_flux_higher_for_am_signal_than_stationary_tone():
     t = _t(1.0)
     st = np.sin(2 * np.pi * 440.0 * t)
     am = (0.5 + 0.5 * np.sin(2 * np.pi * 6.0 * t)) * np.sin(2 * np.pi * 440.0 * t)
-    assert spectral_flux(am, FS)["spectral_flux_mean"] >= spectral_flux(st, FS)["spectral_flux_mean"]
+    assert (
+        spectral_flux(am, FS)["spectral_flux_mean"]
+        >= spectral_flux(st, FS)["spectral_flux_mean"]
+    )
 
 
 def test_harmonic_ratio_higher_for_tone_than_noise():
@@ -207,7 +210,10 @@ def test_harmonic_ratio_higher_for_tone_than_noise():
     tone = np.sin(2 * np.pi * 220.0 * t)
     rng = np.random.RandomState(2)
     noise = rng.randn(t.size) * 0.3
-    assert harmonic_ratio(tone, FS)["harmonic_ratio_mean"] > harmonic_ratio(noise, FS)["harmonic_ratio_mean"]
+    assert (
+        harmonic_ratio(tone, FS)["harmonic_ratio_mean"]
+        > harmonic_ratio(noise, FS)["harmonic_ratio_mean"]
+    )
 
 
 def test_autocorr_pitch_confidence_for_tone_is_reasonable():
@@ -221,7 +227,7 @@ def test_clipping_ratio_and_dc_offset():
     """削波比例与 DC 偏置基础正确性。"""
     x = np.array([0.0, 1.0, -1.0, 0.9995, -0.9995, 0.1], dtype=np.float64)
     assert clipping_ratio(x, clip_threshold=0.999) > 0.0
-    assert abs(dc_offset(x + 0.2) - 0.2) < 1e-12
+    assert abs(dc_offset(x + 0.2) - (np.mean(x) + 0.2)) < 1e-12
 
 
 def test_envelope_attack_release_and_dynamic_range_percentile():

@@ -26,7 +26,7 @@ def run_mic_realtime(frames_per_block=4800):
     import sounddevice as sd  # type: ignore[import-untyped]
 
     from audio_agent.analysis.dynamics import rms_db
-    from audio_agent.analysis.metrics import band_levels_db
+    from audio_agent.analysis.features import band_levels_db
     from audio_agent.hardware.backends.sounddevice_backend import (
         SoundDeviceBackend,
     )

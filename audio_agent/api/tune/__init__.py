@@ -10,7 +10,7 @@ import sys
 from importlib import import_module
 from typing import Any, Callable
 
-import audio_agent.api.llm as llm_api
+import audio_agent.llm as llm_api
 import audio_agent.api.telemetry as telemetry
 from audio_agent.domain.agent import AgentRunRequest
 from audio_agent.domain.agent import AgentRuntimeDesign
@@ -23,7 +23,7 @@ handler_support = telemetry
 event_facade = telemetry
 trace_logging = telemetry
 llm_parse_http = llm_api
-llm_adapter = import_module("audio_agent.api.services.tuning.llm.adapter")
+llm_adapter = import_module("audio_agent.llm.tuning.adapter")
 models = import_module("audio_agent.api.services.tuning.contracts.result_models")
 response_builder = import_module("audio_agent.api.services.tuning.responses.builder")
 tools = import_module("audio_agent.api.services.tuning.tools.agent_tools")

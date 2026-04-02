@@ -7,7 +7,7 @@
     http://127.0.0.1:9000/
 
 说明：
-- 已同时提供 API 与前端静态页面（frontend 挂载由 audio_agent.api.server 处理）。
+- 已同时提供 API 与前端静态页面（frontend 挂载由 audio_agent.backend.server 处理）。
 - 其它脚本（如 run_app.py / serve_frontend.py）仅用于特定调试或演示场景，不作为默认启动方式。
 """
 
@@ -26,7 +26,7 @@ def _ensure_project_root_on_path() -> None:
 def main() -> None:
     _ensure_project_root_on_path()
     uvicorn.run(
-        "audio_agent.api.server:app",
+        "audio_agent.backend.server:app",
         host="127.0.0.1",
         port=9000,
         log_level="info",

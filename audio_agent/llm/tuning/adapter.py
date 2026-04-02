@@ -1,5 +1,8 @@
 from __future__ import annotations
 
+# flake8: noqa: E203,E501
+# ruff: noqa: E203, E501
+
 from functools import partial
 from typing import Any, Callable
 import base64
@@ -11,7 +14,7 @@ import time
 import urllib.error
 import urllib.request
 
-import audio_agent.api.llm as llm_api
+import audio_agent.llm as llm_api
 from audio_agent.logs import current_trace_ids
 from audio_agent.logs import get_logger
 from audio_agent.logs import log_debug as emit_log_debug
@@ -37,7 +40,7 @@ class AbJudgeError(RuntimeError):
         self.preview = preview
 
 
-logger = get_logger("audio_agent.api.services.tuning.llm_adapter")
+logger = get_logger("audio_agent.llm.tuning.adapter")
 
 _log_info = partial(emit_log_info, logger)
 _log_warning = partial(emit_log_warning, logger)
