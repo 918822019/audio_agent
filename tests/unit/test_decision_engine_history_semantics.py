@@ -1,7 +1,7 @@
-from audio_agent.decision.engine import DecisionEngine
-from audio_agent.decision.rules import Rule, RuleSet
-from audio_agent.decision.policies import SimplePolicy
-from audio_agent.decision.context import DecisionContext
+from audio_agent.judgement.engine import DecisionEngine
+from audio_agent.judgement.rules import Rule, RuleSet
+from audio_agent.judgement.policies import SimplePolicy
+from audio_agent.judgement.context import DecisionContext
 
 
 def test_engine_history_has_timestamp_request_trace_status_latency():
@@ -13,6 +13,7 @@ def test_engine_history_has_timestamp_request_trace_status_latency():
             class R:
                 name = action.get("name", "unknown")
                 params = action.get("params", {})
+
             self.history.append(R())
             return self.history[-1]
 
@@ -24,7 +25,9 @@ def test_engine_history_has_timestamp_request_trace_status_latency():
             {"name": "reduce_gain", "params": {"db": -2}, "priority": 10},
         )
     )
-    engine = DecisionEngine(rules=rs, policy=SimplePolicy(max_actions=1), executor=DummyExecutor())
+    engine = DecisionEngine(
+        rules=rs, policy=SimplePolicy(max_actions=1), executor=DummyExecutor()
+    )
 
     ctx = DecisionContext(
         metrics={"rms_db": -10},
@@ -59,7 +62,9 @@ def test_engine_history_records_failed_status_when_executor_raises():
             {"name": "do_fail", "params": {}, "priority": 1},
         )
     )
-    engine = DecisionEngine(rules=rs, policy=SimplePolicy(max_actions=1), executor=FailingExecutor())
+    engine = DecisionEngine(
+        rules=rs, policy=SimplePolicy(max_actions=1), executor=FailingExecutor()
+    )
 
     ctx = DecisionContext(
         metrics={},

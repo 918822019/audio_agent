@@ -1,5 +1,5 @@
-from audio_agent.decision.context import DecisionContext, RuleResult
-from audio_agent.decision.policies import ContextAwarePolicy
+from audio_agent.judgement.context import DecisionContext, RuleResult
+from audio_agent.judgement.policies import ContextAwarePolicy
 
 
 def _rr(name: str, priority: int, cooldown: float | None = None) -> RuleResult:

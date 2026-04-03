@@ -1,7 +1,7 @@
-from audio_agent.decision.engine import DecisionEngine
-from audio_agent.decision.rules import Rule, RuleSet
-from audio_agent.decision.policies import SimplePolicy
-from audio_agent.decision.context import DecisionContext
+from audio_agent.judgement.engine import DecisionEngine
+from audio_agent.judgement.rules import Rule, RuleSet
+from audio_agent.judgement.policies import SimplePolicy
+from audio_agent.judgement.context import DecisionContext
 
 
 def test_engine_process_passes_exec_options_to_executor():
@@ -14,9 +14,11 @@ def test_engine_process_passes_exec_options_to_executor():
         def execute(self, action, options=None):
             captured["action"] = action
             captured["options"] = options
+
             class R:
                 name = action.get("name", "unknown")
                 params = action.get("params", {})
+
             self.history.append(R())
             return self.history[-1]
 
@@ -29,7 +31,9 @@ def test_engine_process_passes_exec_options_to_executor():
         )
     )
 
-    engine = DecisionEngine(rules=rs, policy=SimplePolicy(max_actions=1), executor=DummyExecutor())
+    engine = DecisionEngine(
+        rules=rs, policy=SimplePolicy(max_actions=1), executor=DummyExecutor()
+    )
     ctx = DecisionContext(
         metrics={"rms_db": -10},
         config={"exec_options": {"request_id": "ctx-rid", "timeout_ms": 999}},

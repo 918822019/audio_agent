@@ -1,3 +1,5 @@
+"""Judgement canonical 边界。"""
+
 from .engine import DecisionEngine
 from .rules import Rule, RuleSet
 from .policies import BasePolicy, SimplePolicy, ContextAwarePolicy

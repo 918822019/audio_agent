@@ -1,8 +1,8 @@
 # audio_agent 包目录说明
 
-`audio_agent/` 现在按四类内容理解：
+`audio_agent/` 现在按三类内容理解：
 
-- 业务主层：`analysis/`、`api/`、`app/`、`decision/`、`domain/`、`hardware/`
+- 业务主层：`analysis/`、`agent/`、`api/`、`app/`、`backend/`、`decision/`、`domain/`、`hardware/`、`llm/`、`observability/`
 - 扩展层：`extensions/`
 - 兼容层：`request/`、`mcp/`
 
@@ -19,12 +19,16 @@
 - 包顶层的示例音频已从旧 `data/` 迁到 `extensions/assets/demo_audio/`。
 - `extensions/request_tools/` 直接依赖新的资产目录。
 - `request/` 继续保留为 shim，避免旧调用立即失效。
+- 调优编排的 canonical 路径已抬到 `audio_agent/agent/tuning/`，
+  `audio_agent/api/services/tuning_llm.py` 与 `audio_agent/api/services/tuning/workflow/*`
+  仅保留兼容 shim。
 - 硬件能力探测的 canonical 路径为 `audio_agent/hardware/capabilities.py`，
   `audio_agent/mcp/` 仅保留兼容 shim。
 
 ## 推荐修改路径
 
-- 调优 API：`audio_agent/api/services/tuning/`
+- 调优 Agent 编排：`audio_agent/agent/tuning/`
+- 调优 API 兼容/服务组合：`audio_agent/api/services/tuning/`
 - 请求工具：`audio_agent/extensions/request_tools/`
 - 样例资产：`audio_agent/extensions/assets/`
 - 统一日志：`audio_agent/logs.py`

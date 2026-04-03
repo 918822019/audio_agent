@@ -67,6 +67,18 @@ CANONICAL_SHIM_FILES: tuple[tuple[Path, tuple[str, ...], str, str], ...] = (
         "audio_agent/api/llm.py 必须仅转发到 audio_agent.llm",
     ),
     (
+        PKG_API / "services" / "tuning_llm.py",
+        (
+            "audio_agent.agent.tuning.service",
+            "from audio_agent.agent.tuning.service import",
+        ),
+        "api_tuning_service_shim_only",
+        (
+            "audio_agent/api/services/tuning_llm.py 必须仅转发到 "
+            "audio_agent.agent.tuning.service"
+        ),
+    ),
+    (
         PKG_API / "services" / "tuning" / "llm" / "__init__.py",
         (
             "audio_agent.llm.tuning",
@@ -349,6 +361,15 @@ def run() -> int:
             detail=(
                 "audio_agent/api/services/tuning/llm 仅允许转发到 "
                 "audio_agent.llm.tuning.*"
+            ),
+        ),
+        *find_non_shim_python_files_in_package(
+            base=PKG_API / "services" / "tuning" / "workflow",
+            expected_targets=("audio_agent.agent.tuning",),
+            rule="api_tuning_workflow_shim_only",
+            detail=(
+                "audio_agent/api/services/tuning/workflow 仅允许转发到 "
+                "audio_agent.agent.tuning.*"
             ),
         ),
         *validate_legacy_api_shims(),

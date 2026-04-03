@@ -1,4 +1,4 @@
-from audio_agent.decision import Rule, RuleSet, SimplePolicy, DecisionEngine
+from audio_agent.judgement import Rule, RuleSet, SimplePolicy, DecisionEngine
 
 
 def test_ruleset_and_policy():

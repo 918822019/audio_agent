@@ -1,4 +1,4 @@
-"""调优运行编排子包。"""
+"""调优运行编排兼容包。"""
 
 from . import audio_tune_flow
 from . import audio_tune_runtime

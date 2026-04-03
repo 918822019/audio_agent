@@ -1,5 +1,5 @@
 from audio_agent.app.factory import ApplicationFactory
-from audio_agent.decision import ContextAwarePolicy, SimplePolicy
+from audio_agent.judgement import ContextAwarePolicy, SimplePolicy
 from audio_agent.hardware.backends.mock_backend import MockBackend
 
 

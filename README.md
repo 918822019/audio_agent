@@ -294,3 +294,157 @@ from audio_agent.extensions.request_tools.ab_judge import ...
 - `mkdocs`, `mkdocs-material`
 - `sphinx`, `sphinx-rtd-theme`
 - `black`, `flake8`
+
+---
+
+## 10. 当前项目结构图（Mermaid）
+
+颜色约定：
+
+- 绿色：canonical 主边界
+- 黄色：shim / 兼容转发层
+- 红色：legacy 历史协议边界
+
+### 10.1 仓库与模块总览
+
+```mermaid
+%%{init: {"flowchart": {"useMaxWidth": false, "nodeSpacing": 45, "rankSpacing": 80}, "themeVariables": {"fontSize": "18px"}}}%%
+flowchart TD
+   Root[audio_agent 项目根]
+
+   Root --> AppPkg[audio_agent 包]
+   Root --> Frontend[frontend 静态前端]
+   Root --> Examples[examples 运行/调试脚本]
+   Root --> Tests[tests 测试]
+   Root --> Docs[docs 文档]
+   Root --> DataPipeline[data_pipeline 数据流水线]
+   Root --> RootExt[extensions 根兼容层]
+
+   subgraph CorePkg[audio_agent 包内核心边界]
+      AppPkg --> Backend[backend 后端 canonical]
+      AppPkg --> Agent[agent Agent 编排 canonical]
+      AppPkg --> LLM[llm 大模型 canonical]
+      AppPkg --> Domain[domain 领域能力]
+      AppPkg --> Hardware[hardware 硬件域]
+      AppPkg --> Analysis[analysis 分析域]
+      AppPkg --> Observability[observability 日志/事件/trace]
+      AppPkg --> API[api 兼容层与薄门面]
+      AppPkg --> AppRuntime[app 运行时 facade]
+      AppPkg --> Decision[decision 决策域]
+      AppPkg --> Request[request 兼容请求入口]
+      AppPkg --> MCP[mcp 兼容入口]
+      AppPkg --> PkgExt[extensions 包内扩展实现]
+   end
+
+   RootExt -.shim.-> PkgExt
+   Request -.shim.-> PkgExt
+   MCP -.shim.-> Hardware
+
+   classDef canonical fill:#d9f2e6,stroke:#2d6a4f,color:#1b4332;
+   classDef shim fill:#fef3c7,stroke:#b45309,color:#78350f;
+
+   class Backend,Agent,LLM,Domain,Hardware,Analysis,Observability,Decision,PkgExt canonical;
+   class API,Request,MCP,RootExt shim;
+```
+
+### 10.2 核心调用链与兼容转发
+
+```mermaid
+%%{init: {"flowchart": {"useMaxWidth": false, "nodeSpacing": 40, "rankSpacing": 75}, "themeVariables": {"fontSize": "18px"}}}%%
+flowchart TD
+   subgraph BackendDetail[backend]
+      BackendServer[server.py FastAPI 真实入口]
+      BackendRoutes[routes 真实业务路由]
+      BackendLegacy[legacy 历史协议边界]
+
+      BackendServer --> BackendRoutes
+      BackendServer --> BackendLegacy
+
+      RouteAudioTune[audio_tune.py]
+      RouteLifecycle[lifecycle.py]
+      RouteFrontend[frontend.py]
+      RouteWS[ws.py]
+      RouteRegistry[registry.py]
+
+      BackendRoutes --> RouteAudioTune
+      BackendRoutes --> RouteLifecycle
+      BackendRoutes --> RouteFrontend
+      BackendRoutes --> RouteWS
+      BackendRoutes --> RouteRegistry
+
+      LegacyCompat[compat.py 历史兼容路由]
+      BackendLegacy --> LegacyCompat
+   end
+
+   subgraph LLMDetail[llm]
+      GenericLLM[__init__.py 通用 LLM HTTP/OpenAI-compatible]
+      TuningLLM[tuning 调优专属 LLM 编排]
+      TuningLLM --> TuningAdapter[adapter.py]
+      TuningLLM --> TuningPromptParse[prompt_parse.py]
+   end
+
+   subgraph AgentDetail[agent]
+      AgentTuning[tuning 调优编排]
+      AgentTuning --> AgentTuningService[service.py 主编排入口]
+      AgentTuning --> AgentTuningFlow[flow.py 调优主循环]
+      AgentTuning --> AgentTuningRuntime[runtime.py 运行时装配]
+      AgentTuning --> AgentTuningPayloads[payloads.py 响应载荷]
+   end
+
+   subgraph APIDetail[api]
+      API --> APIRoutes[routes 兼容路由壳]
+      API --> APIServices[services 薄门面/兼容导出]
+      API --> APILLM[llm.py shim -> audio_agent.llm]
+      API --> APIEvents[events.py shim]
+      API --> APITelemetry[telemetry.py shim]
+
+      APIRoutes --> ShimAudioTune[audio_tune.py shim]
+      APIRoutes --> ShimLifecycle[lifecycle.py shim]
+      APIRoutes --> ShimFrontend[frontend.py shim]
+      APIRoutes --> ShimCompat[compat.py shim]
+      APIRoutes --> ShimWS[ws.py shim]
+
+      APIServices --> TuningService[tuning/]
+      APIServices --> TuningLLMFacade[tuning_llm.py shim -> agent.tuning.service]
+      TuningService --> TuningCompat[compat/]
+      TuningService --> TuningContracts[contracts/]
+      TuningService --> TuningJudgement[judgement/]
+      TuningJudgement --> AutoJudge[auto_judge.py]
+      TuningJudgement --> AbJudgeService[ab_judge_service.py]
+      TuningService --> TuningResponses[responses/]
+      TuningService --> TuningTools[tools/]
+      TuningService --> TuningTracing[tracing/]
+      TuningService --> TuningWorkflow[workflow/ shim -> agent.tuning]
+      TuningService --> TuningLLMShim[llm/ shim -> audio_agent.llm.tuning]
+   end
+
+   RouteAudioTune --> AgentTuningService
+   RouteAudioTune --> TuningAdapter
+   AgentTuningService --> AgentTuningFlow
+   AgentTuningService --> AgentTuningRuntime
+   AgentTuningService --> AgentTuningPayloads
+   AgentTuningService --> TuningJudgement
+   TuningLLMFacade -.shim.-> AgentTuningService
+   TuningWorkflow -.shim.-> AgentTuning
+   TuningLLMShim -.shim.-> TuningLLM
+   APILLM -.shim.-> GenericLLM
+
+   APIEvents -.shim.-> Events[events.py]
+   APITelemetry -.shim.-> Telemetry[telemetry.py]
+
+   ShimAudioTune -.shim.-> RouteAudioTune
+   ShimLifecycle -.shim.-> RouteLifecycle
+   ShimFrontend -.shim.-> RouteFrontend
+   ShimCompat -.shim.-> LegacyCompat
+   ShimWS -.shim.-> RouteWS
+
+   AppRuntime[app 运行时 facade] -.facade.-> BackendServer
+
+   classDef canonical fill:#d9f2e6,stroke:#2d6a4f,color:#1b4332;
+   classDef shim fill:#fef3c7,stroke:#b45309,color:#78350f;
+   classDef legacy fill:#fee2e2,stroke:#b91c1c,color:#7f1d1d;
+
+   class BackendServer,BackendRoutes,AgentTuning,AgentTuningService,AgentTuningFlow,AgentTuningRuntime,AgentTuningPayloads,GenericLLM,TuningLLM,TuningJudgement,AutoJudge,AbJudgeService canonical;
+   class APILLM,APIRoutes,ShimAudioTune,ShimLifecycle,ShimFrontend,ShimCompat,ShimWS,TuningLLMFacade,TuningWorkflow,TuningLLMShim,APIEvents,APITelemetry,AppRuntime shim;
+   class BackendLegacy,LegacyCompat legacy;
+```

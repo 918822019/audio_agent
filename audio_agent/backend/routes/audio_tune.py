@@ -15,7 +15,7 @@ from audio_agent.api.services.error_utils import (
     build_error,
     normalize_error_code,
 )
-from audio_agent.api.services import tuning_llm
+from audio_agent.agent.tuning import service as agent_tuning_service
 from audio_agent.observability.telemetry import event_facade
 from audio_agent.observability.telemetry import (
     TraceSession,
@@ -27,7 +27,6 @@ from audio_agent.observability.telemetry import (
 from audio_agent.llm.tuning import adapter as llm_adapter
 from audio_agent.api.services.tuning.contracts.result_models import (
     ABJudgeServiceResult,
-    ABJudgeTraceSummary,
     TuneChainSummary,
     TuneServiceResult,
     TuneTraceSummary,
@@ -41,7 +40,7 @@ router = APIRouter()
 logger = get_logger("audio_agent.backend.routes.audio_tune")
 
 # 兼容别名：现有测试与 monkeypatch 仍通过 tune_service 访问运行时实现。
-tune_service = tuning_llm
+tune_service = agent_tuning_service
 
 
 @dataclass
@@ -57,13 +56,13 @@ class TuneQueryContext:
     io_in: dict[str, Any]
 
 
-@dataclass
-class ABJudgeQueryContext:
-    req_id: str
-    trc_id: str
-    prompt_text: str
-    endpoint_started: float
-    io_in: dict[str, Any]
+from audio_agent.api.services.tuning.judgement.ab_judge_handler_helpers import (  # noqa: E402
+    ABJudgeQueryContext,
+    build_ab_query_context,
+    build_ab_service_io,
+    emit_ab_success_summary,
+    handle_ab_exception,
+)
 
 
 def parse_bool(v: Any, default: bool = False) -> bool:
@@ -138,117 +137,6 @@ def build_tune_query_context(
             "use_llm": use_llm,
             "llm_api_key_present": secret_present(llm_api_key),
         },
-    )
-
-
-def build_ab_query_context(
-    *,
-    before_file: UploadFile,
-    after_file: UploadFile,
-    prompt: str,
-    mime_type: str,
-    before_mime_type: str = "",
-    after_mime_type: str = "",
-    llm_api_key: str,
-    request_id: str,
-    trace_id: str,
-) -> ABJudgeQueryContext:
-    req_id, trc_id = resolve_trace_ids(request_id, trace_id)
-    prompt_text = str(prompt or "")
-    return ABJudgeQueryContext(
-        req_id=req_id,
-        trc_id=trc_id,
-        prompt_text=prompt_text,
-        endpoint_started=time.perf_counter(),
-        io_in={
-            "endpoint": "/audio/ab_judge",
-            "before_filename": getattr(before_file, "filename", "<unknown>"),
-            "after_filename": getattr(after_file, "filename", "<unknown>"),
-            "prompt_len": len(prompt_text),
-            "prompt_preview": text_preview(prompt_text),
-            "mime_type": mime_type,
-            "before_mime_type": before_mime_type,
-            "after_mime_type": after_mime_type,
-            "llm_api_key_present": secret_present(llm_api_key),
-        },
-    )
-
-
-def build_ab_service_io(
-    *,
-    before_bytes: bytes,
-    after_bytes: bytes,
-    prompt: str,
-    mime_type: str,
-    before_mime_type: str = "",
-    after_mime_type: str = "",
-    llm_api_key: str,
-) -> dict[str, Any]:
-    prompt_text = str(prompt or "")
-    return {
-        "before_bytes_len": len(before_bytes),
-        "after_bytes_len": len(after_bytes),
-        "mime_type": mime_type,
-        "before_mime_type": before_mime_type,
-        "after_mime_type": after_mime_type,
-        "prompt_len": len(prompt_text),
-        "prompt_preview": text_preview(prompt_text),
-        "llm_api_key_present": secret_present(llm_api_key),
-    }
-
-
-def emit_ab_success_summary(
-    *,
-    trace: TraceSession,
-    out: ABJudgeServiceResult,
-) -> None:
-    summary = ABJudgeTraceSummary(
-        ok=out.ok,
-        winner=out.winner,
-        confidence=out.confidence,
-        elapsed_ms=out.elapsed_ms,
-        scores=event_facade.summarize(out.scores),
-        reason_preview=text_preview(out.reason, 240),
-    )
-    trace.emit(
-        span="audio_ab_judge_endpoint",
-        parent_span="",
-        stage="summary",
-        status="ok",
-        kind="summary",
-        io={"out": summary.to_io_out()},
-    )
-
-
-def handle_ab_exception(
-    *,
-    logger: logging.Logger,
-    q: ABJudgeQueryContext,
-    trace: TraceSession,
-    err: Exception,
-) -> dict[str, Any]:
-    log_exception(
-        logger,
-        "audio_ab_judge_endpoint_failed",
-        request_id=q.req_id,
-        trace_id=q.trc_id,
-    )
-
-    trace.emit(
-        span="audio_ab_judge_endpoint",
-        parent_span="",
-        stage="summary",
-        status="error",
-        kind="summary",
-        fields={"error": str(err)},
-        io={"out": {"ok": False, "error": str(err)}},
-    )
-
-    return build_error(
-        code="ab_judge_failed",
-        message=str(err),
-        request_id=q.req_id,
-        trace_id=q.trc_id,
     )
 
 
@@ -378,7 +266,7 @@ def _run_tune_service(
     use_llm: str,
     llm_api_key: str,
 ) -> TuneServiceResult:
-    raw_out = tuning_llm.run_audio_tune(
+    raw_out = agent_tuning_service.run_audio_tune(
         upload_file=file,
         mode=q.requested_mode,
         max_steps=max_steps,

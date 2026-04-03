@@ -1,13 +1,14 @@
 """兼容包装层。
 
-主路径已由 `audio_agent.api.routes.audio_tune` 直接调用 `tuning_llm`。
+主路径已由 `audio_agent.backend.routes.audio_tune` 直接调用
+`audio_agent.agent.tuning.service`。
 本模块保留给历史调用方和需要 `api.tuning_service` 事件源的兼容场景。
 """
 
 import time
 from typing import Any, cast
 
-from audio_agent.api.services import tuning_llm
+from audio_agent.agent.tuning import service as agent_tuning_service
 from audio_agent.api.services.tuning.responses.builder import (
     postprocess_tune_service_output,
 )
@@ -154,7 +155,7 @@ def run_audio_tune(
         ),
     )
     try:
-        out = tuning_llm.run_audio_tune(
+        out = agent_tuning_service.run_audio_tune(
             upload_file=upload_file,
             mode=mode,
             max_steps=max_steps,
@@ -232,7 +233,7 @@ def make_ab_judge_result(
         },
     )
     try:
-        out = tuning_llm.make_ab_judge_result(
+        out = agent_tuning_service.make_ab_judge_result(
             prompt=prompt,
             before_bytes=before_bytes,
             after_bytes=after_bytes,

@@ -1,6 +1,6 @@
 import time
 
-from audio_agent.decision.actions import ActionExecutor
+from audio_agent.judgement.actions import ActionExecutor
 
 
 def test_executor_circuit_recovery_after_open_window():
@@ -47,7 +47,8 @@ def test_executor_circuit_recovery_after_open_window():
     # 切换为成功执行，验证恢复后可正常执行
     def _success(action, timeout_ms):
         _ = timeout_ms
-        from audio_agent.decision.actions import Action
+        from audio_agent.judgement.actions import Action
+
         return Action(action.get("name", "ok"), action.get("params", {}))
 
     ex._execute_once = _success  # type: ignore[attr-defined]

@@ -67,3 +67,12 @@ def test_backend_compat_route_is_shim_to_legacy_boundary():
     legacy_module = importlib.import_module("audio_agent.backend.legacy.routes.compat")
 
     assert compat_module.router is legacy_module.router
+
+
+def test_backend_audio_tune_route_uses_agent_tuning_service():
+    backend_audio_tune = importlib.import_module(
+        "audio_agent.backend.routes.audio_tune"
+    )
+    canonical_service = importlib.import_module("audio_agent.agent.tuning.service")
+
+    assert backend_audio_tune.tune_service is canonical_service
