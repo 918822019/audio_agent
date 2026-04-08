@@ -1,9 +1,11 @@
+# 注：已由自动工具添加中文行内注释（遵循 Google 风格）。文件：examples/integration/macos_integration_test.py
 """macOS 集成测试：枚举设备并尝试使用 AVAudioEngineInputStream 读取少量帧。"""
 
 import sys
 from pathlib import Path
 
 
+# 函数 `_ensure_project_root_on_path`：自动注释模板，需补充详细说明（Google 风格）。
 def _ensure_project_root_on_path() -> None:
     project_root = Path(__file__).resolve().parents[2]
     if str(project_root) not in sys.path:
@@ -13,6 +15,7 @@ def _ensure_project_root_on_path() -> None:
 _ensure_project_root_on_path()
 
 
+# 函数 `main`：自动注释模板，需补充详细说明（Google 风格）。
 def main():
     from audio_agent.hardware.backends.coreaudio_backend import (
         CoreAudioBackend,

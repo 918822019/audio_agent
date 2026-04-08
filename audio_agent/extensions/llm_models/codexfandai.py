@@ -1,3 +1,4 @@
+# 注：已由自动工具添加中文行内注释（遵循 Google 风格）。文件：audio_agent/extensions/llm_models/codexfandai.py
 import asyncio
 from collections.abc import AsyncIterator
 from contextlib import suppress
@@ -23,6 +24,14 @@ STREAM_HEARTBEAT_SECONDS = float(os.getenv("PROXY_STREAM_HEARTBEAT_SECONDS", "15
 
 
 def _parse_timeout_seconds(raw_value: Any) -> float:
+    """执行 `_parse_timeout_seconds` 相关逻辑。自动生成注释，请校验并补充。
+    
+    Args:
+        raw_value (Any): 参数说明。
+    
+    Returns:
+        Any: 返回值说明。
+    """
     try:
         timeout_seconds = float(raw_value)
         return timeout_seconds if timeout_seconds > 0 else 600.0
@@ -31,16 +40,40 @@ def _parse_timeout_seconds(raw_value: Any) -> float:
 
 
 def _build_stream_timeout(timeout_seconds: float) -> httpx.Timeout:
+    """执行 `_build_stream_timeout` 相关逻辑。自动生成注释，请校验并补充。
+    
+    Args:
+        timeout_seconds (Any): 参数说明。
+    
+    Returns:
+        Any: 返回值说明。
+    """
     connect_timeout = min(timeout_seconds, STREAM_CONNECT_TIMEOUT_SECONDS)
     return httpx.Timeout(timeout=None, connect=connect_timeout)
 
 
 def _build_request_timeout(timeout_seconds: float) -> httpx.Timeout:
+    """执行 `_build_request_timeout` 相关逻辑。自动生成注释，请校验并补充。
+    
+    Args:
+        timeout_seconds (Any): 参数说明。
+    
+    Returns:
+        Any: 返回值说明。
+    """
     connect_timeout = min(timeout_seconds, STREAM_CONNECT_TIMEOUT_SECONDS)
     return httpx.Timeout(timeout_seconds, connect=connect_timeout)
 
 
 def _extract_text_from_response(data: dict[str, Any]) -> str:
+    """执行 `_extract_text_from_response` 相关逻辑。自动生成注释，请校验并补充。
+    
+    Args:
+        data (Any): 参数说明。
+    
+    Returns:
+        Any: 返回值说明。
+    """
     parts: list[str] = []
     output = data.get("output")
     if isinstance(output, list):
@@ -73,6 +106,17 @@ async def _fetch_upstream_fallback_response(
     headers: dict[str, str],
     timeout_val: float,
 ) -> dict[str, Any] | None:
+    """执行 `_fetch_upstream_fallback_response` 相关逻辑。自动生成注释，请校验并补充。
+    
+    Args:
+        upstream_url (Any): 参数说明。
+        body (Any): 参数说明。
+        headers (Any): 参数说明。
+        timeout_val (Any): 参数说明。
+    
+    Returns:
+        Any: 返回值说明。
+    """
     fallback_body = dict(body)
     fallback_body["stream"] = False
 
@@ -98,6 +142,14 @@ async def _fetch_upstream_fallback_response(
 
 
 def _decode_upstream_json(content: bytes) -> dict[str, Any]:
+    """执行 `_decode_upstream_json` 相关逻辑。自动生成注释，请校验并补充。
+    
+    Args:
+        content (Any): 参数说明。
+    
+    Returns:
+        Any: 返回值说明。
+    """
     if not content:
         return {}
     try:
@@ -110,6 +162,14 @@ def _decode_upstream_json(content: bytes) -> dict[str, Any]:
 
 
 def _make_sse_data(payload: Any) -> bytes:
+    """执行 `_make_sse_data` 相关逻辑。自动生成注释，请校验并补充。
+    
+    Args:
+        payload (Any): 参数说明。
+    
+    Returns:
+        Any: 返回值说明。
+    """
     if isinstance(payload, str):
         payload_text = payload
     else:
@@ -118,6 +178,14 @@ def _make_sse_data(payload: Any) -> bytes:
 
 
 def _make_sse_event(payload: dict[str, Any]) -> bytes:
+    """执行 `_make_sse_event` 相关逻辑。自动生成注释，请校验并补充。
+    
+    Args:
+        payload (Any): 参数说明。
+    
+    Returns:
+        Any: 返回值说明。
+    """
     payload_text = json.dumps(payload, ensure_ascii=False)
     event_type = payload.get("type")
     if isinstance(event_type, str) and event_type.strip():
@@ -126,6 +194,14 @@ def _make_sse_event(payload: dict[str, Any]) -> bytes:
 
 
 def _extract_response_snapshot(event: dict[str, Any]) -> dict[str, Any] | None:
+    """执行 `_extract_response_snapshot` 相关逻辑。自动生成注释，请校验并补充。
+    
+    Args:
+        event (Any): 参数说明。
+    
+    Returns:
+        Any: 返回值说明。
+    """
     response_obj = event.get("response")
     if isinstance(response_obj, dict):
         typed_response_obj = cast(dict[object, Any], response_obj)
@@ -137,6 +213,15 @@ def _build_synthetic_completed_event(
     response_snapshot: dict[str, Any],
     output_text: str = "",
 ) -> dict[str, Any]:
+    """执行 `_build_synthetic_completed_event` 相关逻辑。自动生成注释，请校验并补充。
+    
+    Args:
+        response_snapshot (Any): 参数说明。
+        output_text (Any): 参数说明。
+    
+    Returns:
+        Any: 返回值说明。
+    """
     return _normalize_completed_event(
         {
             "type": "response.completed",
@@ -150,6 +235,14 @@ def _build_synthetic_completed_event(
 def _build_synthetic_created_event(
     response_snapshot: dict[str, Any],
 ) -> dict[str, Any]:
+    """执行 `_build_synthetic_created_event` 相关逻辑。自动生成注释，请校验并补充。
+    
+    Args:
+        response_snapshot (Any): 参数说明。
+    
+    Returns:
+        Any: 返回值说明。
+    """
     merged_response = dict(response_snapshot)
     response_id = merged_response.get("id")
     if not isinstance(response_id, str) or not response_id.strip():
@@ -171,6 +264,14 @@ def _build_synthetic_created_event(
 def _build_synthetic_in_progress_event(
     response_snapshot: dict[str, Any],
 ) -> dict[str, Any]:
+    """执行 `_build_synthetic_in_progress_event` 相关逻辑。自动生成注释，请校验并补充。
+    
+    Args:
+        response_snapshot (Any): 参数说明。
+    
+    Returns:
+        Any: 返回值说明。
+    """
     merged_response = dict(response_snapshot)
     response_id = merged_response.get("id")
     if not isinstance(response_id, str) or not response_id.strip():
@@ -190,6 +291,14 @@ def _build_synthetic_in_progress_event(
 
 
 def _build_minimal_output_from_text(output_text: str) -> list[dict[str, Any]]:
+    """执行 `_build_minimal_output_from_text` 相关逻辑。自动生成注释，请校验并补充。
+    
+    Args:
+        output_text (Any): 参数说明。
+    
+    Returns:
+        Any: 返回值说明。
+    """
     text = output_text.strip()
     if not text:
         return []
@@ -215,6 +324,16 @@ def _normalize_completed_event(
     response_snapshot: dict[str, Any],
     output_text: str = "",
 ) -> dict[str, Any]:
+    """执行 `_normalize_completed_event` 相关逻辑。自动生成注释，请校验并补充。
+    
+    Args:
+        event (Any): 参数说明。
+        response_snapshot (Any): 参数说明。
+        output_text (Any): 参数说明。
+    
+    Returns:
+        Any: 返回值说明。
+    """
     normalized_event = dict(event)
     response_obj = normalized_event.get("response")
     merged_response = dict(response_snapshot)
@@ -252,6 +371,17 @@ async def _open_upstream_stream(
     headers: dict[str, str],
     timeout_val: float,
 ) -> tuple[httpx.AsyncClient, httpx.Response]:
+    """执行 `_open_upstream_stream` 相关逻辑。自动生成注释，请校验并补充。
+    
+    Args:
+        upstream_url (Any): 参数说明。
+        body (Any): 参数说明。
+        headers (Any): 参数说明。
+        timeout_val (Any): 参数说明。
+    
+    Returns:
+        Any: 返回值说明。
+    """
     client = httpx.AsyncClient(timeout=_build_stream_timeout(timeout_val))
     request = client.build_request(
         "POST",
@@ -267,13 +397,28 @@ async def _open_upstream_stream(
         raise
 
 
-async def _read_next_sse_line(line_iterator: AsyncIterator[str]) -> str:
     return await line_iterator.__anext__()
+    """执行 `_read_next_sse_line` 相关逻辑。自动生成注释，请校验并补充。
+    
+    Args:
+        line_iterator (Any): 参数说明。
+    
+    Returns:
+        Any: 返回值说明。
+    """
 
 
 async def _iter_sse_lines(
     response: httpx.Response,
 ) -> AsyncIterator[str | None]:
+    """执行 `_iter_sse_lines` 相关逻辑。自动生成注释，请校验并补充。
+    
+    Args:
+        response (Any): 参数说明。
+    
+    Returns:
+        Any: 返回值说明。
+    """
     line_iterator = response.aiter_lines()
     pending_line: asyncio.Task[str] | None = None
 
@@ -312,6 +457,20 @@ async def _stream_upstream_response(
     headers: dict[str, str],
     timeout_val: float,
 ):
+    """执行 `_stream_upstream_response` 相关逻辑。自动生成注释，请校验并补充。
+    
+    Args:
+        response (Any): 参数说明。
+        client (Any): 参数说明。
+        request_id (Any): 参数说明。
+        upstream_url (Any): 参数说明。
+        body (Any): 参数说明。
+        headers (Any): 参数说明。
+        timeout_val (Any): 参数说明。
+    
+    Returns:
+        Any: 返回值说明。
+    """
     saw_response_completed = False
     saw_response_created = False
     saw_response_in_progress = False
@@ -322,6 +481,11 @@ async def _stream_upstream_response(
     output_text_chunks: list[str] = []
 
     def _emit_synthetic_created() -> bytes:
+        """执行 `_emit_synthetic_created` 相关逻辑。自动生成注释，请校验并补充。
+        
+        Returns:
+            Any: 返回值说明。
+        """
         nonlocal response_snapshot, saw_response_created
         synthetic_created = _build_synthetic_created_event(response_snapshot)
         payload = _make_sse_event(synthetic_created)
@@ -330,6 +494,11 @@ async def _stream_upstream_response(
         return payload
 
     def _emit_synthetic_in_progress() -> bytes:
+        """执行 `_emit_synthetic_in_progress` 相关逻辑。自动生成注释，请校验并补充。
+        
+        Returns:
+            Any: 返回值说明。
+        """
         nonlocal response_snapshot, saw_response_in_progress
         synthetic_in_progress = _build_synthetic_in_progress_event(response_snapshot)
         payload = _make_sse_event(synthetic_in_progress)
@@ -338,6 +507,11 @@ async def _stream_upstream_response(
         return payload
 
     def _emit_synthetic_completed() -> bytes:
+        """执行 `_emit_synthetic_completed` 相关逻辑。自动生成注释，请校验并补充。
+        
+        Returns:
+            Any: 返回值说明。
+        """
         nonlocal saw_response_completed, emitted_completed_to_client
         synthetic_completed = _build_synthetic_completed_event(
             response_snapshot,
@@ -513,11 +687,24 @@ async def _stream_upstream_response(
 
 @app.get("/health")
 async def health():
+    """执行 `health` 相关逻辑。自动生成注释，请校验并补充。
+    
+    Returns:
+        Any: 返回值说明。
+    """
     return {"status": "ok", "target_model": TARGET_MODEL}
 
 
 @app.post("/v1/responses")
 async def proxy_responses(request: Request):
+    """执行 `proxy_responses` 相关逻辑。自动生成注释，请校验并补充。
+    
+    Args:
+        request (Any): 参数说明。
+    
+    Returns:
+        Any: 返回值说明。
+    """
     request_id = request.headers.get("x-request-id", "").strip()
     if not request_id:
         request_id = f"req_{uuid.uuid4().hex[:8]}"

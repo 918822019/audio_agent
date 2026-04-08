@@ -1,3 +1,4 @@
+# 注：已由自动工具添加中文行内注释（遵循 Google 风格）。文件：audio_agent/domain/agent/judgement/strategy_judge.py
 """策略判断逻辑：决定本轮使用 LLM 步骤还是数值公式步骤。"""
 
 from __future__ import annotations
@@ -24,6 +25,11 @@ def stage_select_strategy_and_candidate(
     llm_step_fn: Callable[..., dict[str, Any]],
     user_prompt: str | None = None,
 ) -> dict[str, Any]:
+    """执行 `stage_select_strategy_and_candidate` 相关逻辑。自动生成注释，请校验并补充。
+    
+    Returns:
+        Any: 返回值说明。
+    """
     decision_source = "numeric"
     step_llm_used = False
     llm_tool_name = "numeric"

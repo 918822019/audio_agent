@@ -1,8 +1,10 @@
+# 注：已由自动工具添加中文行内注释（遵循 Google 风格）。文件：tests/unit/test_domain_agent_core_compat.py
 import numpy as np
 
 from audio_agent.domain.agent.orchestrator import run_agent_tuning_core
 
 
+# 函数 `_build_test_fns`：自动注释模板，需补充详细说明（Google 风格）。
 def _build_test_fns():
     def apply_profile_fn(x, profile):
         _ = profile
@@ -51,6 +53,7 @@ def _build_test_fns():
     )
 
 
+# 函数 `test_run_agent_tuning_core_contract_is_compatible`：自动注释模板，需补充详细说明（Google 风格）。
 def test_run_agent_tuning_core_contract_is_compatible():
     audio = np.zeros(320, dtype=np.float64)
     (
@@ -103,6 +106,7 @@ def test_run_agent_tuning_core_contract_is_compatible():
     assert isinstance(out["domain_events"], list)
 
 
+# 函数 `test_run_agent_tuning_core_keeps_user_prompt_in_history`：自动注释模板，需补充详细说明（Google 风格）。
 def test_run_agent_tuning_core_keeps_user_prompt_in_history():
     audio = np.zeros(320, dtype=np.float64)
     (

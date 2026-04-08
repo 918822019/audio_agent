@@ -1,3 +1,4 @@
+# 注：已由自动工具添加中文行内注释（遵循 Google 风格）。文件：tests/integration/test_phase4_api_contract_snapshot.py
 import io
 import wave
 import numpy as np
@@ -9,6 +10,7 @@ from audio_agent.api import server as server_mod
 client = TestClient(server_mod.app)
 
 
+# 函数 `_make_test_wav_bytes`：自动注释模板，需补充详细说明（Google 风格）。
 def _make_test_wav_bytes(
     samplerate: int = 16000,
     duration_sec: float = 0.15,
@@ -29,6 +31,7 @@ def _make_test_wav_bytes(
     return buf.getvalue()
 
 
+# 函数 `test_contract_decision_execute_error_shape_stable_when_executor_unavailable`：自动注释模板，需补充详细说明（Google 风格）。
 def test_contract_decision_execute_error_shape_stable_when_executor_unavailable(monkeypatch):
     # 强制走 error 分支，验证统一错误结构契约
     monkeypatch.setattr(server_mod, "controller", object())
@@ -53,6 +56,7 @@ def test_contract_decision_execute_error_shape_stable_when_executor_unavailable(
     assert isinstance(err["message"], str)
 
 
+# 函数 `test_contract_audio_tune_success_stable_core_fields`：自动注释模板，需补充详细说明（Google 风格）。
 def test_contract_audio_tune_success_stable_core_fields():
     wav_bytes = _make_test_wav_bytes()
 
@@ -95,6 +99,7 @@ def test_contract_audio_tune_success_stable_core_fields():
     assert isinstance(body.get("audio_base64"), str) and len(body["audio_base64"]) > 10
 
 
+# 函数 `test_contract_decision_audit_stable_fields_after_execute`：自动注释模板，需补充详细说明（Google 风格）。
 def test_contract_decision_audit_stable_fields_after_execute():
     # 先制造一条审计
     req_id = "req-audit-c-1"

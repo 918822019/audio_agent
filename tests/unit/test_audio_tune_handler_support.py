@@ -1,3 +1,4 @@
+# 注：已由自动工具添加中文行内注释（遵循 Google 风格）。文件：tests/unit/test_audio_tune_handler_support.py
 import importlib
 from io import BytesIO
 from typing import cast
@@ -8,10 +9,12 @@ from fastapi import UploadFile
 from audio_agent.api.tune import handler_support as hs
 
 
+# 函数 `make_upload_file`：自动注释模板，需补充详细说明（Google 风格）。
 def make_upload_file(name: str = "demo.wav") -> UploadFile:
     return UploadFile(filename=name, file=BytesIO(b"audio-bytes"))
 
 
+# 函数 `test_tune_telemetry_aliases_resolve_to_api_telemetry`：自动注释模板，需补充详细说明（Google 风格）。
 def test_tune_telemetry_aliases_resolve_to_api_telemetry():
     telemetry = importlib.import_module("audio_agent.api.telemetry")
 
@@ -20,6 +23,7 @@ def test_tune_telemetry_aliases_resolve_to_api_telemetry():
     assert importlib.import_module("audio_agent.api.tune.trace_logging") is telemetry
 
 
+# 函数 `test_build_tune_query_context_normalizes_ids_and_flags`：自动注释模板，需补充详细说明（Google 风格）。
 def test_build_tune_query_context_normalizes_ids_and_flags():
     ctx = hs.build_tune_query_context(
         file=make_upload_file(),
@@ -43,6 +47,7 @@ def test_build_tune_query_context_normalizes_ids_and_flags():
     assert ctx.io_in["prompt_text_preview"] == "warm and close"
 
 
+# 函数 `test_build_ab_query_context_collects_file_metadata`：自动注释模板，需补充详细说明（Google 风格）。
 def test_build_ab_query_context_collects_file_metadata():
     ctx = hs.build_ab_query_context(
         before_file=make_upload_file("before.wav"),
@@ -63,6 +68,7 @@ def test_build_ab_query_context_collects_file_metadata():
     assert ctx.io_in["llm_api_key_present"] is False
 
 
+# 函数 `test_build_ab_service_io_uses_preview_and_lengths`：自动注释模板，需补充详细说明（Google 风格）。
 def test_build_ab_service_io_uses_preview_and_lengths():
     io_in = hs.build_ab_service_io(
         before_bytes=b"abc",
@@ -78,6 +84,7 @@ def test_build_ab_service_io_uses_preview_and_lengths():
     assert io_in["llm_api_key_present"] is True
 
 
+# 函数 `test_build_tune_error_summary_payload_uses_service_error_code`：自动注释模板，需补充详细说明（Google 风格）。
 def test_build_tune_error_summary_payload_uses_service_error_code():
     q = hs.TuneQueryContext(
         req_id="req",
@@ -113,6 +120,7 @@ def test_build_tune_error_summary_payload_uses_service_error_code():
     assert payload["stop_reason"] == "failed"
 
 
+# 函数 `test_tune_service_result_exposes_counts_and_raw_dict`：自动注释模板，需补充详细说明（Google 风格）。
 def test_tune_service_result_exposes_counts_and_raw_dict():
     out = hs.TuneServiceResult.from_dict(
         {
@@ -131,6 +139,7 @@ def test_tune_service_result_exposes_counts_and_raw_dict():
     assert out.to_dict()["history"] == [1, 2, 3]
 
 
+# 函数 `test_trace_span_emits_start_and_end`：自动注释模板，需补充详细说明（Google 风格）。
 def test_trace_span_emits_start_and_end(monkeypatch: MonkeyPatch):
     events = []
     trace = hs.TraceSession("req", "trace", "demo.span")

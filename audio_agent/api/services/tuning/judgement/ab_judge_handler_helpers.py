@@ -1,3 +1,4 @@
+# 注：已由自动工具添加中文行内注释（遵循 Google 风格）。文件：audio_agent/api/services/tuning/judgement/ab_judge_handler_helpers.py
 """AB judge HTTP 层辅助逻辑：query context 构建、IO 快照、成功摘要发射、异常处理。
 
 原逻辑散落在 audio_agent.backend.routes.audio_tune，
@@ -34,6 +35,8 @@ from audio_agent.observability.telemetry import (
 
 @dataclass
 class ABJudgeQueryContext:
+    """执行 `ABJudgeQueryContext` 相关逻辑。自动生成注释，请校验并补充。
+    """
     req_id: str
     trc_id: str
     prompt_text: str
@@ -50,16 +53,41 @@ def _resolve_trace_ids(
     request_id: str | None,
     trace_id: str | None,
 ) -> tuple[str, str]:
+    """执行 `_resolve_trace_ids` 相关逻辑。自动生成注释，请校验并补充。
+    
+    Args:
+        request_id (Any): 参数说明。
+        trace_id (Any): 参数说明。
+    
+    Returns:
+        Any: 返回值说明。
+    """
     req_id = str(request_id or uuid.uuid4().hex)
     trc_id = str(trace_id or req_id)
     return req_id, trc_id
 
 
-def _text_preview(value: Any, limit: int = 200) -> str:
     return str(value or "")[:limit]
+    """执行 `_text_preview` 相关逻辑。自动生成注释，请校验并补充。
+    
+    Args:
+        value (Any): 参数说明。
+        limit (Any): 参数说明。
+    
+    Returns:
+        Any: 返回值说明。
+    """
 
 
 def _secret_present(value: Any) -> bool:
+    """执行 `_secret_present` 相关逻辑。自动生成注释，请校验并补充。
+    
+    Args:
+        value (Any): 参数说明。
+    
+    Returns:
+        Any: 返回值说明。
+    """
     return bool(str(value or "").strip())
 
 
@@ -80,6 +108,11 @@ def build_ab_query_context(
     request_id: str,
     trace_id: str,
 ) -> ABJudgeQueryContext:
+    """构建ab query context。自动生成注释，请校验并补充。
+    
+    Returns:
+        Any: 返回值说明。
+    """
     req_id, trc_id = _resolve_trace_ids(request_id, trace_id)
     prompt_text = str(prompt or "")
     return ABJudgeQueryContext(
@@ -116,6 +149,11 @@ def build_ab_service_io(
     after_mime_type: str = "",
     llm_api_key: str,
 ) -> dict[str, Any]:
+    """构建ab service io。自动生成注释，请校验并补充。
+    
+    Returns:
+        Any: 返回值说明。
+    """
     prompt_text = str(prompt or "")
     return {
         "before_bytes_len": len(before_bytes),
@@ -139,6 +177,11 @@ def emit_ab_success_summary(
     trace: TraceSession,
     out: ABJudgeServiceResult,
 ) -> None:
+    """执行 `emit_ab_success_summary` 相关逻辑。自动生成注释，请校验并补充。
+    
+    Returns:
+        None: 无返回值。
+    """
     summary = ABJudgeTraceSummary(
         ok=out.ok,
         winner=out.winner,
@@ -169,6 +212,11 @@ def handle_ab_exception(
     trace: TraceSession,
     err: Exception,
 ) -> dict[str, Any]:
+    """处理ab exception。自动生成注释，请校验并补充。
+    
+    Returns:
+        Any: 返回值说明。
+    """
     log_exception(
         logger,
         "audio_ab_judge_endpoint_failed",

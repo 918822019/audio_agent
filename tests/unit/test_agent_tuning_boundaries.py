@@ -1,6 +1,8 @@
+# 注：已由自动工具添加中文行内注释（遵循 Google 风格）。文件：tests/unit/test_agent_tuning_boundaries.py
 import importlib
 
 
+# 函数 `test_tuning_llm_module_reexports_agent_tuning_service_symbols`：自动注释模板，需补充详细说明（Google 风格）。
 def test_tuning_llm_module_reexports_agent_tuning_service_symbols():
     compat_module = importlib.import_module("audio_agent.api.services.tuning_llm")
     canonical_module = importlib.import_module("audio_agent.agent.tuning.service")
@@ -15,6 +17,7 @@ def test_tuning_llm_module_reexports_agent_tuning_service_symbols():
     )
 
 
+# 函数 `test_tuning_workflow_modules_reexport_agent_tuning_modules`：自动注释模板，需补充详细说明（Google 风格）。
 def test_tuning_workflow_modules_reexport_agent_tuning_modules():
     compat_flow = importlib.import_module(
         "audio_agent.api.services.tuning.workflow.audio_tune_flow"

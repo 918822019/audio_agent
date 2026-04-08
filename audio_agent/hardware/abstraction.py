@@ -1,3 +1,4 @@
+# 注：已由自动工具添加中文行内注释（遵循 Google 风格）。文件：audio_agent/hardware/abstraction.py
 """硬件抽象层（HAL）接口定义。
 
 该模块定义了上层组件与具体音频后台（CoreAudio、ALSA、sounddevice 等）之间的契约。
@@ -16,6 +17,7 @@ from abc import ABC, abstractmethod
 from typing import Any, Dict, Iterable, Optional
 
 
+# 类 `AudioDeviceInfo`：自动注释模板，需补充详细说明（Google 风格）。
 class AudioDeviceInfo(Dict[str, Any]):
     """轻量设备信息结构（dict 兼容）。
 
@@ -29,6 +31,7 @@ class AudioDeviceInfo(Dict[str, Any]):
     """
 
 
+# 类 `AudioHardwareInterface`：自动注释模板，需补充详细说明（Google 风格）。
 class AudioHardwareInterface(ABC):
     """硬件抽象层接口。
 

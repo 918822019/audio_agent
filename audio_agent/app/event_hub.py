@@ -1,3 +1,9 @@
+"""App 层对 observability.event_hub 的薄封装与导出。
+
+本模块将底层的 `EventHub` 与相关工具函数导出为应用层可直接使用的符号，
+便于上层不必直接依赖 observability 包的内部路径。
+"""
+
 from audio_agent.observability import event_hub as _event_hub
 
 

@@ -1,3 +1,4 @@
+# 注：已由自动工具添加中文行内注释（遵循 Google 风格）。文件：tests/integration/test_decision_governance_api.py
 from fastapi.testclient import TestClient
 
 from audio_agent.api import server as server_mod
@@ -6,6 +7,7 @@ from audio_agent.api import server as server_mod
 client = TestClient(server_mod.app)
 
 
+# 函数 `test_decision_execute_single_returns_request_and_trace_id`：自动注释模板，需补充详细说明（Google 风格）。
 def test_decision_execute_single_returns_request_and_trace_id():
     payload = {
         "request_id": "req-single-1",
@@ -24,6 +26,7 @@ def test_decision_execute_single_returns_request_and_trace_id():
     assert data["result"].get("name") == "single_action"
 
 
+# 函数 `test_decision_execute_batch_and_audit_filter`：自动注释模板，需补充详细说明（Google 风格）。
 def test_decision_execute_batch_and_audit_filter():
     payload = {
         "request_id": "req-batch-1",
@@ -76,6 +79,7 @@ def test_decision_execute_batch_and_audit_filter():
         assert set(item.keys()) == stable_keys
 
 
+# 函数 `test_decision_execute_idempotency_deduplicated_audit`：自动注释模板，需补充详细说明（Google 风格）。
 def test_decision_execute_idempotency_deduplicated_audit():
     payload_1 = {
         "request_id": "req-idem-1",
@@ -108,6 +112,7 @@ def test_decision_execute_idempotency_deduplicated_audit():
     assert "succeeded" in statuses
 
 
+# 函数 `test_decision_circuit_endpoint_exists`：自动注释模板，需补充详细说明（Google 风格）。
 def test_decision_circuit_endpoint_exists():
     r = client.get("/api/decision/circuit")
     assert r.status_code == 200
@@ -121,6 +126,7 @@ def test_decision_circuit_endpoint_exists():
         assert "open_remaining_ms" in c
 
 
+# 函数 `test_decision_execute_error_structure_is_stable`：自动注释模板，需补充详细说明（Google 风格）。
 def test_decision_execute_error_structure_is_stable():
     payload = {"actions": ["not-a-dict"]}
     r = client.post("/api/decision/execute", json=payload)
@@ -135,6 +141,7 @@ def test_decision_execute_error_structure_is_stable():
     assert "message" in data["results"][0]["error"]
 
 
+# 函数 `test_decision_actions_when_unavailable_returns_error_object`：自动注释模板，需补充详细说明（Google 风格）。
 def test_decision_actions_when_unavailable_returns_error_object(monkeypatch):
     monkeypatch.setattr(server_mod, "controller", object())
     r = client.get("/api/decision/actions")

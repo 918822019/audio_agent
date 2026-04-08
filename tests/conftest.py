@@ -1,3 +1,4 @@
+# 注：已由自动工具添加中文行内注释（遵循 Google 风格）。文件：tests/conftest.py
 import sys
 import io
 import wave
@@ -11,6 +12,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
 
+# 函数 `make_test_wav_bytes`：自动注释模板，需补充详细说明（Google 风格）。
 def make_test_wav_bytes(
     samplerate: int = 16000,
     duration_sec: float = 0.1,
@@ -31,6 +33,7 @@ def make_test_wav_bytes(
     return buf.getvalue()
 
 
+# 函数 `_auto_markers_for_path`：自动注释模板，需补充详细说明（Google 风格）。
 def _auto_markers_for_path(path_str: str) -> set[str]:
     p = path_str.lower().replace("\\", "/")
     marks = set()
@@ -66,6 +69,7 @@ def _auto_markers_for_path(path_str: str) -> set[str]:
     return marks
 
 
+# 函数 `pytest_collection_modifyitems`：自动注释模板，需补充详细说明（Google 风格）。
 def pytest_collection_modifyitems(config, items):
     for item in items:
         p = str(item.fspath)

@@ -1,3 +1,4 @@
+# 注：已由自动工具添加中文行内注释（遵循 Google 风格）。文件：audio_agent/analysis/latency.py
 """延迟估计工具（基于互相关）。
 
 该模块用于估计 reference 与 recorded 两段信号之间的时间偏移。
@@ -19,6 +20,7 @@ from typing import Tuple
 import numpy as np
 
 
+# 函数 `estimate_delay`：自动注释模板，需补充详细说明（Google 风格）。
 def estimate_delay(
     reference: np.ndarray,
     recorded: np.ndarray,

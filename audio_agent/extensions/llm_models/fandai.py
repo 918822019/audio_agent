@@ -1,3 +1,4 @@
+# 注：已由自动工具添加中文行内注释（遵循 Google 风格）。文件：audio_agent/extensions/llm_models/fandai.py
 import os
 import time
 import uuid
@@ -14,12 +15,28 @@ UPSTREAM_API_KEY = os.getenv("JD_UPSTREAM_API_KEY", "")
 
 
 def strip_model_prefix(model: str) -> str:
+    """执行 `strip_model_prefix` 相关逻辑。自动生成注释，请校验并补充。
+    
+    Args:
+        model (Any): 参数说明。
+    
+    Returns:
+        Any: 返回值说明。
+    """
     if model.startswith("openai/"):
         return model[len("openai/") :]
     return model
 
 
 def extract_text_from_response(data: dict[str, Any]) -> str:
+    """提取text from response。自动生成注释，请校验并补充。
+    
+    Args:
+        data (Any): 参数说明。
+    
+    Returns:
+        Any: 返回值说明。
+    """
     parts: list[str] = []
 
     output = data.get("output")
@@ -53,6 +70,14 @@ def extract_text_from_response(data: dict[str, Any]) -> str:
 
 
 def map_usage(data: dict[str, Any]) -> dict[str, int]:
+    """执行 `map_usage` 相关逻辑。自动生成注释，请校验并补充。
+    
+    Args:
+        data (Any): 参数说明。
+    
+    Returns:
+        Any: 返回值说明。
+    """
     usage = data.get("usage", {})
     if not isinstance(usage, dict):
         usage = {}
@@ -70,11 +95,24 @@ def map_usage(data: dict[str, Any]) -> dict[str, int]:
 
 @app.get("/health")
 async def health() -> dict[str, str]:
+    """执行 `health` 相关逻辑。自动生成注释，请校验并补充。
+    
+    Returns:
+        Any: 返回值说明。
+    """
     return {"status": "ok"}
 
 
 @app.post("/v1/chat/completions")
 async def chat_completions(request: Request):
+    """执行 `chat_completions` 相关逻辑。自动生成注释，请校验并补充。
+    
+    Args:
+        request (Any): 参数说明。
+    
+    Returns:
+        Any: 返回值说明。
+    """
     if not UPSTREAM_API_KEY:
         raise HTTPException(
             status_code=500, detail="JD_UPSTREAM_API_KEY is not configured"

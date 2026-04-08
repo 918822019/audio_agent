@@ -1,3 +1,4 @@
+# 注：已由自动工具添加中文行内注释（遵循 Google 风格）。文件：audio_agent/api/services/tuning/tools/tool_calling.py
 """LLM 函数调用 Schema 生成器。"""
 
 from typing import Any, Dict, List
@@ -10,6 +11,7 @@ from audio_agent.analysis.dsp import (
 )
 
 
+# 类 `ToolCallingSchemaGenerator`：自动注释模板，需补充详细说明（Google 风格）。
 class ToolCallingSchemaGenerator:
     """
     为 LLM 集成生成兼容 OpenAI 的函数调用 Schema。
@@ -269,6 +271,7 @@ class ToolCallingSchemaGenerator:
             return False, f"Unknown tool: {tool_name}"
 
 
+# 类 `LLMToolIntegration`：自动注释模板，需补充详细说明（Google 风格）。
 class LLMToolIntegration:
     """
     LLM 工具调用与实际 DSP 处理之间的桥接层。
@@ -277,6 +280,11 @@ class LLMToolIntegration:
     """
 
     def __init__(self):
+        """执行 `__init__` 相关逻辑。自动生成注释，请校验并补充。
+        
+        Returns:
+            None: 无返回值。
+        """
         self.schema_gen = ToolCallingSchemaGenerator()
         self.compressor = CompressorOperator()
         self.eq = EQOperator()

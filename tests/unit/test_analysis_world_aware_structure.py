@@ -1,3 +1,4 @@
+# 注：已由自动工具添加中文行内注释（遵循 Google 风格）。文件：tests/unit/test_analysis_world_aware_structure.py
 import importlib
 
 import numpy as np
@@ -9,6 +10,7 @@ from audio_agent.analysis.environment import RealTimeAudioStream
 from audio_agent.analysis.environment import SourceSeparationModel
 
 
+# 函数 `test_world_aware_compat_module_reexports_environment_symbols`：自动注释模板，需补充详细说明（Google 风格）。
 def test_world_aware_compat_module_reexports_environment_symbols():
     compat_module = importlib.import_module("audio_agent.analysis.world_aware")
     environment_module = importlib.import_module(
@@ -34,6 +36,7 @@ def test_world_aware_compat_module_reexports_environment_symbols():
     )
 
 
+# 函数 `test_analysis_package_exposes_environment_subpackage`：自动注释模板，需补充详细说明（Google 风格）。
 def test_analysis_package_exposes_environment_subpackage():
     import audio_agent.analysis as analysis
 
@@ -47,6 +50,7 @@ def test_analysis_package_exposes_environment_subpackage():
     assert analysis.environment.RealTimeAudioStream is RealTimeAudioStream
 
 
+# 函数 `test_environment_processor_basic_flow`：自动注释模板，需补充详细说明（Google 风格）。
 def test_environment_processor_basic_flow():
     processor = EnvironmentAwareProcessor()
     analysis = processor.analyze_environment_from_context(
@@ -65,6 +69,7 @@ def test_environment_processor_basic_flow():
     assert result["separated_sources"] == ["vocals", "drums", "bass", "other"]
 
 
+# 函数 `test_realtime_audio_stream_flushes_on_fourth_frame`：自动注释模板，需补充详细说明（Google 风格）。
 def test_realtime_audio_stream_flushes_on_fourth_frame():
     stream = RealTimeAudioStream(EnvironmentAwareProcessor())
     frame = np.ones(8, dtype=np.float32)

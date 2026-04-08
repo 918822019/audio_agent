@@ -1,3 +1,4 @@
+# 注：已由自动工具添加中文行内注释（遵循 Google 风格）。文件：audio_agent/analysis/retrieval/audio_rag.py
 from __future__ import annotations
 
 from typing import Any
@@ -8,12 +9,29 @@ from .models import StyleReference
 
 
 def _cosine_similarity(left: np.ndarray, right: np.ndarray) -> float:
+    """执行 `_cosine_similarity` 相关逻辑。自动生成注释，请校验并补充。
+    
+    Args:
+        left (Any): 参数说明。
+        right (Any): 参数说明。
+    
+    Returns:
+        Any: 返回值说明。
+    """
     left_norm = left / (np.linalg.norm(left) + 1e-8)
     right_norm = right / (np.linalg.norm(right) + 1e-8)
     return float(np.dot(left_norm, right_norm))
 
 
 def _weighted_average(values_with_weights: list[tuple[float, float]]) -> float:
+    """执行 `_weighted_average` 相关逻辑。自动生成注释，请校验并补充。
+    
+    Args:
+        values_with_weights (Any): 参数说明。
+    
+    Returns:
+        Any: 返回值说明。
+    """
     total_weight = sum(weight for _, weight in values_with_weights)
     weighted_sum = sum(value * weight for value, weight in values_with_weights)
     return float(weighted_sum / total_weight)
@@ -23,6 +41,14 @@ class AudioRAGSystem:
     """使用 CLAP 向量的音频检索增强生成系统。"""
 
     def __init__(self, embedding_dim: int = 512):
+        """执行 `__init__` 相关逻辑。自动生成注释，请校验并补充。
+        
+        Args:
+            embedding_dim (Any): 参数说明。
+        
+        Returns:
+            None: 无返回值。
+        """
         self.embedding_dim = embedding_dim
         self.references: dict[str, StyleReference] = {}
         self.embeddings_index: list[tuple[str, np.ndarray]] = []

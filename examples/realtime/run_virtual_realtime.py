@@ -1,3 +1,4 @@
+# 注：已由自动工具添加中文行内注释（遵循 Google 风格）。文件：examples/realtime/run_virtual_realtime.py
 """实时演示：使用 MiniaudioVirtualBackend 产生信号并打印 RMS dB 与频带能量。
 
 运行：
@@ -12,6 +13,7 @@ import time
 import numpy as np
 
 
+# 函数 `_ensure_project_root_on_path`：自动注释模板，需补充详细说明（Google 风格）。
 def _ensure_project_root_on_path() -> None:
     project_root = Path(__file__).resolve().parents[2]
     if str(project_root) not in sys.path:
@@ -21,6 +23,7 @@ def _ensure_project_root_on_path() -> None:
 _ensure_project_root_on_path()
 
 
+# 函数 `run_realtime`：自动注释模板，需补充详细说明（Google 风格）。
 def run_realtime(
     waveform="sine",
     amplitude=0.1,

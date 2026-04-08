@@ -1,3 +1,4 @@
+# 注：已由自动工具添加中文行内注释（遵循 Google 风格）。文件：tests/integration/test_audio_tune_upload_api.py
 import os
 import json
 
@@ -11,6 +12,7 @@ from tests.conftest import make_test_wav_bytes
 client = TestClient(server_mod.app)
 
 
+# 函数 `test_audio_tune_upload_agent_iterates_and_returns_json`：自动注释模板，需补充详细说明（Google 风格）。
 def test_audio_tune_upload_agent_iterates_and_returns_json():
     wav_bytes = make_test_wav_bytes(duration_sec=0.12)
 
@@ -52,6 +54,7 @@ def test_audio_tune_upload_agent_iterates_and_returns_json():
         ("agent", "agent", "agent"),
     ],
 )
+# 函数 `test_audio_tune_mode_resolution`：自动注释模板，需补充详细说明（Google 风格）。
 def test_audio_tune_mode_resolution(mode, requested, resolved):
     wav_bytes = make_test_wav_bytes(duration_sec=0.1)
     data = {"max_steps": "3"}
@@ -73,6 +76,7 @@ def test_audio_tune_mode_resolution(mode, requested, resolved):
     assert 1 <= len(payload.get("history", [])) <= 3
 
 
+# 函数 `test_audio_tune_upload_agent_with_prompt_returns_prompt_parse`：自动注释模板，需补充详细说明（Google 风格）。
 def test_audio_tune_upload_agent_with_prompt_returns_prompt_parse():
     wav_bytes = make_test_wav_bytes(duration_sec=0.1)
 
@@ -99,6 +103,7 @@ def test_audio_tune_upload_agent_with_prompt_returns_prompt_parse():
     assert isinstance(payload.get("prompt", {}).get("llm_trace"), list)
 
 
+# 函数 `test_audio_tune_upload_prompt_yujie_hits_warm_or_radio_without_llm`：自动注释模板，需补充详细说明（Google 风格）。
 def test_audio_tune_upload_prompt_yujie_hits_warm_or_radio_without_llm():
     wav_bytes = make_test_wav_bytes(duration_sec=0.1)
 
@@ -123,6 +128,7 @@ def test_audio_tune_upload_prompt_yujie_hits_warm_or_radio_without_llm():
     assert payload.get("prompt", {}).get("reason") == "keyword_match"
 
 
+# 函数 `test_audio_tune_upload_llm_missing_key_reason_is_explicit`：自动注释模板，需补充详细说明（Google 风格）。
 def test_audio_tune_upload_llm_missing_key_reason_is_explicit():
     wav_bytes = make_test_wav_bytes(duration_sec=0.1)
 
@@ -155,6 +161,7 @@ def test_audio_tune_upload_llm_missing_key_reason_is_explicit():
     }
 
 
+# 函数 `test_audio_tune_agent_numeric_fallback_has_thought`：自动注释模板，需补充详细说明（Google 风格）。
 def test_audio_tune_agent_numeric_fallback_has_thought():
     wav_bytes = make_test_wav_bytes(duration_sec=0.1)
 
@@ -184,6 +191,7 @@ def test_audio_tune_agent_numeric_fallback_has_thought():
             assert a.get("llm_used") is False
 
 
+# 函数 `test_audio_tune_agent_llm_response_with_fenced_json_is_parsed`：自动注释模板，需补充详细说明（Google 风格）。
 def test_audio_tune_agent_llm_response_with_fenced_json_is_parsed(monkeypatch):
     wav_bytes = make_test_wav_bytes(duration_sec=0.1, amplitude=0.2)
 
@@ -236,6 +244,7 @@ def test_audio_tune_agent_llm_response_with_fenced_json_is_parsed(monkeypatch):
     assert "提高响度" in payload["history"][0]["thought"]
 
 
+# 函数 `test_audio_tune_agent_llm_direct_json_body_is_parsed`：自动注释模板，需补充详细说明（Google 风格）。
 def test_audio_tune_agent_llm_direct_json_body_is_parsed(monkeypatch):
     wav_bytes = make_test_wav_bytes(duration_sec=0.1, amplitude=0.2)
 
@@ -281,6 +290,7 @@ def test_audio_tune_agent_llm_direct_json_body_is_parsed(monkeypatch):
     assert payload["history"][0]["thought"] == "直接 JSON 响应体"
 
 
+# 函数 `test_audio_tune_agent_llm_plain_text_kv_is_parsed`：自动注释模板，需补充详细说明（Google 风格）。
 def test_audio_tune_agent_llm_plain_text_kv_is_parsed(monkeypatch):
     wav_bytes = make_test_wav_bytes(duration_sec=0.1, amplitude=0.2)
 
@@ -331,6 +341,7 @@ def test_audio_tune_agent_llm_plain_text_kv_is_parsed(monkeypatch):
     assert "提高响度" in payload["history"][0]["thought"]
 
 
+# 函数 `test_audio_tune_agent_llm_parse_fail_exposes_preview`：自动注释模板，需补充详细说明（Google 风格）。
 def test_audio_tune_agent_llm_parse_fail_exposes_preview(monkeypatch):
     wav_bytes = make_test_wav_bytes(duration_sec=0.1, amplitude=0.2)
 
@@ -374,6 +385,7 @@ def test_audio_tune_agent_llm_parse_fail_exposes_preview(monkeypatch):
     assert "普通说明文字" in payload["history"][0]["thought"]
 
 
+# 函数 `_make_llm_resp`：自动注释模板，需补充详细说明（Google 风格）。
 def _make_llm_resp(content_str: str) -> object:
     class _Resp:
         def __enter__(self):
@@ -390,6 +402,7 @@ def _make_llm_resp(content_str: str) -> object:
     return _Resp()
 
 
+# 函数 `test_audio_tune_agent_tool_adjust_gain_is_routed`：自动注释模板，需补充详细说明（Google 风格）。
 def test_audio_tune_agent_tool_adjust_gain_is_routed(monkeypatch):
     wav_bytes = make_test_wav_bytes(duration_sec=0.1, amplitude=0.02)
     llm_reply = json.dumps(
@@ -423,6 +436,7 @@ def test_audio_tune_agent_tool_adjust_gain_is_routed(monkeypatch):
     assert action_entry.get("tool") == "adjust_gain"
 
 
+# 函数 `test_audio_tune_agent_tool_finish_stops_early`：自动注释模板，需补充详细说明（Google 风格）。
 def test_audio_tune_agent_tool_finish_stops_early(monkeypatch):
     wav_bytes = make_test_wav_bytes(duration_sec=0.1, amplitude=0.05)
     llm_reply = json.dumps(
@@ -457,6 +471,7 @@ def test_audio_tune_agent_tool_finish_stops_early(monkeypatch):
     assert stop_action.get("tool") == "finish"
 
 
+# 函数 `test_audio_tune_agent_old_format_compat_no_tool_field`：自动注释模板，需补充详细说明（Google 风格）。
 def test_audio_tune_agent_old_format_compat_no_tool_field(monkeypatch):
     wav_bytes = make_test_wav_bytes(duration_sec=0.1, amplitude=0.2)
     llm_reply = json.dumps(
@@ -494,6 +509,7 @@ def test_audio_tune_agent_old_format_compat_no_tool_field(monkeypatch):
         assert action_entry.get("tool") == "adjust_all"
 
 
+# 函数 `test_audio_tune_request_id_and_trace_id_passthrough`：自动注释模板，需补充详细说明（Google 风格）。
 def test_audio_tune_request_id_and_trace_id_passthrough():
     wav_bytes = make_test_wav_bytes(duration_sec=0.1)
 
@@ -515,6 +531,7 @@ def test_audio_tune_request_id_and_trace_id_passthrough():
     assert payload.get("trace_id") == "trace-audio-001"
 
 
+# 函数 `test_audio_tune_history_actions_step_consistency`：自动注释模板，需补充详细说明（Google 风格）。
 def test_audio_tune_history_actions_step_consistency():
     wav_bytes = make_test_wav_bytes(duration_sec=0.1)
 
@@ -554,6 +571,7 @@ def test_audio_tune_history_actions_step_consistency():
         ),
     ],
 )
+# 函数 `test_audio_tune_auto_judge_success_returns_in_payload`：自动注释模板，需补充详细说明（Google 风格）。
 def test_audio_tune_auto_judge_success_returns_in_payload(
     monkeypatch, auto_result, expect_ok, expect_code
 ):
@@ -614,6 +632,7 @@ def test_audio_tune_auto_judge_success_returns_in_payload(
         assert auto.get("winner") == "after"
 
 
+# 函数 `test_audio_tune_auto_judge_prompt_empty_is_skipped`：自动注释模板，需补充详细说明（Google 风格）。
 def test_audio_tune_auto_judge_prompt_empty_is_skipped():
     wav_bytes = make_test_wav_bytes(duration_sec=0.1)
 
@@ -639,6 +658,7 @@ def test_audio_tune_auto_judge_prompt_empty_is_skipped():
         ("ab_judge_missing_api_key", "ab_judge_missing_api_key"),
     ],
 )
+# 函数 `test_audio_tune_auto_judge_failure_returns_error_code`：自动注释模板，需补充详细说明（Google 风格）。
 def test_audio_tune_auto_judge_failure_returns_error_code(
     monkeypatch, err_msg, expected_code
 ):

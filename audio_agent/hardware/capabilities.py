@@ -1,3 +1,4 @@
+# 注：已由自动工具添加中文行内注释（遵循 Google 风格）。文件：audio_agent/hardware/capabilities.py
 """提供运行时启动所需的硬件能力信息。
 
 本模块会探测可用硬件后端，并报告哪些“设备配置修改类”操作受支持。
@@ -9,6 +10,7 @@ from typing import Any, Dict
 import sys
 
 
+# 函数 `_safe_import`：自动注释模板，需补充详细说明（Google 风格）。
 def _safe_import(module_name: str):
     try:
         mod = __import__(module_name, fromlist=["*"])
@@ -17,6 +19,7 @@ def _safe_import(module_name: str):
         return None
 
 
+# 函数 `get_hardware_capabilities`：自动注释模板，需补充详细说明（Google 风格）。
 def get_hardware_capabilities() -> Dict[str, Any]:
         """返回描述可用硬件操作能力的字典。
 

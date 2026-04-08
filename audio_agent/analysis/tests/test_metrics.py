@@ -1,3 +1,4 @@
+# 注：已由自动工具添加中文行内注释（遵循 Google 风格）。文件：audio_agent/analysis/tests/test_metrics.py
 """metrics 模块单元测试。
 
 覆盖目标：
@@ -44,11 +45,13 @@ from audio_agent.analysis import (
 FS = 48000
 
 
+# 函数 `_t`：自动注释模板，需补充详细说明（Google 风格）。
 def _t(sec: float) -> np.ndarray:
     """生成 [0, sec) 的时间轴，步长 1/FS。"""
     return np.arange(0, sec, 1.0 / FS)
 
 
+# 函数 `test_snr_with_explicit_noise`：自动注释模板，需补充详细说明（Google 风格）。
 def test_snr_with_explicit_noise():
     """显式给定噪声时，SNR 应与手工公式一致。"""
     t = _t(1.0)
@@ -63,6 +66,7 @@ def test_snr_with_explicit_noise():
     assert abs(got - expected) < 1e-6
 
 
+# 函数 `test_snr_estimate_noise_from_quiet_frames`：自动注释模板，需补充详细说明（Google 风格）。
 def test_snr_estimate_noise_from_quiet_frames():
     """自动估噪应能从静音段恢复接近真实噪声 RMS。"""
     rng = np.random.RandomState(1)
@@ -74,6 +78,7 @@ def test_snr_estimate_noise_from_quiet_frames():
     assert abs(est - np.sqrt(np.mean(quiet**2))) < 5e-3
 
 
+# 函数 `test_thd_for_pure_sine_is_small`：自动注释模板，需补充详细说明（Google 风格）。
 def test_thd_for_pure_sine_is_small():
     """纯正弦 THD 应接近 0（允许少量数值误差）。"""
     sig = np.sin(2 * np.pi * 440.0 * _t(1.0))
@@ -81,6 +86,7 @@ def test_thd_for_pure_sine_is_small():
     assert thd < 1.0
 
 
+# 函数 `test_thd_known_harmonics`：自动注释模板，需补充详细说明（Google 风格）。
 def test_thd_known_harmonics():
     """已知谐波幅值时，THD 应接近理论值。"""
     t = _t(1.0)
@@ -95,6 +101,7 @@ def test_thd_known_harmonics():
     assert abs(got - expected) < 1.5
 
 
+# 函数 `test_band_levels_identify_dominant_band`：自动注释模板，需补充详细说明（Google 风格）。
 def test_band_levels_identify_dominant_band():
     """频段能量应反映构造信号中的主导频率分量。"""
     t = _t(1.0)
@@ -107,6 +114,7 @@ def test_band_levels_identify_dominant_band():
     assert levels["30-150Hz"] > levels["150-500Hz"] > levels["500-5000Hz"]
 
 
+# 函数 `test_frequency_response_deviation_returns_nonnegative_stats`：自动注释模板，需补充详细说明（Google 风格）。
 def test_frequency_response_deviation_returns_nonnegative_stats():
     """频响偏离统计应满足基本大小关系。"""
     sig = np.sin(2 * np.pi * 1000.0 * _t(1.0))
@@ -116,6 +124,7 @@ def test_frequency_response_deviation_returns_nonnegative_stats():
     assert fr["fr_dev_db_max"] >= fr["fr_dev_db_p95"]
 
 
+# 函数 `test_stereo_consistency_basic`：自动注释模板，需补充详细说明（Google 风格）。
 def test_stereo_consistency_basic():
     """左右完全相同时：电平差接近 0，相关性很高。"""
     t = _t(1.0)
@@ -127,6 +136,7 @@ def test_stereo_consistency_basic():
     assert st["lr_corr"] > 0.9
 
 
+# 函数 `test_hum_components_detects_50hz`：自动注释模板，需补充详细说明（Google 风格）。
 def test_hum_components_detects_50hz():
     """50Hz 纯嗡声应在对应工频分量上有明显响应。"""
     hum = 0.1 * np.sin(2 * np.pi * 50.0 * _t(1.0))
@@ -135,6 +145,7 @@ def test_hum_components_detects_50hz():
     assert hm["hum_50hz_db"] > hm["hum_total_db"] - 3.5
 
 
+# 函数 `test_noise_floor_returns_finite_values`：自动注释模板，需补充详细说明（Google 风格）。
 def test_noise_floor_returns_finite_values():
     """噪声底估计应返回有限数值。"""
     rng = np.random.RandomState(3)
@@ -144,6 +155,7 @@ def test_noise_floor_returns_finite_values():
     assert np.isfinite(nf["noise_floor_a_weighted_dbfs"])
 
 
+# 函数 `test_clipping_events_counts_runs`：自动注释模板，需补充详细说明（Google 风格）。
 def test_clipping_events_counts_runs():
     """连续超阈值段应被正确计为削波事件。"""
     x = np.array([0.0, 1.0, 1.0, 0.5, -1.0, -1.0, -1.0, 0.0], dtype=np.float64)
@@ -152,6 +164,7 @@ def test_clipping_events_counts_runs():
     assert ce["clip_event_rate_per_s"] > 0.0
 
 
+# 函数 `test_zero_crossing_rate_higher_for_high_freq`：自动注释模板，需补充详细说明（Google 风格）。
 def test_zero_crossing_rate_higher_for_high_freq():
     """高频正弦的过零率应高于低频正弦。"""
     t = _t(1.0)
@@ -160,6 +173,7 @@ def test_zero_crossing_rate_higher_for_high_freq():
     assert zero_crossing_rate(high)["zcr_mean"] > zero_crossing_rate(low)["zcr_mean"]
 
 
+# 函数 `test_spectral_shape_features_sine_around_expected_centroid`：自动注释模板，需补充详细说明（Google 风格）。
 def test_spectral_shape_features_sine_around_expected_centroid():
     """单频正弦的谱质心应接近其基频。"""
     f0 = 1000.0
@@ -170,12 +184,14 @@ def test_spectral_shape_features_sine_around_expected_centroid():
     assert feats["spectral_flatness"] >= 0.0
 
 
+# 函数 `test_crest_factor_of_sine_close_to_3db`：自动注释模板，需补充详细说明（Google 风格）。
 def test_crest_factor_of_sine_close_to_3db():
     """正弦波峰值因子理论约 3.01 dB。"""
     sig = np.sin(2 * np.pi * 440.0 * _t(1.0))
     assert abs(crest_factor_db(sig) - 3.0103) < 0.3
 
 
+# 函数 `test_short_time_energy_stats_and_fluctuation_nonnegative`：自动注释模板，需补充详细说明（Google 风格）。
 def test_short_time_energy_stats_and_fluctuation_nonnegative():
     """能量统计与波动指标应非负。"""
     sig = 0.1 * np.sin(2 * np.pi * 440.0 * _t(1.0))
@@ -185,6 +201,7 @@ def test_short_time_energy_stats_and_fluctuation_nonnegative():
     assert rms_fluctuation_db(sig) >= 0.0
 
 
+# 函数 `test_silence_ratio_detects_half_silence`：自动注释模板，需补充详细说明（Google 风格）。
 def test_silence_ratio_detects_half_silence():
     """前半静音后半有声，静音占比应接近 0.5。"""
     sig = np.zeros(FS * 2, dtype=np.float64)
@@ -193,6 +210,7 @@ def test_silence_ratio_detects_half_silence():
     assert 0.35 < r < 0.65
 
 
+# 函数 `test_spectral_flux_higher_for_am_signal_than_stationary_tone`：自动注释模板，需补充详细说明（Google 风格）。
 def test_spectral_flux_higher_for_am_signal_than_stationary_tone():
     """幅度调制信号通常比稳态正弦有更高谱流量。"""
     t = _t(1.0)
@@ -204,6 +222,7 @@ def test_spectral_flux_higher_for_am_signal_than_stationary_tone():
     )
 
 
+# 函数 `test_harmonic_ratio_higher_for_tone_than_noise`：自动注释模板，需补充详细说明（Google 风格）。
 def test_harmonic_ratio_higher_for_tone_than_noise():
     """纯音的谐波性应高于白噪声。"""
     t = _t(1.0)
@@ -216,6 +235,7 @@ def test_harmonic_ratio_higher_for_tone_than_noise():
     )
 
 
+# 函数 `test_autocorr_pitch_confidence_for_tone_is_reasonable`：自动注释模板，需补充详细说明（Google 风格）。
 def test_autocorr_pitch_confidence_for_tone_is_reasonable():
     """稳定纯音应有较高音高置信度。"""
     tone = np.sin(2 * np.pi * 220.0 * _t(1.0))
@@ -223,6 +243,7 @@ def test_autocorr_pitch_confidence_for_tone_is_reasonable():
     assert 0.2 <= conf <= 1.0
 
 
+# 函数 `test_clipping_ratio_and_dc_offset`：自动注释模板，需补充详细说明（Google 风格）。
 def test_clipping_ratio_and_dc_offset():
     """削波比例与 DC 偏置基础正确性。"""
     x = np.array([0.0, 1.0, -1.0, 0.9995, -0.9995, 0.1], dtype=np.float64)
@@ -230,6 +251,7 @@ def test_clipping_ratio_and_dc_offset():
     assert abs(dc_offset(x + 0.2) - (np.mean(x) + 0.2)) < 1e-12
 
 
+# 函数 `test_envelope_attack_release_and_dynamic_range_percentile`：自动注释模板，需补充详细说明（Google 风格）。
 def test_envelope_attack_release_and_dynamic_range_percentile():
     """包络起伏与分位动态范围应能反映渐强渐弱信号。"""
     t = _t(2.0)
@@ -247,6 +269,7 @@ def test_envelope_attack_release_and_dynamic_range_percentile():
     assert dr > 0.0
 
 
+# 函数 `test_spectral_contrast_nonnegative`：自动注释模板，需补充详细说明（Google 风格）。
 def test_spectral_contrast_nonnegative():
     """谱对比度统计值应非负。"""
     sig = np.sin(2 * np.pi * 440.0 * _t(1.0))
@@ -254,6 +277,7 @@ def test_spectral_contrast_nonnegative():
     assert sc["spectral_contrast_mean_db"] >= 0.0
 
 
+# 函数 `test_extract_features_contains_expected_keys`：自动注释模板，需补充详细说明（Google 风格）。
 def test_extract_features_contains_expected_keys():
     """聚合入口应产出关键特征字段。"""
     sig = 0.5 * np.sin(2 * np.pi * 440.0 * _t(1.0))

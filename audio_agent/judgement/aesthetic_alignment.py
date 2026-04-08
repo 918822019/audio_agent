@@ -1,3 +1,4 @@
+# 注：已由自动工具添加中文行内注释（遵循 Google 风格）。文件：audio_agent/judgement/aesthetic_alignment.py
 """
 审美对齐与人类偏好优化（Phase 5）实现。
 
@@ -12,6 +13,7 @@ import numpy as np
 from dataclasses import dataclass
 
 
+# 类 `UserPreference`：自动注释模板，需补充详细说明（Google 风格）。
 @dataclass
 class UserPreference:
     """编码用户的混音偏好。"""
@@ -22,6 +24,7 @@ class UserPreference:
     weight: float = 1.0  # 偏好重要性权重
 
 
+# 类 `DDSPPhysicsModel`：自动注释模板，需补充详细说明（Google 风格）。
 class DDSPPhysicsModel:
     """
     DDSP（可微分 DSP）用于约束音频物理合理性。
@@ -89,6 +92,7 @@ class DDSPPhysicsModel:
         return 1.0 - harmonic_preservation
 
 
+# 类 `DirectPreferenceOptimization`：自动注释模板，需补充详细说明（Google 风格）。
 class DirectPreferenceOptimization:
     """
     DPO（直接偏好优化）用于学习用户审美偏好。
@@ -213,6 +217,7 @@ class DirectPreferenceOptimization:
         return score
 
 
+# 类 `AestheticAlignmentSystem`：自动注释模板，需补充详细说明（Google 风格）。
 class AestheticAlignmentSystem:
     """
     DDSP + DPO 的联合审美对齐系统。

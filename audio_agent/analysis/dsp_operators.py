@@ -1,3 +1,4 @@
+# 注：已由自动工具添加中文行内注释（遵循 Google 风格）。文件：audio_agent/analysis/dsp_operators.py
 """兼容导出：DSP 真实实现已迁到 `analysis.dsp/`。"""
 
 from audio_agent.analysis.dsp import AudioFrame

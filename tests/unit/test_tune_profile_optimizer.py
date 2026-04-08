@@ -1,8 +1,10 @@
+# 注：已由自动工具添加中文行内注释（遵循 Google 风格）。文件：tests/unit/test_tune_profile_optimizer.py
 import numpy as np
 
 from audio_agent.api.tune import profile_optimizer as po
 
 
+# 函数 `test_normalize_agent_profile_clamps_bounds`：自动注释模板，需补充详细说明（Google 风格）。
 def test_normalize_agent_profile_clamps_bounds():
     p = po.normalize_agent_profile(
         {
@@ -20,6 +22,7 @@ def test_normalize_agent_profile_clamps_bounds():
     assert p["eq_presence_db"] == -6.0
 
 
+# 函数 `test_apply_soft_compressor_reduces_over_threshold`：自动注释模板，需补充详细说明（Google 风格）。
 def test_apply_soft_compressor_reduces_over_threshold():
     sr = 44100
     n = sr  # 1 秒音频
@@ -41,6 +44,7 @@ def test_apply_soft_compressor_reduces_over_threshold():
     np.testing.assert_allclose(out_r1, loud, atol=1e-10)
 
 
+# 函数 `test_apply_agent_profile_has_peak_protection`：自动注释模板，需补充详细说明（Google 风格）。
 def test_apply_agent_profile_has_peak_protection():
     x = np.ones(1000, dtype=np.float64) * 0.95
     out = po.apply_agent_profile(
@@ -56,6 +60,7 @@ def test_apply_agent_profile_has_peak_protection():
     assert np.max(np.abs(out)) <= 0.98 + 1e-9
 
 
+# 函数 `test_step_agent_profile_respects_step_and_clamps`：自动注释模板，需补充详细说明（Google 风格）。
 def test_step_agent_profile_respects_step_and_clamps():
     profile = {
         "gain_db": 0.0,
@@ -82,6 +87,7 @@ def test_step_agent_profile_respects_step_and_clamps():
     assert 1.0 <= nxt2["compressor_ratio"] <= 8.0
 
 
+# 函数 `test_apply_eq_presence_boosts_high_freq`：自动注释模板，需补充详细说明（Google 风格）。
 def test_apply_eq_presence_boosts_high_freq():
     """eq_presence_db > 0 时，3.5kHz 附近的能量应增加。"""
     sr = 44100
@@ -102,6 +108,7 @@ def test_apply_eq_presence_boosts_high_freq():
     assert np.sqrt(np.mean(out**2)) > np.sqrt(np.mean(signal**2))
 
 
+# 函数 `test_apply_eq_low_shelf_boosts_low_freq`：自动注释模板，需补充详细说明（Google 风格）。
 def test_apply_eq_low_shelf_boosts_low_freq():
     """eq_low_db > 0 时，200 Hz 以下能量应增加。"""
     sr = 44100
@@ -121,6 +128,7 @@ def test_apply_eq_low_shelf_boosts_low_freq():
     assert np.sqrt(np.mean(out**2)) > np.sqrt(np.mean(signal**2))
 
 
+# 函数 `test_apply_eq_zero_gain_is_passthrough`：自动注释模板，需补充详细说明（Google 风格）。
 def test_apply_eq_zero_gain_is_passthrough():
     """eq gain 都为 0 时，输出应与无 EQ 时一致。"""
     sr = 44100
@@ -138,6 +146,7 @@ def test_apply_eq_zero_gain_is_passthrough():
     np.testing.assert_allclose(out, signal, atol=1e-10)
 
 
+# 函数 `test_step_agent_profile_adaptive_small_error_smaller_step`：自动注释模板，需补充详细说明（Google 风格）。
 def test_step_agent_profile_adaptive_small_error_smaller_step():
     profile = {
         "gain_db": 0.0,
@@ -160,6 +169,7 @@ def test_step_agent_profile_adaptive_small_error_smaller_step():
     assert step_small >= 0.0
 
 
+# 函数 `test_step_agent_profile_oscillation_suppression_with_history`：自动注释模板，需补充详细说明（Google 风格）。
 def test_step_agent_profile_oscillation_suppression_with_history():
     profile = {
         "gain_db": 0.0,

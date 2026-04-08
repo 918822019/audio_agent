@@ -1,3 +1,4 @@
+# 注：已由自动工具添加中文行内注释（遵循 Google 风格）。文件：audio_agent/judgement/multi_agent_mixer.py
 """
 多智能体协同系统 - 第三阶段实现
 
@@ -13,6 +14,7 @@ from dataclasses import dataclass
 from enum import Enum
 
 
+# 类 `AgentRole`：自动注释模板，需补充详细说明（Google 风格）。
 class AgentRole(Enum):
     """多智能体混音系统中的角色定义。"""
 
@@ -21,6 +23,7 @@ class AgentRole(Enum):
     CRITIC = "critic"  # 负责质量评估与是否通过
 
 
+# 类 `MixingState`：自动注释模板，需补充详细说明（Google 风格）。
 @dataclass
 class MixingState:
     """多智能体混音工作流的状态表示。"""
@@ -33,6 +36,7 @@ class MixingState:
     feedback: str = ""
 
 
+# 类 `MultiAgentMixer`：自动注释模板，需补充详细说明（Google 风格）。
 class MultiAgentMixer:
     """
     协调多个专用智能体完成音频混音。
@@ -45,6 +49,14 @@ class MultiAgentMixer:
     """
 
     def __init__(self, max_iterations: int = 10):
+        """执行 `__init__` 相关逻辑。自动生成注释，请校验并补充。
+        
+        Args:
+            max_iterations (Any): 参数说明。
+        
+        Returns:
+            None: 无返回值。
+        """
         self.max_iterations = max_iterations
         self.state: Optional[MixingState] = None
 

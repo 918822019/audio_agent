@@ -1,3 +1,4 @@
+# 注：已由自动工具添加中文行内注释（遵循 Google 风格）。文件：audio_agent/analysis/features/pipeline.py
 from __future__ import annotations
 
 from typing import Dict
@@ -39,6 +40,18 @@ def _extract_level_noise_features(
     noise_percentile: float,
     ref: float,
 ) -> Dict[str, float]:
+    """执行 `_extract_level_noise_features` 相关逻辑。自动生成注释，请校验并补充。
+    
+    Args:
+        x (Any): 参数说明。
+        frame_size (Any): 参数说明。
+        hop (Any): 参数说明。
+        noise_percentile (Any): 参数说明。
+        ref (Any): 参数说明。
+    
+    Returns:
+        Any: 返回值说明。
+    """
     feats: Dict[str, float] = {}
     feats["rms_db"] = _safe_float(rms_db(x, ref=ref), default=float("-inf"))
     feats["crest_factor_db"] = crest_factor_db(x)
@@ -67,6 +80,18 @@ def _extract_time_features(
     silence_threshold_db: float,
     ref: float,
 ) -> Dict[str, float]:
+    """执行 `_extract_time_features` 相关逻辑。自动生成注释，请校验并补充。
+    
+    Args:
+        x (Any): 参数说明。
+        frame_size (Any): 参数说明。
+        hop (Any): 参数说明。
+        silence_threshold_db (Any): 参数说明。
+        ref (Any): 参数说明。
+    
+    Returns:
+        Any: 返回值说明。
+    """
     feats: Dict[str, float] = {}
     feats.update(zero_crossing_rate(x, frame_size=frame_size, hop=hop))
     feats.update(short_time_energy_stats(x, frame_size=frame_size, hop=hop))
@@ -101,6 +126,18 @@ def _extract_frequency_features(
     hop: int,
     rolloff_percent: float,
 ) -> Dict[str, float]:
+    """执行 `_extract_frequency_features` 相关逻辑。自动生成注释，请校验并补充。
+    
+    Args:
+        x (Any): 参数说明。
+        samplerate (Any): 参数说明。
+        frame_size (Any): 参数说明。
+        hop (Any): 参数说明。
+        rolloff_percent (Any): 参数说明。
+    
+    Returns:
+        Any: 返回值说明。
+    """
     feats: Dict[str, float] = {}
     feats.update(
         spectral_shape_features(
@@ -153,6 +190,19 @@ def _extract_calibration_features(
     hop: int,
     noise_percentile: float,
 ) -> Dict[str, float]:
+    """执行 `_extract_calibration_features` 相关逻辑。自动生成注释，请校验并补充。
+    
+    Args:
+        signal (Any): 参数说明。
+        x_mono (Any): 参数说明。
+        samplerate (Any): 参数说明。
+        frame_size (Any): 参数说明。
+        hop (Any): 参数说明。
+        noise_percentile (Any): 参数说明。
+    
+    Returns:
+        Any: 返回值说明。
+    """
     feats: Dict[str, float] = {}
     feats.update(
         frequency_response_deviation_db(
@@ -199,6 +249,15 @@ def _extract_band_features(
     x: np.ndarray,
     samplerate: float,
 ) -> Dict[str, float]:
+    """执行 `_extract_band_features` 相关逻辑。自动生成注释，请校验并补充。
+    
+    Args:
+        x (Any): 参数说明。
+        samplerate (Any): 参数说明。
+    
+    Returns:
+        Any: 返回值说明。
+    """
     feats: Dict[str, float] = {}
     for key, value in band_levels_db(x, samplerate=samplerate).items():
         feats[f"band_{key}"] = float(value)
@@ -215,6 +274,21 @@ def extract_features(
     rolloff_percent: float = 0.85,
     ref: float = 1.0,
 ) -> Dict[str, float]:
+    """提取features。自动生成注释，请校验并补充。
+    
+    Args:
+        signal (Any): 参数说明。
+        samplerate (Any): 参数说明。
+        frame_size (Any): 参数说明。
+        hop (Any): 参数说明。
+        noise_percentile (Any): 参数说明。
+        silence_threshold_db (Any): 参数说明。
+        rolloff_percent (Any): 参数说明。
+        ref (Any): 参数说明。
+    
+    Returns:
+        Any: 返回值说明。
+    """
     x = _to_mono_float64(signal)
     feats: Dict[str, float] = {}
 

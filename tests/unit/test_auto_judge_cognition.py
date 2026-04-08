@@ -1,3 +1,4 @@
+# 注：已由自动工具添加中文行内注释（遵循 Google 风格）。文件：tests/unit/test_auto_judge_cognition.py
 import pytest
 
 from audio_agent.api.services.tuning.auto_judge import (
@@ -5,6 +6,7 @@ from audio_agent.api.services.tuning.auto_judge import (
 )
 
 
+# 函数 `test_refine_with_cognition_detects_muffled_signal`：自动注释模板，需补充详细说明（Google 风格）。
 @pytest.mark.unit
 @pytest.mark.tune
 def test_refine_with_cognition_detects_muffled_signal():
@@ -37,6 +39,7 @@ def test_refine_with_cognition_detects_muffled_signal():
     assert 0.0 <= cognition["confidence"] <= 1.0
 
 
+# 函数 `test_refine_with_cognition_holds_when_after_is_better`：自动注释模板，需补充详细说明（Google 风格）。
 @pytest.mark.unit
 @pytest.mark.tune
 def test_refine_with_cognition_holds_when_after_is_better():

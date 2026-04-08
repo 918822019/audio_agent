@@ -1,3 +1,4 @@
+# 注：已由自动工具添加中文行内注释（遵循 Google 风格）。文件：tests/unit/test_claudefandai_tools.py
 import json
 import pytest
 
@@ -12,6 +13,7 @@ transform_responses_event_to_claude_events = (
 )
 
 
+# 函数 `test_build_upstream_request_maps_claude_tools_and_history`：自动注释模板，需补充详细说明（Google 风格）。
 def test_build_upstream_request_maps_claude_tools_and_history():
     body = {
         "system": "You are a careful assistant.",
@@ -113,6 +115,7 @@ def test_build_upstream_request_maps_claude_tools_and_history():
     ]
 
 
+# 函数 `test_transform_non_stream_response_for_claude_tool_use`：自动注释模板，需补充详细说明（Google 风格）。
 def test_transform_non_stream_response_for_claude_tool_use():
     upstream_json = {
         "id": "resp_123",
@@ -158,6 +161,7 @@ def test_transform_non_stream_response_for_claude_tool_use():
     assert response["usage"] == {"input_tokens": 12, "output_tokens": 7}
 
 
+# 函数 `test_transform_responses_event_to_claude_events_for_tool_use_stream`：自动注释模板，需补充详细说明（Google 风格）。
 def test_transform_responses_event_to_claude_events_for_tool_use_stream():
     state = make_claude_stream_state()
 

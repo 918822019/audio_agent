@@ -1,3 +1,4 @@
+# 注：已由自动工具添加中文行内注释（遵循 Google 风格）。文件：tests/hardware/test_miniaudio_backend.py
 import numpy as np
 import pytest
 
@@ -5,6 +6,7 @@ from audio_agent.hardware.backends.miniaudio_virtual import MiniaudioVirtualBack
 from audio_agent.analysis.dynamics import rms_db
 
 
+# 函数 `test_miniaudio_virtual_signal_levels`：自动注释模板，需补充详细说明（Google 风格）。
 def test_miniaudio_virtual_signal_levels():
     # 测试正弦波生成：幅度 0.1 时，RMS 约为 0.1/sqrt(2)
     mb = MiniaudioVirtualBackend(waveform="sine", amplitude=0.1, freq=1000.0)
@@ -19,6 +21,7 @@ def test_miniaudio_virtual_signal_levels():
         assert -25.0 < val_db < -21.0
 
 
+# 函数 `test_miniaudio_virtual_noise_level`：自动注释模板，需补充详细说明（Google 风格）。
 def test_miniaudio_virtual_noise_level():
     # 测试噪声：amplitude 可近似视为 stddev，RMS 约等于 amplitude
     mb = MiniaudioVirtualBackend(waveform="noise", amplitude=0.05)

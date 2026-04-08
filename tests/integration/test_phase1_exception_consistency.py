@@ -1,9 +1,11 @@
+# 注：已由自动工具添加中文行内注释（遵循 Google 风格）。文件：tests/integration/test_phase1_exception_consistency.py
 import uuid
 from fastapi.testclient import TestClient
 
 from audio_agent.api import server as server_mod
 
 
+# 函数 `_extract_error_code`：自动注释模板，需补充详细说明（Google 风格）。
 def _extract_error_code(resp_json: dict) -> str | None:
     err = resp_json.get("error")
     if isinstance(err, dict):
@@ -11,6 +13,7 @@ def _extract_error_code(resp_json: dict) -> str | None:
     return None
 
 
+# 函数 `_reset_executor_circuit_state`：自动注释模板，需补充详细说明（Google 风格）。
 def _reset_executor_circuit_state():
     decision = getattr(server_mod, "controller", None)
     executor = getattr(getattr(decision, "decision", None), "executor", None)
@@ -23,6 +26,7 @@ def _reset_executor_circuit_state():
         pass
 
 
+# 函数 `test_phase1_retry_timeout_audit_consistency_without_ws`：自动注释模板，需补充详细说明（Google 风格）。
 def test_phase1_retry_timeout_audit_consistency_without_ws(monkeypatch):
     _reset_executor_circuit_state()
     client = TestClient(server_mod.app)
@@ -78,6 +82,7 @@ def test_phase1_retry_timeout_audit_consistency_without_ws(monkeypatch):
     monkeypatch.setattr(executor, "_execute_once", original_execute_once)
 
 
+# 函数 `test_phase1_circuit_open_rejected_and_audit_consistency_without_ws`：自动注释模板，需补充详细说明（Google 风格）。
 def test_phase1_circuit_open_rejected_and_audit_consistency_without_ws(monkeypatch):
     _reset_executor_circuit_state()
     client = TestClient(server_mod.app)
@@ -148,6 +153,7 @@ def test_phase1_circuit_open_rejected_and_audit_consistency_without_ws(monkeypat
     monkeypatch.setattr(executor, "_execute_once", old_execute_once)
 
 
+# 函数 `test_phase1_retry_event_payload_and_audit_attempts_consistent_without_ws`：自动注释模板，需补充详细说明（Google 风格）。
 def test_phase1_retry_event_payload_and_audit_attempts_consistent_without_ws(monkeypatch):
     _reset_executor_circuit_state()
     client = TestClient(server_mod.app)

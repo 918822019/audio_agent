@@ -1,13 +1,16 @@
+# 注：已由自动工具添加中文行内注释（遵循 Google 风格）。文件：tests/unit/test_domain_agent_orchestration.py
 import numpy as np
 
 from audio_agent.domain.agent.orchestration import run_agent_tuning_loop
 from audio_agent.domain.agent.orchestrator import run_agent_tuning_core
 
 
+# 函数 `test_orchestration_package_exports_canonical_loop`：自动注释模板，需补充详细说明（Google 风格）。
 def test_orchestration_package_exports_canonical_loop():
     assert run_agent_tuning_loop is run_agent_tuning_core
 
 
+# 函数 `test_orchestration_loop_stops_immediately_on_good_fit`：自动注释模板，需补充详细说明（Google 风格）。
 def test_orchestration_loop_stops_immediately_on_good_fit():
     audio = np.zeros(512, dtype=np.float64)
 
@@ -68,6 +71,7 @@ def test_orchestration_loop_stops_immediately_on_good_fit():
     )
 
 
+# 函数 `test_orchestration_loop_use_llm_without_key_falls_back_to_numeric`：自动注释模板，需补充详细说明（Google 风格）。
 def test_orchestration_loop_use_llm_without_key_falls_back_to_numeric():
     audio = np.zeros(320, dtype=np.float64)
     llm_called = {"v": False}

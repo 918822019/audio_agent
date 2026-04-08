@@ -1,7 +1,9 @@
+# 注：已由自动工具添加中文行内注释（遵循 Google 风格）。文件：tests/unit/test_analysis_extra_exports.py
 import numpy as np
 import audio_agent.analysis as ana
 
 
+# 函数 `test_analysis_exports_extended_functions_exist`：自动注释模板，需补充详细说明（Google 风格）。
 def test_analysis_exports_extended_functions_exist():
     for name in [
         "yin_f0",
@@ -14,6 +16,7 @@ def test_analysis_exports_extended_functions_exist():
         assert hasattr(ana, name), f"missing export: {name}"
 
 
+# 函数 `test_extended_functions_basic_run`：自动注释模板，需补充详细说明（Google 风格）。
 def test_extended_functions_basic_run():
     sr = 16000
     t = np.arange(0, 1.0, 1.0 / sr)

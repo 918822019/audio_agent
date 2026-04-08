@@ -1,3 +1,4 @@
+# 注：已由自动工具添加中文行内注释（遵循 Google 风格）。文件：audio_agent/agent/tuning/flow.py
 from __future__ import annotations
 
 import json
@@ -14,6 +15,8 @@ JsonDict = dict[str, Any]
 
 @dataclass(frozen=True)
 class AudioTuneFlowSpans:
+    """执行 `AudioTuneFlowSpans` 相关逻辑。自动生成注释，请校验并补充。
+    """
     root: str
     upload_read: str
     audio_decode: str
@@ -24,8 +27,15 @@ class AudioTuneFlowSpans:
     auto_judge_degraded: str
 
 
-def _extract_auto_judge(out: Any) -> dict[str, Any] | None:
     return out.get("auto_judge") if isinstance(out, dict) else None
+    """执行 `_extract_auto_judge` 相关逻辑。自动生成注释，请校验并补充。
+    
+    Args:
+        out (Any): 参数说明。
+    
+    Returns:
+        Any: 返回值说明。
+    """
 
 
 def _emit_auto_judge_inspect(
@@ -36,6 +46,11 @@ def _emit_auto_judge_inspect(
     spans: AudioTuneFlowSpans,
     trace_emit_fn: Callable[..., None],
 ) -> None:
+    """执行 `_emit_auto_judge_inspect` 相关逻辑。自动生成注释，请校验并补充。
+    
+    Returns:
+        None: 无返回值。
+    """
     trace_emit_fn(
         request_id=request_id,
         trace_id=trace_id,
@@ -76,6 +91,11 @@ def _emit_auto_judge_degraded(
     spans: AudioTuneFlowSpans,
     trace_emit_fn: Callable[..., None],
 ) -> None:
+    """执行 `_emit_auto_judge_degraded` 相关逻辑。自动生成注释，请校验并补充。
+    
+    Returns:
+        None: 无返回值。
+    """
     trace_emit_fn(
         request_id=request_id,
         trace_id=trace_id,
@@ -131,6 +151,11 @@ def run_audio_tune(
     log_warning_fn: Callable[..., None],
     spans: AudioTuneFlowSpans,
 ) -> JsonDict:
+    """运行audio tune。自动生成注释，请校验并补充。
+    
+    Returns:
+        Any: 返回值说明。
+    """
     started = time.perf_counter()
     requested_mode = str(mode or "agent")
     resolved_mode = "agent"

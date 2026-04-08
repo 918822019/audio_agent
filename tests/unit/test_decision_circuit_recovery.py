@@ -1,8 +1,10 @@
+# 注：已由自动工具添加中文行内注释（遵循 Google 风格）。文件：tests/unit/test_decision_circuit_recovery.py
 import time
 
 from audio_agent.judgement.actions import ActionExecutor
 
 
+# 函数 `test_executor_circuit_recovery_after_open_window`：自动注释模板，需补充详细说明（Google 风格）。
 def test_executor_circuit_recovery_after_open_window():
     ex = ActionExecutor(
         circuit_fail_threshold=1,

@@ -1,3 +1,4 @@
+# 注：已由自动工具添加中文行内注释（遵循 Google 风格）。文件：audio_agent/analysis/fft.py
 """FFT / 频谱分析工具。
 
 本模块提供：
@@ -26,6 +27,7 @@ except ImportError:
     sf = None
 
 
+# 函数 `compute_spectrum`：自动注释模板，需补充详细说明（Google 风格）。
 def compute_spectrum(
     signal: np.ndarray, samplerate: float, n_fft: Optional[int] = None
 ) -> Tuple[np.ndarray, np.ndarray]:
@@ -82,6 +84,7 @@ def compute_spectrum(
     return freqs, magnitude
 
 
+# 函数 `process_audio_file`：自动注释模板，需补充详细说明（Google 风格）。
 def process_audio_file(path: str):
     """读取音频文件并返回单声道数据。
 

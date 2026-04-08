@@ -1,3 +1,4 @@
+# 注：已由自动工具添加中文行内注释（遵循 Google 风格）。文件：audio_agent/analysis/dynamics.py
 """动态范围与电平测量工具。
 
 本模块提供音频分析中最常见的三类电平量：
@@ -14,6 +15,7 @@
 import numpy as np
 
 
+# 函数 `rms_db`：自动注释模板，需补充详细说明（Google 风格）。
 def rms_db(signal: np.ndarray, ref: float = 1.0) -> float:
     """计算 RMS 电平（dB）。
 
@@ -45,6 +47,7 @@ def rms_db(signal: np.ndarray, ref: float = 1.0) -> float:
     return 20.0 * np.log10(rms / ref)
 
 
+# 函数 `peak_db`：自动注释模板，需补充详细说明（Google 风格）。
 def peak_db(signal: np.ndarray, ref: float = 1.0) -> float:
     """计算峰值电平（dB）。
 
@@ -70,6 +73,7 @@ def peak_db(signal: np.ndarray, ref: float = 1.0) -> float:
     return 20.0 * np.log10(peak / ref)
 
 
+# 函数 `dynamic_range_db`：自动注释模板，需补充详细说明（Google 风格）。
 def dynamic_range_db(signal: np.ndarray, ref: float = 1.0) -> float:
     """估计简易动态范围（peak - rms）。
 

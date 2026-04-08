@@ -1,3 +1,4 @@
+# 注：已由自动工具添加中文行内注释（遵循 Google 风格）。文件：audio_agent/api/state.py
 from __future__ import annotations
 
 from typing import Any
@@ -44,12 +45,21 @@ _state = _store.state
 
 
 def _sync_compat_refs() -> None:
+    """执行 `_sync_compat_refs` 相关逻辑。自动生成注释，请校验并补充。
+    
+    Returns:
+        None: 无返回值。
+    """
     global _state
     _state = _store.state
 
 
-def get_store() -> AppStateStore:
     return _store
+    """获取store。自动生成注释，请校验并补充。
+    
+    Returns:
+        Any: 返回值说明。
+    """
 
 
 def _err(
@@ -60,6 +70,16 @@ def _err(
     trace_id: str | None = None,
     **extra: Any,
 ) -> dict:
+    """执行 `_err` 相关逻辑。自动生成注释，请校验并补充。
+    
+    Args:
+        code (Any): 参数说明。
+        message (Any): 参数说明。
+        **extra (Any): 参数说明。
+    
+    Returns:
+        Any: 返回值说明。
+    """
     body: dict[str, Any] = {
         "ok": False,
         "error": {"code": str(code), "message": str(message)},
@@ -73,15 +93,38 @@ def _err(
     return body
 
 
-def _get_style_preset(style_id: str):
     return get_style_preset(style_id)
+    """执行 `_get_style_preset` 相关逻辑。自动生成注释，请校验并补充。
+    
+    Args:
+        style_id (Any): 参数说明。
+    
+    Returns:
+        Any: 返回值说明。
+    """
 
 
-def _target_center_db(style_id: str) -> float | None:
     return target_center_db(style_id)
+    """执行 `_target_center_db` 相关逻辑。自动生成注释，请校验并补充。
+    
+    Args:
+        style_id (Any): 参数说明。
+    
+    Returns:
+        Any: 返回值说明。
+    """
 
 
 def _record_action(name: str, params: dict):
+    """执行 `_record_action` 相关逻辑。自动生成注释，请校验并补充。
+    
+    Args:
+        name (Any): 参数说明。
+        params (Any): 参数说明。
+    
+    Returns:
+        None: 无返回值。
+    """
     try:
         decision = getattr(_store.controller, "decision", None)
         executor = getattr(decision, "executor", None)
@@ -92,5 +135,14 @@ def _record_action(name: str, params: dict):
 
 
 def _rebuild_controller(mode: str, virtual_config: dict | None = None):
+    """执行 `_rebuild_controller` 相关逻辑。自动生成注释，请校验并补充。
+    
+    Args:
+        mode (Any): 参数说明。
+        virtual_config (Any): 参数说明。
+    
+    Returns:
+        None: 无返回值。
+    """
     _store.rebuild_controller(mode, virtual_config)
     _sync_compat_refs()

@@ -1,3 +1,4 @@
+# 注：已由自动工具添加中文行内注释（遵循 Google 风格）。文件：tests/integration/test_audio_ab_judge_api.py
 import base64
 
 import pytest
@@ -17,6 +18,7 @@ client = TestClient(server_mod.app)
         (180.0, 260.0, "更有主持感"),
     ],
 )
+# 函数 `test_audio_ab_judge_success`：自动注释模板，需补充详细说明（Google 风格）。
 def test_audio_ab_judge_success(monkeypatch, before_freq, after_freq, prompt):
     before_wav = make_test_wav_bytes(freq_hz=before_freq)
     after_wav = make_test_wav_bytes(freq_hz=after_freq)
@@ -86,6 +88,7 @@ def test_audio_ab_judge_success(monkeypatch, before_freq, after_freq, prompt):
     assert data["scores"]["after"] >= data["scores"]["before"]
 
 
+# 函数 `test_audio_ab_judge_invalid_request_missing_prompt`：自动注释模板，需补充详细说明（Google 风格）。
 def test_audio_ab_judge_invalid_request_missing_prompt():
     before_wav = make_test_wav_bytes(freq_hz=220.0)
     after_wav = make_test_wav_bytes(freq_hz=330.0)
@@ -104,6 +107,7 @@ def test_audio_ab_judge_invalid_request_missing_prompt():
     assert data["error"]["code"] == "ab_judge_invalid_request"
 
 
+# 函数 `test_audio_ab_judge_invalid_request_missing_audio`：自动注释模板，需补充详细说明（Google 风格）。
 def test_audio_ab_judge_invalid_request_missing_audio():
     before_wav = make_test_wav_bytes(freq_hz=220.0)
 
@@ -131,6 +135,7 @@ def test_audio_ab_judge_invalid_request_missing_audio():
         ("ab_judge_missing_api_key", "ab_judge_missing_api_key"),
     ],
 )
+# 函数 `test_audio_ab_judge_error_mapping`：自动注释模板，需补充详细说明（Google 风格）。
 def test_audio_ab_judge_error_mapping(monkeypatch, err_msg, expected_code):
     def _raise(**kwargs):
         raise RuntimeError(err_msg)
@@ -158,6 +163,7 @@ def test_audio_ab_judge_error_mapping(monkeypatch, err_msg, expected_code):
     assert data["error"]["code"] == expected_code
 
 
+# 函数 `test_audio_ab_judge_unknown_error_falls_back_generic`：自动注释模板，需补充详细说明（Google 风格）。
 def test_audio_ab_judge_unknown_error_falls_back_generic(monkeypatch):
     def _raise(**kwargs):
         raise RuntimeError("unknown_failure")
@@ -186,6 +192,7 @@ def test_audio_ab_judge_unknown_error_falls_back_generic(monkeypatch):
     assert isinstance(data["error"].get("code"), str) and data["error"]["code"]
 
 
+# 函数 `test_audio_ab_judge_10_round_swap_aggregation`：自动注释模板，需补充详细说明（Google 风格）。
 def test_audio_ab_judge_10_round_swap_aggregation(monkeypatch):
     before_wav = make_test_wav_bytes(freq_hz=220.0)
     after_wav = make_test_wav_bytes(freq_hz=330.0)

@@ -1,3 +1,4 @@
+# 注：已由自动工具添加中文行内注释（遵循 Google 风格）。文件：audio_agent/analysis/environment/processing.py
 from __future__ import annotations
 
 from typing import Any
@@ -13,12 +14,22 @@ class EnvironmentAwareProcessor:
     """基于录制环境自适应音频处理。"""
 
     def __init__(self):
+        """执行 `__init__` 相关逻辑。自动生成注释，请校验并补充。
+        
+        Returns:
+            None: 无返回值。
+        """
         self.source_separator = SourceSeparationModel()
         self.environment_profiles = self._build_environment_profiles()
 
     def _build_environment_profiles(
         self,
     ) -> dict[EnvironmentType, dict[str, Any]]:
+        """执行 `_build_environment_profiles` 相关逻辑。自动生成注释，请校验并补充。
+        
+        Returns:
+            Any: 返回值说明。
+        """
         return {
             EnvironmentType.UNTREATED_ROOM: {
                 "dereverb_strength": 0.8,
@@ -51,6 +62,14 @@ class EnvironmentAwareProcessor:
         self,
         visual_description: str,
     ) -> EnvironmentAnalysis:
+        """执行 `analyze_environment_from_context` 相关逻辑。自动生成注释，请校验并补充。
+        
+        Args:
+            visual_description (Any): 参数说明。
+        
+        Returns:
+            Any: 返回值说明。
+        """
         description_lower = visual_description.lower()
 
         if "studio" in description_lower or "treated" in description_lower:
@@ -88,6 +107,16 @@ class EnvironmentAwareProcessor:
         sr: int,
         environment_analysis: EnvironmentAnalysis,
     ) -> dict[str, Any]:
+        """处理with environment awareness。自动生成注释，请校验并补充。
+        
+        Args:
+            audio (Any): 参数说明。
+            sr (Any): 参数说明。
+            environment_analysis (Any): 参数说明。
+        
+        Returns:
+            Any: 返回值说明。
+        """
         separated = self.source_separator.separate(audio, sr)
         profile = self.environment_profiles[
             environment_analysis.environment_type
@@ -120,6 +149,17 @@ class EnvironmentAwareProcessor:
         environmental_profile: dict[str, Any],
         analysis: EnvironmentAnalysis,
     ) -> np.ndarray:
+        """执行 `_process_source_for_environment` 相关逻辑。自动生成注释，请校验并补充。
+        
+        Args:
+            source (Any): 参数说明。
+            source_name (Any): 参数说明。
+            environmental_profile (Any): 参数说明。
+            analysis (Any): 参数说明。
+        
+        Returns:
+            Any: 返回值说明。
+        """
         processed = source.copy()
 
         dereverb = environmental_profile["dereverb_strength"]
@@ -138,6 +178,14 @@ class EnvironmentAwareProcessor:
         self,
         environment_analysis: EnvironmentAnalysis,
     ) -> dict[str, str]:
+        """获取environment recommendations。自动生成注释，请校验并补充。
+        
+        Args:
+            environment_analysis (Any): 参数说明。
+        
+        Returns:
+            Any: 返回值说明。
+        """
         rt60 = environment_analysis.estimated_rt60
         recommendations: dict[str, str] = {}
 

@@ -1,3 +1,4 @@
+# 注：已由自动工具添加中文行内注释（遵循 Google 风格）。文件：audio_agent/extensions/llm_models/claudefandai.py
 import json
 import os
 import time
@@ -12,6 +13,14 @@ app = FastAPI()
 
 
 def env_first(*names: str, default: str) -> str:
+    """执行 `env_first` 相关逻辑。自动生成注释，请校验并补充。
+    
+    Args:
+        *names (Any): 参数说明。
+    
+    Returns:
+        Any: 返回值说明。
+    """
     for name in names:
         value = os.getenv(name)
         if value:
@@ -87,6 +96,14 @@ MODEL_API_KEY_MAP: dict[str, str] = {
 
 
 def csv_env_set(name: str) -> set[str]:
+    """执行 `csv_env_set` 相关逻辑。自动生成注释，请校验并补充。
+    
+    Args:
+        name (Any): 参数说明。
+    
+    Returns:
+        Any: 返回值说明。
+    """
     raw = os.getenv(name, "")
     return {part.strip() for part in raw.split(",") if part.strip()}
 
@@ -101,11 +118,23 @@ MODEL_DISABLE_RESPONSES = csv_env_set("MODEL_DISABLE_RESPONSES")
 MODEL_DISABLE_CLAUDE = csv_env_set("MODEL_DISABLE_CLAUDE")
 
 
-def now_ms() -> int:
     return int(time.time() * 1000)
+    """执行 `now_ms` 相关逻辑。自动生成注释，请校验并补充。
+    
+    Returns:
+        Any: 返回值说明。
+    """
 
 
 def detect_request_format(path: str) -> str:
+    """执行 `detect_request_format` 相关逻辑。自动生成注释，请校验并补充。
+    
+    Args:
+        path (Any): 参数说明。
+    
+    Returns:
+        Any: 返回值说明。
+    """
     request_path = path.strip().lower()
     if request_path.endswith("/v1/messages"):
         return "claude"
@@ -117,6 +146,14 @@ def detect_request_format(path: str) -> str:
 
 
 def get_bearer_from_request(request: Request) -> str:
+    """获取bearer from request。自动生成注释，请校验并补充。
+    
+    Args:
+        request (Any): 参数说明。
+    
+    Returns:
+        Any: 返回值说明。
+    """
     auth = request.headers.get("authorization", "")
     if auth.lower().startswith("bearer "):
         return auth[7:].strip()
@@ -124,12 +161,28 @@ def get_bearer_from_request(request: Request) -> str:
 
 
 def strip_model_prefix(model: str) -> str:
+    """执行 `strip_model_prefix` 相关逻辑。自动生成注释，请校验并补充。
+    
+    Args:
+        model (Any): 参数说明。
+    
+    Returns:
+        Any: 返回值说明。
+    """
     if model.startswith("openai/"):
         return model[len("openai/") :]
     return model
 
 
 def normalize_model_name(model: Any) -> str:
+    """执行 `normalize_model_name` 相关逻辑。自动生成注释，请校验并补充。
+    
+    Args:
+        model (Any): 参数说明。
+    
+    Returns:
+        Any: 返回值说明。
+    """
     if not isinstance(model, str):
         return GLOBAL_DEFAULT_MODEL
 
@@ -140,12 +193,29 @@ def normalize_model_name(model: Any) -> str:
 
 
 def fallback_model_for(format_name: str) -> str:
+    """执行 `fallback_model_for` 相关逻辑。自动生成注释，请校验并补充。
+    
+    Args:
+        format_name (Any): 参数说明。
+    
+    Returns:
+        Any: 返回值说明。
+    """
     return normalize_model_name(
         FORMAT_DEFAULT_MODEL_MAP.get(format_name, GLOBAL_DEFAULT_MODEL)
     )
 
 
 def resolve_model(format_name: str, body: dict[str, Any]) -> str:
+    """执行 `resolve_model` 相关逻辑。自动生成注释，请校验并补充。
+    
+    Args:
+        format_name (Any): 参数说明。
+        body (Any): 参数说明。
+    
+    Returns:
+        Any: 返回值说明。
+    """
     requested_model = body.get("model")
     if isinstance(requested_model, str) and requested_model.strip():
         model = normalize_model_name(requested_model)
@@ -165,11 +235,27 @@ def resolve_model(format_name: str, body: dict[str, Any]) -> str:
     return model or GLOBAL_DEFAULT_MODEL
 
 
-def resolve_api_base(model: str) -> str:
     return MODEL_PROXY_MAP.get(model, DEFAULT_OPENAI_API_BASE)
+    """执行 `resolve_api_base` 相关逻辑。自动生成注释，请校验并补充。
+    
+    Args:
+        model (Any): 参数说明。
+    
+    Returns:
+        Any: 返回值说明。
+    """
 
 
 def resolve_api_key(model: str, request_bearer: str) -> str:
+    """执行 `resolve_api_key` 相关逻辑。自动生成注释，请校验并补充。
+    
+    Args:
+        model (Any): 参数说明。
+        request_bearer (Any): 参数说明。
+    
+    Returns:
+        Any: 返回值说明。
+    """
     model_key = MODEL_API_KEY_MAP.get(model, "").strip()
     if model_key:
         return model_key
@@ -179,6 +265,14 @@ def resolve_api_key(model: str, request_bearer: str) -> str:
 
 
 def coerce_int(value: Any) -> int:
+    """执行 `coerce_int` 相关逻辑。自动生成注释，请校验并补充。
+    
+    Args:
+        value (Any): 参数说明。
+    
+    Returns:
+        Any: 返回值说明。
+    """
     try:
         return int(value)
     except (TypeError, ValueError):
@@ -186,6 +280,14 @@ def coerce_int(value: Any) -> int:
 
 
 def map_openai_usage(upstream_json: dict[str, Any]) -> dict[str, int]:
+    """执行 `map_openai_usage` 相关逻辑。自动生成注释，请校验并补充。
+    
+    Args:
+        upstream_json (Any): 参数说明。
+    
+    Returns:
+        Any: 返回值说明。
+    """
     usage = upstream_json.get("usage")
     if not isinstance(usage, dict):
         usage = {}
@@ -206,6 +308,14 @@ def map_openai_usage(upstream_json: dict[str, Any]) -> dict[str, int]:
 
 
 def map_claude_usage(upstream_json: dict[str, Any]) -> dict[str, int]:
+    """执行 `map_claude_usage` 相关逻辑。自动生成注释，请校验并补充。
+    
+    Args:
+        upstream_json (Any): 参数说明。
+    
+    Returns:
+        Any: 返回值说明。
+    """
     usage = map_openai_usage(upstream_json)
     return {
         "input_tokens": usage["prompt_tokens"],
@@ -214,6 +324,15 @@ def map_claude_usage(upstream_json: dict[str, Any]) -> dict[str, int]:
 
 
 def parse_json_value(value: Any, default: Any) -> Any:
+    """解析json value。自动生成注释，请校验并补充。
+    
+    Args:
+        value (Any): 参数说明。
+        default (Any): 参数说明。
+    
+    Returns:
+        Any: 返回值说明。
+    """
     if isinstance(value, (dict, list)):
         return cast(Any, value)
 
@@ -230,6 +349,15 @@ def parse_json_value(value: Any, default: Any) -> Any:
 
 
 def stringify_json_value(value: Any, default: str) -> str:
+    """执行 `stringify_json_value` 相关逻辑。自动生成注释，请校验并补充。
+    
+    Args:
+        value (Any): 参数说明。
+        default (Any): 参数说明。
+    
+    Returns:
+        Any: 返回值说明。
+    """
     if isinstance(value, str):
         return value
 
@@ -240,6 +368,14 @@ def stringify_json_value(value: Any, default: str) -> str:
 
 
 def stringify_tool_result_content(content: Any) -> str:
+    """执行 `stringify_tool_result_content` 相关逻辑。自动生成注释，请校验并补充。
+    
+    Args:
+        content (Any): 参数说明。
+    
+    Returns:
+        Any: 返回值说明。
+    """
     if isinstance(content, str):
         return content
 
@@ -255,6 +391,14 @@ def stringify_tool_result_content(content: Any) -> str:
 
 
 def claude_tools_to_responses_tools(tools: Any) -> list[dict[str, Any]]:
+    """执行 `claude_tools_to_responses_tools` 相关逻辑。自动生成注释，请校验并补充。
+    
+    Args:
+        tools (Any): 参数说明。
+    
+    Returns:
+        Any: 返回值说明。
+    """
     if not isinstance(tools, list):
         return []
 
@@ -285,6 +429,14 @@ def claude_tools_to_responses_tools(tools: Any) -> list[dict[str, Any]]:
 
 
 def claude_tool_choice_to_responses_tool_choice(value: Any) -> Any:
+    """执行 `claude_tool_choice_to_responses_tool_choice` 相关逻辑。自动生成注释，请校验并补充。
+    
+    Args:
+        value (Any): 参数说明。
+    
+    Returns:
+        Any: 返回值说明。
+    """
     if isinstance(value, str):
         normalized = value.strip().lower()
         if normalized == "any":
@@ -316,6 +468,14 @@ def claude_tool_choice_to_responses_tool_choice(value: Any) -> Any:
 
 
 def chat_tool_choice_to_responses_tool_choice(value: Any) -> Any:
+    """执行 `chat_tool_choice_to_responses_tool_choice` 相关逻辑。自动生成注释，请校验并补充。
+    
+    Args:
+        value (Any): 参数说明。
+    
+    Returns:
+        Any: 返回值说明。
+    """
     if isinstance(value, str):
         normalized = value.strip().lower()
         if normalized in {"auto", "none", "required"}:
@@ -350,6 +510,14 @@ def chat_tool_choice_to_responses_tool_choice(value: Any) -> Any:
 def claude_messages_to_openai_messages(
     claude_data: dict[str, Any],
 ) -> list[dict[str, Any]]:
+    """执行 `claude_messages_to_openai_messages` 相关逻辑。自动生成注释，请校验并补充。
+    
+    Args:
+        claude_data (Any): 参数说明。
+    
+    Returns:
+        Any: 返回值说明。
+    """
     out: list[dict[str, Any]] = []
 
     system_content = claude_data.get("system")
@@ -391,6 +559,16 @@ def flush_message_parts(
     role: str,
     content_parts: list[dict[str, Any]],
 ) -> None:
+    """执行 `flush_message_parts` 相关逻辑。自动生成注释，请校验并补充。
+    
+    Args:
+        items (Any): 参数说明。
+        role (Any): 参数说明。
+        content_parts (Any): 参数说明。
+    
+    Returns:
+        None: 无返回值。
+    """
     if not content_parts:
         return
 
@@ -407,6 +585,15 @@ def claude_content_blocks_to_responses_items(
     role: str,
     content: Any,
 ) -> list[dict[str, Any]]:
+    """执行 `claude_content_blocks_to_responses_items` 相关逻辑。自动生成注释，请校验并补充。
+    
+    Args:
+        role (Any): 参数说明。
+        content (Any): 参数说明。
+    
+    Returns:
+        Any: 返回值说明。
+    """
     if isinstance(content, str):
         return [
             {
@@ -485,6 +672,14 @@ def claude_content_blocks_to_responses_items(
 def claude_messages_to_responses_input(
     claude_data: dict[str, Any],
 ) -> list[dict[str, Any]]:
+    """执行 `claude_messages_to_responses_input` 相关逻辑。自动生成注释，请校验并补充。
+    
+    Args:
+        claude_data (Any): 参数说明。
+    
+    Returns:
+        Any: 返回值说明。
+    """
     items: list[dict[str, Any]] = []
 
     system_content = claude_data.get("system")
@@ -521,6 +716,14 @@ def claude_messages_to_responses_input(
 
 
 def message_content_to_text(content: Any) -> str:
+    """执行 `message_content_to_text` 相关逻辑。自动生成注释，请校验并补充。
+    
+    Args:
+        content (Any): 参数说明。
+    
+    Returns:
+        Any: 返回值说明。
+    """
     if isinstance(content, str):
         return content
 
@@ -549,6 +752,14 @@ def message_content_to_text(content: Any) -> str:
 
 
 def responses_content_type_for_role(role: str) -> str:
+    """执行 `responses_content_type_for_role` 相关逻辑。自动生成注释，请校验并补充。
+    
+    Args:
+        role (Any): 参数说明。
+    
+    Returns:
+        Any: 返回值说明。
+    """
     normalized_role = (role or "user").strip().lower()
     if normalized_role == "assistant":
         return "output_text"
@@ -558,6 +769,14 @@ def responses_content_type_for_role(role: str) -> str:
 def openai_messages_to_responses_input(
     messages: list[dict[str, Any]],
 ) -> list[dict[str, Any]]:
+    """执行 `openai_messages_to_responses_input` 相关逻辑。自动生成注释，请校验并补充。
+    
+    Args:
+        messages (Any): 参数说明。
+    
+    Returns:
+        Any: 返回值说明。
+    """
     items: list[dict[str, Any]] = []
     for message in messages:
         if not isinstance(message, dict):
@@ -576,6 +795,14 @@ def openai_messages_to_responses_input(
 
 
 def extract_text_from_responses_json(upstream_json: dict[str, Any]) -> str:
+    """提取text from responses json。自动生成注释，请校验并补充。
+    
+    Args:
+        upstream_json (Any): 参数说明。
+    
+    Returns:
+        Any: 返回值说明。
+    """
     output_text = upstream_json.get("output_text")
     if isinstance(output_text, str) and output_text:
         return output_text
@@ -608,6 +835,14 @@ def extract_text_from_responses_json(upstream_json: dict[str, Any]) -> str:
 def responses_output_to_claude_content(
     upstream_json: dict[str, Any],
 ) -> list[dict[str, Any]]:
+    """执行 `responses_output_to_claude_content` 相关逻辑。自动生成注释，请校验并补充。
+    
+    Args:
+        upstream_json (Any): 参数说明。
+    
+    Returns:
+        Any: 返回值说明。
+    """
     output = upstream_json.get("output")
     content: list[dict[str, Any]] = []
 
@@ -663,6 +898,14 @@ def responses_output_to_claude_content(
 def responses_output_to_chat_message(
     upstream_json: dict[str, Any],
 ) -> tuple[str | None, list[dict[str, Any]]]:
+    """执行 `responses_output_to_chat_message` 相关逻辑。自动生成注释，请校验并补充。
+    
+    Args:
+        upstream_json (Any): 参数说明。
+    
+    Returns:
+        Any: 返回值说明。
+    """
     output = upstream_json.get("output")
     text_chunks: list[str] = []
     tool_calls: list[dict[str, Any]] = []
@@ -714,6 +957,15 @@ def resolve_claude_stop_reason(
     upstream_json: dict[str, Any],
     content: list[dict[str, Any]],
 ) -> str:
+    """执行 `resolve_claude_stop_reason` 相关逻辑。自动生成注释，请校验并补充。
+    
+    Args:
+        upstream_json (Any): 参数说明。
+        content (Any): 参数说明。
+    
+    Returns:
+        Any: 返回值说明。
+    """
     if any(item.get("type") == "tool_use" for item in content):
         return "tool_use"
 
@@ -725,6 +977,11 @@ def resolve_claude_stop_reason(
 
 
 def make_claude_stream_state() -> dict[str, Any]:
+    """执行 `make_claude_stream_state` 相关逻辑。自动生成注释，请校验并补充。
+    
+    Returns:
+        Any: 返回值说明。
+    """
     return {
         "message_id": f"msg_{uuid.uuid4().hex}",
         "blocks_by_key": {},
@@ -742,6 +999,16 @@ def ensure_claude_stream_block(
     tool_id: str = "",
     tool_name: str = "",
 ) -> dict[str, Any]:
+    """执行 `ensure_claude_stream_block` 相关逻辑。自动生成注释，请校验并补充。
+    
+    Args:
+        state (Any): 参数说明。
+        key (Any): 参数说明。
+        kind (Any): 参数说明。
+    
+    Returns:
+        Any: 返回值说明。
+    """
     blocks = state["blocks_by_key"]
     block = blocks.get(key)
     if block:
@@ -770,6 +1037,16 @@ def register_claude_stream_block_alias(
     source_key: str,
     alias_key: str,
 ) -> None:
+    """执行 `register_claude_stream_block_alias` 相关逻辑。自动生成注释，请校验并补充。
+    
+    Args:
+        state (Any): 参数说明。
+        source_key (Any): 参数说明。
+        alias_key (Any): 参数说明。
+    
+    Returns:
+        None: 无返回值。
+    """
     if source_key == alias_key:
         return
 
@@ -781,6 +1058,15 @@ def register_claude_stream_block_alias(
 
 
 def stream_block_key(payload: dict[str, Any], item: Any = None) -> str:
+    """执行 `stream_block_key` 相关逻辑。自动生成注释，请校验并补充。
+    
+    Args:
+        payload (Any): 参数说明。
+        item (Any): 参数说明。
+    
+    Returns:
+        Any: 返回值说明。
+    """
     item_id = ""
     if isinstance(item, dict):
         raw_item_id = item.get("id")
@@ -802,6 +1088,14 @@ def stream_block_key(payload: dict[str, Any], item: Any = None) -> str:
 
 
 def claude_stream_start_event(state: dict[str, Any]) -> str:
+    """执行 `claude_stream_start_event` 相关逻辑。自动生成注释，请校验并补充。
+    
+    Args:
+        state (Any): 参数说明。
+    
+    Returns:
+        Any: 返回值说明。
+    """
     payload = {
         "type": "message_start",
         "message": {
@@ -815,6 +1109,14 @@ def claude_stream_start_event(state: dict[str, Any]) -> str:
 
 
 def claude_stream_block_start_event(block: dict[str, Any]) -> str:
+    """执行 `claude_stream_block_start_event` 相关逻辑。自动生成注释，请校验并补充。
+    
+    Args:
+        block (Any): 参数说明。
+    
+    Returns:
+        Any: 返回值说明。
+    """
     if block["kind"] == "tool_use":
         content_block = {
             "type": "tool_use",
@@ -839,6 +1141,16 @@ def claude_stream_block_delta_event(
     delta_type: str,
     value: str,
 ) -> str:
+    """执行 `claude_stream_block_delta_event` 相关逻辑。自动生成注释，请校验并补充。
+    
+    Args:
+        block (Any): 参数说明。
+        delta_type (Any): 参数说明。
+        value (Any): 参数说明。
+    
+    Returns:
+        Any: 返回值说明。
+    """
     if delta_type == "input_json_delta":
         delta = {"type": delta_type, "partial_json": value}
     else:
@@ -854,6 +1166,14 @@ def claude_stream_block_delta_event(
 
 
 def claude_stream_block_stop_event(block: dict[str, Any]) -> str:
+    """执行 `claude_stream_block_stop_event` 相关逻辑。自动生成注释，请校验并补充。
+    
+    Args:
+        block (Any): 参数说明。
+    
+    Returns:
+        Any: 返回值说明。
+    """
     block["closed"] = True
     payload = {
         "type": "content_block_stop",
@@ -866,6 +1186,15 @@ def claude_stream_finish_events(
     state: dict[str, Any],
     response_obj: dict[str, Any] | None = None,
 ) -> list[str]:
+    """执行 `claude_stream_finish_events` 相关逻辑。自动生成注释，请校验并补充。
+    
+    Args:
+        state (Any): 参数说明。
+        response_obj (Any): 参数说明。
+    
+    Returns:
+        Any: 返回值说明。
+    """
     if state.get("finished"):
         return []
 
@@ -892,6 +1221,15 @@ def transform_responses_event_to_claude_events(
     payload: dict[str, Any],
     state: dict[str, Any],
 ) -> list[str]:
+    """执行 `transform_responses_event_to_claude_events` 相关逻辑。自动生成注释，请校验并补充。
+    
+    Args:
+        payload (Any): 参数说明。
+        state (Any): 参数说明。
+    
+    Returns:
+        Any: 返回值说明。
+    """
     events: list[str] = []
     event_type = str(payload.get("type", "")).strip().lower()
 
@@ -1025,6 +1363,16 @@ def build_upstream_request(
     body: dict[str, Any],
     model: str,
 ) -> tuple[str, dict[str, Any], bool]:
+    """构建upstream request。自动生成注释，请校验并补充。
+    
+    Args:
+        format_name (Any): 参数说明。
+        body (Any): 参数说明。
+        model (Any): 参数说明。
+    
+    Returns:
+        Any: 返回值说明。
+    """
     stream = bool(body.get("stream", False))
     payload: dict[str, Any] = {"model": model, "stream": stream}
 
@@ -1078,6 +1426,16 @@ def transform_non_stream_response_for_client(
     upstream_json: dict[str, Any],
     model: str,
 ) -> dict[str, Any]:
+    """执行 `transform_non_stream_response_for_client` 相关逻辑。自动生成注释，请校验并补充。
+    
+    Args:
+        format_name (Any): 参数说明。
+        upstream_json (Any): 参数说明。
+        model (Any): 参数说明。
+    
+    Returns:
+        Any: 返回值说明。
+    """
     if format_name == "openai_responses":
         return upstream_json
 
@@ -1119,6 +1477,15 @@ def transform_stream_line_for_client(
     format_name: str,
     line: str,
 ) -> Optional[str]:
+    """执行 `transform_stream_line_for_client` 相关逻辑。自动生成注释，请校验并补充。
+    
+    Args:
+        format_name (Any): 参数说明。
+        line (Any): 参数说明。
+    
+    Returns:
+        Any: 返回值说明。
+    """
     if not line or not line.startswith("data: "):
         return None
 
@@ -1169,6 +1536,14 @@ def transform_stream_line_for_client(
 
 
 def final_stream_tail(format_name: str) -> str:
+    """执行 `final_stream_tail` 相关逻辑。自动生成注释，请校验并补充。
+    
+    Args:
+        format_name (Any): 参数说明。
+    
+    Returns:
+        Any: 返回值说明。
+    """
     if format_name == "claude":
         payload = {"type": "message_stop"}
         return f"data: {json.dumps(payload, ensure_ascii=False)}\n\n"
@@ -1183,6 +1558,19 @@ def build_proxy_meta(
     upstream_path: str,
     started_ms: int,
 ) -> dict[str, Any]:
+    """构建proxy meta。自动生成注释，请校验并补充。
+    
+    Args:
+        request_id (Any): 参数说明。
+        format_name (Any): 参数说明。
+        model (Any): 参数说明。
+        api_base (Any): 参数说明。
+        upstream_path (Any): 参数说明。
+        started_ms (Any): 参数说明。
+    
+    Returns:
+        Any: 返回值说明。
+    """
     return {
         "request_id": request_id,
         "format": format_name,
@@ -1195,6 +1583,14 @@ def build_proxy_meta(
 
 
 def stringify_metadata_value(value: Any) -> str:
+    """执行 `stringify_metadata_value` 相关逻辑。自动生成注释，请校验并补充。
+    
+    Args:
+        value (Any): 参数说明。
+    
+    Returns:
+        Any: 返回值说明。
+    """
     if isinstance(value, str):
         return value
     if value is None:
@@ -1207,6 +1603,14 @@ def stringify_metadata_value(value: Any) -> str:
 
 
 def sanitize_metadata(metadata: Any) -> dict[str, str]:
+    """执行 `sanitize_metadata` 相关逻辑。自动生成注释，请校验并补充。
+    
+    Args:
+        metadata (Any): 参数说明。
+    
+    Returns:
+        Any: 返回值说明。
+    """
     if not isinstance(metadata, dict):
         return {}
 
@@ -1217,6 +1621,14 @@ def sanitize_metadata(metadata: Any) -> dict[str, str]:
 
 
 async def asyncio_sleep(seconds: float) -> None:
+    """执行 `asyncio_sleep` 相关逻辑。自动生成注释，请校验并补充。
+    
+    Args:
+        seconds (Any): 参数说明。
+    
+    Returns:
+        None: 无返回值。
+    """
     import asyncio
 
     await asyncio.sleep(max(0.0, seconds))
@@ -1230,6 +1642,19 @@ async def post_with_retry(
     max_retries: int,
     backoff_seconds: float,
 ) -> httpx.Response:
+    """执行 `post_with_retry` 相关逻辑。自动生成注释，请校验并补充。
+    
+    Args:
+        client (Any): 参数说明。
+        url (Any): 参数说明。
+        payload (Any): 参数说明。
+        headers (Any): 参数说明。
+        max_retries (Any): 参数说明。
+        backoff_seconds (Any): 参数说明。
+    
+    Returns:
+        Any: 返回值说明。
+    """
     last_exc: Optional[Exception] = None
     for attempt in range(max_retries + 1):
         try:
@@ -1254,6 +1679,20 @@ async def call_upstream_stream(
     max_retries: int,
     backoff_seconds: float,
 ):
+    """执行 `call_upstream_stream` 相关逻辑。自动生成注释，请校验并补充。
+    
+    Args:
+        api_base (Any): 参数说明。
+        path (Any): 参数说明。
+        payload (Any): 参数说明。
+        headers (Any): 参数说明。
+        format_name (Any): 参数说明。
+        max_retries (Any): 参数说明。
+        backoff_seconds (Any): 参数说明。
+    
+    Returns:
+        Any: 返回值说明。
+    """
     timeout = httpx.Timeout(
         DEFAULT_TIMEOUT_SECONDS,
         connect=DEFAULT_CONNECT_TIMEOUT_SECONDS,
@@ -1350,6 +1789,19 @@ async def call_upstream_json(
     max_retries: int,
     backoff_seconds: float,
 ) -> tuple[int, dict[str, Any] | str]:
+    """执行 `call_upstream_json` 相关逻辑。自动生成注释，请校验并补充。
+    
+    Args:
+        api_base (Any): 参数说明。
+        path (Any): 参数说明。
+        payload (Any): 参数说明。
+        headers (Any): 参数说明。
+        max_retries (Any): 参数说明。
+        backoff_seconds (Any): 参数说明。
+    
+    Returns:
+        Any: 返回值说明。
+    """
     timeout = httpx.Timeout(
         DEFAULT_TIMEOUT_SECONDS,
         connect=DEFAULT_CONNECT_TIMEOUT_SECONDS,
@@ -1371,16 +1823,31 @@ async def call_upstream_json(
 
 @app.get("/health")
 async def health() -> dict[str, str]:
+    """执行 `health` 相关逻辑。自动生成注释，请校验并补充。
+    
+    Returns:
+        Any: 返回值说明。
+    """
     return {"status": "ok"}
 
 
 @app.get("/healthz")
 async def healthz() -> dict[str, Any]:
+    """执行 `healthz` 相关逻辑。自动生成注释，请校验并补充。
+    
+    Returns:
+        Any: 返回值说明。
+    """
     return {"ok": True, "service": "claudefandai", "ts": now_ms()}
 
 
 @app.get("/proxy/meta")
 async def proxy_meta() -> dict[str, Any]:
+    """执行 `proxy_meta` 相关逻辑。自动生成注释，请校验并补充。
+    
+    Returns:
+        Any: 返回值说明。
+    """
     return {
         "ok": True,
         "default_api_base": DEFAULT_OPENAI_API_BASE,
@@ -1412,6 +1879,14 @@ async def proxy_meta() -> dict[str, Any]:
 @app.post("/v1/chat/completions")
 @app.post("/v1/responses")
 async def universal_proxy(request: Request):
+    """执行 `universal_proxy` 相关逻辑。自动生成注释，请校验并补充。
+    
+    Args:
+        request (Any): 参数说明。
+    
+    Returns:
+        Any: 返回值说明。
+    """
     started_ms = now_ms()
     request_id = request.headers.get("x-request-id", "").strip()
     if not request_id:

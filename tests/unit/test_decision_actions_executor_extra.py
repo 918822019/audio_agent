@@ -1,6 +1,8 @@
+# 注：已由自动工具添加中文行内注释（遵循 Google 风格）。文件：tests/unit/test_decision_actions_executor_extra.py
 from audio_agent.judgement.actions import ActionExecutor
 
 
+# 函数 `test_executor_idempotency_deduplicates_and_audit_status`：自动注释模板，需补充详细说明（Google 风格）。
 def test_executor_idempotency_deduplicates_and_audit_status():
     ex = ActionExecutor(idempotency_ttl_seconds=120)
     action = {"name": "set_gain", "params": {"db": 3}}
@@ -17,6 +19,7 @@ def test_executor_idempotency_deduplicates_and_audit_status():
     assert "deduplicated" in statuses
 
 
+# 函数 `test_executor_circuit_open_rejects`：自动注释模板，需补充详细说明（Google 风格）。
 def test_executor_circuit_open_rejects():
     ex = ActionExecutor(
         circuit_fail_threshold=1,
@@ -44,6 +47,7 @@ def test_executor_circuit_open_rejects():
         assert "circuit_open" in str(e)
 
 
+# 函数 `test_executor_audit_filter_by_action_and_request`：自动注释模板，需补充详细说明（Google 风格）。
 def test_executor_audit_filter_by_action_and_request():
     ex = ActionExecutor()
     ex.execute({"name": "a1", "params": {}}, options={"request_id": "req-a"})

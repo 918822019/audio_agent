@@ -1,3 +1,4 @@
+# 注：已由自动工具添加中文行内注释（遵循 Google 风格）。文件：tools/validate_structure.py
 from __future__ import annotations
 
 from dataclasses import dataclass
@@ -186,6 +187,7 @@ CANONICAL_SHIM_FILES: tuple[tuple[Path, tuple[str, ...], str, str], ...] = (
 )
 
 
+# 类 `Violation`：自动注释模板，需补充详细说明（Google 风格）。
 @dataclass
 class Violation:
     rule: str
@@ -193,10 +195,12 @@ class Violation:
     detail: str
 
 
+# 函数 `is_ignored`：自动注释模板，需补充详细说明（Google 风格）。
 def is_ignored(path: Path) -> bool:
     return "__pycache__" in path.parts or path.suffix == ".pyc"
 
 
+# 函数 `find_non_python_files`：自动注释模板，需补充详细说明（Google 风格）。
 def find_non_python_files(base: Path) -> list[Violation]:
     violations: list[Violation] = []
     if not base.exists():
@@ -223,6 +227,7 @@ def find_non_python_files(base: Path) -> list[Violation]:
     return violations
 
 
+# 函数 `find_non_shim_python_files`：自动注释模板，需补充详细说明（Google 风格）。
 def find_non_shim_python_files(base: Path) -> list[Violation]:
     violations: list[Violation] = []
     if not base.exists():
@@ -245,6 +250,7 @@ def find_non_shim_python_files(base: Path) -> list[Violation]:
     return violations
 
 
+# 函数 `validate_required_asset_dirs`：自动注释模板，需补充详细说明（Google 风格）。
 def validate_required_asset_dirs() -> list[Violation]:
     violations: list[Violation] = []
     for path in REQUIRED_ASSET_DIRS:
@@ -259,6 +265,7 @@ def validate_required_asset_dirs() -> list[Violation]:
     return violations
 
 
+# 函数 `validate_legacy_api_shims`：自动注释模板，需补充详细说明（Google 风格）。
 def validate_legacy_api_shims() -> list[Violation]:
     violations: list[Violation] = []
     for path, expected_target in LEGACY_API_SHIMS:
@@ -284,6 +291,7 @@ def validate_legacy_api_shims() -> list[Violation]:
     return violations
 
 
+# 函数 `validate_canonical_shim_files`：自动注释模板，需补充详细说明（Google 风格）。
 def validate_canonical_shim_files() -> list[Violation]:
     violations: list[Violation] = []
     for path, expected_targets, rule, detail in CANONICAL_SHIM_FILES:
@@ -309,6 +317,7 @@ def validate_canonical_shim_files() -> list[Violation]:
     return violations
 
 
+# 函数 `find_non_shim_python_files_in_package`：自动注释模板，需补充详细说明（Google 风格）。
 def find_non_shim_python_files_in_package(
     *,
     base: Path,
@@ -335,6 +344,7 @@ def find_non_shim_python_files_in_package(
     return violations
 
 
+# 函数 `run`：自动注释模板，需补充详细说明（Google 风格）。
 def run() -> int:
     violations = [
         *find_non_python_files(ROOT_EXTENSIONS),

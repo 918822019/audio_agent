@@ -1,3 +1,4 @@
+# 注：已由自动工具添加中文行内注释（遵循 Google 风格）。文件：tests/unit/test_backends_set_default.py
 import os
 import sys
 import types
@@ -5,6 +6,7 @@ import types
 import pytest
 
 
+# 函数 `test_coreaudio_set_default_unit`：自动注释模板，需补充详细说明（Google 风格）。
 def test_coreaudio_set_default_unit(monkeypatch):
     """用于 CoreAudioBackend.set_default_input/output 的单元测试。
 
@@ -38,6 +40,7 @@ def test_coreaudio_set_default_unit(monkeypatch):
     assert called.get("args") == ("fake-uid", "output")
 
 
+# 函数 `test_windows_set_default_unit`：自动注释模板，需补充详细说明（Google 风格）。
 def test_windows_set_default_unit(monkeypatch):
     """用于 WindowsBackend.set_default_input/output 的单元测试。"""
     try:
@@ -74,6 +77,7 @@ def test_windows_set_default_unit(monkeypatch):
     sys.platform != "darwin" or os.environ.get("RUN_PLATFORM_INTEGRATION") != "1",
     reason="macOS integration test",
 )
+# 函数 `test_coreaudio_integration_real_change`：自动注释模板，需补充详细说明（Google 风格）。
 def test_coreaudio_integration_real_change():
     """可选集成测试：会实际尝试设置系统默认设备。
 
@@ -93,6 +97,7 @@ def test_coreaudio_integration_real_change():
     sys.platform != "win32" or os.environ.get("RUN_PLATFORM_INTEGRATION") != "1",
     reason="Windows integration test",
 )
+# 函数 `test_windows_integration_real_change`：自动注释模板，需补充详细说明（Google 风格）。
 def test_windows_integration_real_change():
     from audio_agent.hardware.backends.windows_backend import WindowsBackend
 

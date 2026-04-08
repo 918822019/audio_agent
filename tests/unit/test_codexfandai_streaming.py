@@ -1,3 +1,4 @@
+# 注：已由自动工具添加中文行内注释（遵循 Google 风格）。文件：tests/unit/test_codexfandai_streaming.py
 import json
 
 import pytest
@@ -6,6 +7,7 @@ from fastapi.testclient import TestClient
 codexfandai = pytest.importorskip("audio_agent.extensions.llm_models.codexfandai")
 
 
+# 类 `FakeResponse`：自动注释模板，需补充详细说明（Google 风格）。
 class FakeResponse:
     def __init__(self, *, status_code=200, lines=(), body=b""):
         self.status_code = status_code
@@ -29,6 +31,7 @@ class FakeResponse:
         self.closed = True
 
 
+# 类 `FakeAsyncClient`：自动注释模板，需补充详细说明（Google 风格）。
 class FakeAsyncClient:
     response_factory = None
     sent_requests: list[tuple[dict, bool]] = []
@@ -67,6 +70,7 @@ class FakeAsyncClient:
         return False
 
 
+# 函数 `client`：自动注释模板，需补充详细说明（Google 风格）。
 @pytest.fixture
 def client(monkeypatch):
     FakeAsyncClient.sent_requests = []
@@ -76,6 +80,7 @@ def client(monkeypatch):
         yield test_client
 
 
+# 函数 `_extract_json_sse_events`：自动注释模板，需补充详细说明（Google 风格）。
 def _extract_json_sse_events(body: str) -> list[dict]:
     events = []
     for block in body.split("\n\n"):
@@ -90,6 +95,7 @@ def _extract_json_sse_events(body: str) -> list[dict]:
     return events
 
 
+# 函数 `test_stream_passthrough_keeps_single_completed_and_done`：自动注释模板，需补充详细说明（Google 风格）。
 def test_stream_passthrough_keeps_single_completed_and_done(client):
     def response_factory(request, stream):
         assert stream is True
@@ -127,6 +133,7 @@ def test_stream_passthrough_keeps_single_completed_and_done(client):
     assert body.count("data: [DONE]") == 1
 
 
+# 函数 `test_stream_synthesizes_completed_when_upstream_omits_it`：自动注释模板，需补充详细说明（Google 风格）。
 def test_stream_synthesizes_completed_when_upstream_omits_it(client):
     def response_factory(request, stream):
         assert stream is True
@@ -160,6 +167,7 @@ def test_stream_synthesizes_completed_when_upstream_omits_it(client):
     assert body.count("data: [DONE]") == 1
 
 
+# 函数 `test_stream_synthesizes_response_id_when_upstream_never_sent_one`：自动注释模板，需补充详细说明（Google 风格）。
 def test_stream_synthesizes_response_id_when_upstream_never_sent_one(client):
     def response_factory(request, stream):
         assert stream is True
@@ -190,6 +198,7 @@ def test_stream_synthesizes_response_id_when_upstream_never_sent_one(client):
     assert body.count("data: [DONE]") == 1
 
 
+# 函数 `test_stream_upstream_http_error_returns_json_status`：自动注释模板，需补充详细说明（Google 风格）。
 def test_stream_upstream_http_error_returns_json_status(client):
     def response_factory(request, stream):
         assert stream is True
@@ -209,6 +218,7 @@ def test_stream_upstream_http_error_returns_json_status(client):
     assert response.json() == {"error": "bad gateway"}
 
 
+# 函数 `test_stream_truncated_without_done_synthesizes_completed`：自动注释模板，需补充详细说明（Google 风格）。
 def test_stream_truncated_without_done_synthesizes_completed(client):
     def response_factory(request, stream):
         assert stream is True
@@ -241,6 +251,7 @@ def test_stream_truncated_without_done_synthesizes_completed(client):
     assert body.count("data: [DONE]") == 1
 
 
+# 函数 `test_stream_request_timeout_is_not_forwarded_upstream`：自动注释模板，需补充详细说明（Google 风格）。
 def test_stream_request_timeout_is_not_forwarded_upstream(client):
     def response_factory(request, stream):
         assert stream is True
@@ -267,6 +278,7 @@ def test_stream_request_timeout_is_not_forwarded_upstream(client):
     assert "data: [DONE]" in body
 
 
+# 函数 `test_stream_delta_only_truncated_synthesizes_created_then_completed`：自动注释模板，需补充详细说明（Google 风格）。
 def test_stream_delta_only_truncated_synthesizes_created_then_completed(client):
     def response_factory(request, stream):
         assert stream is True
@@ -297,6 +309,7 @@ def test_stream_delta_only_truncated_synthesizes_created_then_completed(client):
     assert body.count("data: [DONE]") == 1
 
 
+# 函数 `test_stream_empty_truncated_falls_back_to_non_stream_response`：自动注释模板，需补充详细说明（Google 风格）。
 def test_stream_empty_truncated_falls_back_to_non_stream_response(client):
     def response_factory(request, stream):
         if stream:

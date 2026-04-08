@@ -1,3 +1,4 @@
+# 注：已由自动工具添加中文行内注释（遵循 Google 风格）。文件：tests/integration/test_mic_auto_tune_api.py
 from typing import Any
 
 from fastapi.testclient import TestClient
@@ -9,6 +10,7 @@ from audio_agent.api import server as server_mod
 client = TestClient(server_mod.app)
 
 
+# 函数 `_fake_mic_result`：自动注释模板，需补充详细说明（Google 风格）。
 def _fake_mic_result(avg_rms: float, avg_peak: float) -> dict[str, Any]:
     return {
         "ok": True,
@@ -30,6 +32,7 @@ def _fake_mic_result(avg_rms: float, avg_peak: float) -> dict[str, Any]:
     }
 
 
+# 函数 `test_mic_auto_tune_adjusts_profile`：自动注释模板，需补充详细说明（Google 风格）。
 def test_mic_auto_tune_adjusts_profile(monkeypatch: MonkeyPatch):
     responses: list[dict[str, Any]] = [
         _fake_mic_result(avg_rms=-68.0, avg_peak=-38.0),
@@ -72,6 +75,7 @@ def test_mic_auto_tune_adjusts_profile(monkeypatch: MonkeyPatch):
     assert isinstance(actions, list)
 
 
+# 函数 `test_mic_auto_tune_by_prompt_returns_prompt_parse`：自动注释模板，需补充详细说明（Google 风格）。
 def test_mic_auto_tune_by_prompt_returns_prompt_parse(
     monkeypatch: MonkeyPatch,
 ):
@@ -103,6 +107,7 @@ def test_mic_auto_tune_by_prompt_returns_prompt_parse(
     assert data["style"]["id"] == "radio_host"
 
 
+# 函数 `test_mic_auto_tune_from_wav`：自动注释模板，需补充详细说明（Google 风格）。
 def test_mic_auto_tune_from_wav(monkeypatch: MonkeyPatch):
     def fake_run_wav_once(_payload: dict[str, Any]) -> dict[str, Any]:
         return _fake_mic_result(avg_rms=-57.0, avg_peak=-33.0)
@@ -130,6 +135,7 @@ def test_mic_auto_tune_from_wav(monkeypatch: MonkeyPatch):
     assert data["style"]["id"] == "clear_bright"
 
 
+# 函数 `test_mic_auto_tune_from_wav_by_prompt`：自动注释模板，需补充详细说明（Google 风格）。
 def test_mic_auto_tune_from_wav_by_prompt(monkeypatch: MonkeyPatch):
     def fake_run_wav_once(_payload: dict[str, Any]) -> dict[str, Any]:
         return _fake_mic_result(avg_rms=-56.0, avg_peak=-32.0)

@@ -1,3 +1,4 @@
+# 注：已由自动工具添加中文行内注释（遵循 Google 风格）。文件：tests/smoke/test_ab_judge_full_api_smoke.py
 from fastapi.testclient import TestClient
 
 from audio_agent.api import server as server_mod
@@ -7,6 +8,7 @@ from tests.conftest import make_test_wav_bytes
 client = TestClient(server_mod.app)
 
 
+# 函数 `test_ab_judge_full_api_smoke`：自动注释模板，需补充详细说明（Google 风格）。
 def test_ab_judge_full_api_smoke(monkeypatch):
     # 避免依赖外部真实 LLM，mock 出稳定返回，专注验证接口链路完整性
     monkeypatch.setattr(

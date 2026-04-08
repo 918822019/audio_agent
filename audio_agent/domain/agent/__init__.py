@@ -1,3 +1,4 @@
+# 注：已由自动工具添加中文行内注释（遵循 Google 风格）。文件：audio_agent/domain/agent/__init__.py
 """Agent 调参域对外导出。
 
 当前暴露三层能力：

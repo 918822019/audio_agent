@@ -1,3 +1,4 @@
+# 注：已由自动工具添加中文行内注释（遵循 Google 风格）。文件：audio_agent/domain/agent/utils.py
 """Agent 调参通用工具函数。"""
 
 from __future__ import annotations
@@ -8,6 +9,15 @@ from typing import Any, Callable
 
 
 def to_float(value: Any, default: float = 0.0) -> float:
+    """执行 `to_float` 相关逻辑。自动生成注释，请校验并补充。
+    
+    Args:
+        value (Any): 参数说明。
+        default (Any): 参数说明。
+    
+    Returns:
+        Any: 返回值说明。
+    """
     try:
         if value is None:
             raise TypeError("value is None")
@@ -23,6 +33,18 @@ def call_numeric_step_compat(
     target_center: float,
     history: list[dict[str, Any]] | None = None,
 ) -> dict[str, float]:
+    """执行 `call_numeric_step_compat` 相关逻辑。自动生成注释，请校验并补充。
+    
+    Args:
+        numeric_step_fn (Any): 参数说明。
+        profile (Any): 参数说明。
+        features (Any): 参数说明。
+        target_center (Any): 参数说明。
+        history (Any): 参数说明。
+    
+    Returns:
+        Any: 返回值说明。
+    """
     call_variants = (
         lambda: numeric_step_fn(
             profile=profile,
@@ -65,6 +87,7 @@ def call_numeric_step_compat(
     return dict(profile)
 
 
+# 函数 `compute_combined_score`：自动注释模板，需补充详细说明（Google 风格）。
 def compute_combined_score(
     features: dict[str, Any], evaluation: dict[str, Any], target_center: float
 ) -> float:
@@ -90,6 +113,15 @@ def compute_combined_score(
 
 
 def compute_step_elapsed_ms(step_started_at: float, step_min_ms: int) -> float:
+    """计算step elapsed ms。自动生成注释，请校验并补充。
+    
+    Args:
+        step_started_at (Any): 参数说明。
+        step_min_ms (Any): 参数说明。
+    
+    Returns:
+        Any: 返回值说明。
+    """
     elapsed_ms = (time.perf_counter() - step_started_at) * 1000.0
     wait_ms = max(0.0, float(step_min_ms) - elapsed_ms)
     if wait_ms > 0:
@@ -99,6 +131,14 @@ def compute_step_elapsed_ms(step_started_at: float, step_min_ms: int) -> float:
 
 
 def ensure_thought(thought: Any, *, llm_used: bool, llm_tool_name: str) -> str:
+    """执行 `ensure_thought` 相关逻辑。自动生成注释，请校验并补充。
+    
+    Args:
+        thought (Any): 参数说明。
+    
+    Returns:
+        Any: 返回值说明。
+    """
     text = str(thought or "").strip()
     if text:
         return text
@@ -120,6 +160,15 @@ def profile_changed_significantly(
     *,
     tolerance: float = 1e-4,
 ) -> bool:
+    """执行 `profile_changed_significantly` 相关逻辑。自动生成注释，请校验并补充。
+    
+    Args:
+        before_profile (Any): 参数说明。
+        after_profile (Any): 参数说明。
+    
+    Returns:
+        Any: 返回值说明。
+    """
     if not isinstance(after_profile, dict):
         return False
 
@@ -136,6 +185,15 @@ def profile_changed_significantly(
 
 
 def relative_improve(previous_score: float, current_score: float) -> float:
+    """执行 `relative_improve` 相关逻辑。自动生成注释，请校验并补充。
+    
+    Args:
+        previous_score (Any): 参数说明。
+        current_score (Any): 参数说明。
+    
+    Returns:
+        Any: 返回值说明。
+    """
     if not math.isfinite(previous_score):
         return 1.0 if math.isfinite(current_score) else 0.0
 

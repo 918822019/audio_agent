@@ -1,3 +1,4 @@
+# 注：已由自动工具添加中文行内注释（遵循 Google 风格）。文件：tests/unit/test_tuning_service_compat.py
 import importlib
 
 import pytest
@@ -8,6 +9,7 @@ from audio_agent.api.services import tuning_service as legacy_tuning_service
 from audio_agent.api.services.tuning import service as tuning_service_impl
 
 
+# 函数 `test_top_level_tuning_service_exports_canonical_impl`：自动注释模板，需补充详细说明（Google 风格）。
 @pytest.mark.compat
 def test_top_level_tuning_service_exports_canonical_impl():
     assert (
@@ -21,6 +23,7 @@ def test_top_level_tuning_service_exports_canonical_impl():
     )
 
 
+# 函数 `test_tuning_agent_api_alias_resolves_to_tuning_package`：自动注释模板，需补充详细说明（Google 风格）。
 @pytest.mark.compat
 def test_tuning_agent_api_alias_resolves_to_tuning_package():
     assert importlib.import_module(
@@ -28,6 +31,7 @@ def test_tuning_agent_api_alias_resolves_to_tuning_package():
     ) is importlib.import_module("audio_agent.api.services.tuning")
 
 
+# 函数 `test_top_level_tuning_port_alias_resolves_to_services_package`：自动注释模板，需补充详细说明（Google 风格）。
 @pytest.mark.compat
 def test_top_level_tuning_port_alias_resolves_to_services_package():
     assert (
@@ -35,6 +39,7 @@ def test_top_level_tuning_port_alias_resolves_to_services_package():
     )
 
 
+# 函数 `test_tuning_port_defaults_to_canonical_service_module`：自动注释模板，需补充详细说明（Google 风格）。
 @pytest.mark.compat
 def test_tuning_port_defaults_to_canonical_service_module():
     tuning_port.reset_tuning_service()
@@ -42,6 +47,7 @@ def test_tuning_port_defaults_to_canonical_service_module():
     assert tuning_port.get_tuning_service() is tuning_service_impl
 
 
+# 函数 `test_tuning_port_set_and_reset_service`：自动注释模板，需补充详细说明（Google 风格）。
 @pytest.mark.compat
 def test_tuning_port_set_and_reset_service():
     class StubService:
@@ -60,6 +66,7 @@ def test_tuning_port_set_and_reset_service():
     assert tuning_port.get_tuning_service() is tuning_service_impl
 
 
+# 函数 `test_module_tuning_service_adapter_forwards_calls`：自动注释模板，需补充详细说明（Google 风格）。
 @pytest.mark.compat
 def test_module_tuning_service_adapter_forwards_calls():
     class StubModule:

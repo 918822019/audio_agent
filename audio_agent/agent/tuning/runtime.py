@@ -1,3 +1,4 @@
+# 注：已由自动工具添加中文行内注释（遵循 Google 风格）。文件：audio_agent/agent/tuning/runtime.py
 from __future__ import annotations
 
 import os
@@ -32,6 +33,14 @@ JsonDict = dict[str, Any]
 
 
 def read_upload_bytes(upload_file: Any) -> bytes:
+    """执行 `read_upload_bytes` 相关逻辑。自动生成注释，请校验并补充。
+    
+    Args:
+        upload_file (Any): 参数说明。
+    
+    Returns:
+        Any: 返回值说明。
+    """
     if isinstance(upload_file, (bytes, bytearray)):
         return bytes(upload_file)
 
@@ -59,6 +68,11 @@ def resolve_style_and_target(
     llm_parse_prompt_fn: Callable[..., JsonDict],
     style_target_center_db: Mapping[str, float],
 ) -> tuple[JsonDict, str, float]:
+    """执行 `resolve_style_and_target` 相关逻辑。自动生成注释，请校验并补充。
+    
+    Returns:
+        Any: 返回值说明。
+    """
     parsed_prompt = llm_parse_prompt_fn(
         prompt_text,
         api_key_override=(llm_api_key or None),
@@ -86,6 +100,11 @@ def run_orchestrator(
     filename: str,
     initial_profile: dict[str, float] | None = None,
 ) -> JsonDict:
+    """运行orchestrator。自动生成注释，请校验并补充。
+    
+    Returns:
+        Any: 返回值说明。
+    """
     request = AgentRunRequest(
         audio_data=audio,
         samplerate=sr,
@@ -138,6 +157,15 @@ def run_orchestrator(
 def validate_audio_with_phase1_constraints(
     audio: np.ndarray, sample_rate: int = 44100
 ) -> tuple[bool, dict]:
+    """执行 `validate_audio_with_phase1_constraints` 相关逻辑。自动生成注释，请校验并补充。
+    
+    Args:
+        audio (Any): 参数说明。
+        sample_rate (Any): 参数说明。
+    
+    Returns:
+        Any: 返回值说明。
+    """
     validator = AudioConstraintValidator()
     result = validator.validate_all_constraints(
         audio_input=audio,
@@ -147,15 +175,34 @@ def validate_audio_with_phase1_constraints(
     return result["passed"], result
 
 
-def generate_phase1_tool_schemas() -> list[dict]:
     return ToolCallingSchemaGenerator.get_all_schemas()
+    """执行 `generate_phase1_tool_schemas` 相关逻辑。自动生成注释，请校验并补充。
+    
+    Returns:
+        Any: 返回值说明。
+    """
 
 
-def get_phase1_system_prompt() -> str:
     return ToolCallingSchemaGenerator.get_system_prompt()
+    """获取phase1 system prompt。自动生成注释，请校验并补充。
+    
+    Returns:
+        Any: 返回值说明。
+    """
 
 
 def env_int(name: str, default: int, min_value: int, max_value: int) -> int:
+    """执行 `env_int` 相关逻辑。自动生成注释，请校验并补充。
+    
+    Args:
+        name (Any): 参数说明。
+        default (Any): 参数说明。
+        min_value (Any): 参数说明。
+        max_value (Any): 参数说明。
+    
+    Returns:
+        Any: 返回值说明。
+    """
     try:
         value = int(os.environ.get(name, str(default)).strip())
     except Exception:

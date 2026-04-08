@@ -1,3 +1,4 @@
+# 注：已由自动工具添加中文行内注释（遵循 Google 风格）。文件：audio_agent/api/services/tuning/responses/builder.py
 from __future__ import annotations
 
 import base64
@@ -7,6 +8,14 @@ from typing import Any
 def _normalize_auto_judge(
     auto_judge: dict[str, Any] | None, *, prompt_text: str
 ) -> dict[str, Any]:
+    """执行 `_normalize_auto_judge` 相关逻辑。自动生成注释，请校验并补充。
+    
+    Args:
+        auto_judge (Any): 参数说明。
+    
+    Returns:
+        Any: 返回值说明。
+    """
     if isinstance(auto_judge, dict):
         out = dict(auto_judge)
     else:
@@ -95,6 +104,11 @@ def build_agent_response(
     auto_judge: dict[str, Any] | None,
     output_wav_bytes: bytes,
 ) -> dict[str, Any]:
+    """构建agent response。自动生成注释，请校验并补充。
+    
+    Returns:
+        Any: 返回值说明。
+    """
     return {
         "ok": True,
         "request_id": request_id,
@@ -161,6 +175,11 @@ def build_direct_fallback_response(
     features: dict[str, Any],
     output_wav_bytes: bytes,
 ) -> dict[str, Any]:
+    """构建direct fallback response。自动生成注释，请校验并补充。
+    
+    Returns:
+        Any: 返回值说明。
+    """
     return {
         "ok": True,
         "request_id": request_id,
@@ -178,6 +197,7 @@ def build_direct_fallback_response(
     }
 
 
+# 函数 `postprocess_tune_service_output`：自动注释模板，需补充详细说明（Google 风格）。
 def postprocess_tune_service_output(
     *,
     out: dict[str, Any],

@@ -1,3 +1,4 @@
+# 注：已由自动工具添加中文行内注释（遵循 Google 风格）。文件：examples/realtime/run_mic_realtime.py
 """实时麦克风演示：从真实麦克风读取并打印 RMS dB 与频带能量。
 
 注意：默认使用项目内已有的 `SoundDeviceBackend`（更可靠）。
@@ -13,6 +14,7 @@ import time
 import numpy as np
 
 
+# 函数 `_ensure_project_root_on_path`：自动注释模板，需补充详细说明（Google 风格）。
 def _ensure_project_root_on_path() -> None:
     project_root = Path(__file__).resolve().parents[2]
     if str(project_root) not in sys.path:
@@ -22,6 +24,7 @@ def _ensure_project_root_on_path() -> None:
 _ensure_project_root_on_path()
 
 
+# 函数 `run_mic_realtime`：自动注释模板，需补充详细说明（Google 风格）。
 def run_mic_realtime(frames_per_block=4800):
     import sounddevice as sd  # type: ignore[import-untyped]
 

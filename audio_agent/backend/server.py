@@ -1,3 +1,4 @@
+# 注：已由自动工具添加中文行内注释（遵循 Google 风格）。文件：audio_agent/backend/server.py
 import sys
 from pathlib import Path
 
@@ -30,8 +31,24 @@ from audio_agent.logs import configure_logging
 from audio_agent.logs import get_logger
 
 
-def _not_implemented_service(name: str):
     def _fn(*args, **kwargs):
+    """执行 `_not_implemented_service` 相关逻辑。自动生成注释，请校验并补充。
+    
+    Args:
+        name (Any): 参数说明。
+    
+    Returns:
+        Any: 返回值说明。
+    """
+        """执行 `_fn` 相关逻辑。自动生成注释，请校验并补充。
+        
+        Args:
+            *args (Any): 参数说明。
+            **kwargs (Any): 参数说明。
+        
+        Returns:
+            Any: 返回值说明。
+        """
         return {
             "ok": False,
             "error": f"{name}_not_implemented",
@@ -103,6 +120,11 @@ if frontend_dir is not None:
 
 
 def _parse_cli_args():
+    """执行 `_parse_cli_args` 相关逻辑。自动生成注释，请校验并补充。
+    
+    Returns:
+        Any: 返回值说明。
+    """
     import argparse
 
     parser = argparse.ArgumentParser(
@@ -138,6 +160,11 @@ def _parse_cli_args():
 
 
 def main():
+    """执行 `main` 相关逻辑。自动生成注释，请校验并补充。
+    
+    Returns:
+        None: 无返回值。
+    """
     args = _parse_cli_args()
     load_dotenv()
     if args.debug:

@@ -1,3 +1,4 @@
+# 注：已由自动工具添加中文行内注释（遵循 Google 风格）。文件：audio_agent/api/services/tuning/tools/agent_tools.py
 from __future__ import annotations
 
 from typing import Any, Dict, List
@@ -56,6 +57,14 @@ _TOOL_PROFILE_KEYS: Dict[str, List[str]] = {
 
 
 def sanitize_tool_name(tool_name: Any) -> tuple[str, bool]:
+    """执行 `sanitize_tool_name` 相关逻辑。自动生成注释，请校验并补充。
+    
+    Args:
+        tool_name (Any): 参数说明。
+    
+    Returns:
+        Any: 返回值说明。
+    """
     name = str(tool_name or "").strip()
     if name in AGENT_TOOLS:
         return name, True
@@ -66,6 +75,15 @@ def sanitize_tool_args(
     tool_name: str,
     args: dict[str, Any],
 ) -> tuple[dict[str, Any], bool]:
+    """执行 `sanitize_tool_args` 相关逻辑。自动生成注释，请校验并补充。
+    
+    Args:
+        tool_name (Any): 参数说明。
+        args (Any): 参数说明。
+    
+    Returns:
+        Any: 返回值说明。
+    """
     allowed_keys = set(_TOOL_PROFILE_KEYS.get(tool_name, []))
     if tool_name == "finish":
         allowed_keys = {"reason"}
@@ -85,6 +103,16 @@ def execute_tool(
     args: dict[str, Any],
     profile: dict[str, float],
 ) -> dict[str, float]:
+    """执行 `execute_tool` 相关逻辑。自动生成注释，请校验并补充。
+    
+    Args:
+        tool_name (Any): 参数说明。
+        args (Any): 参数说明。
+        profile (Any): 参数说明。
+    
+    Returns:
+        Any: 返回值说明。
+    """
     next_profile = dict(profile)
     for key in _TOOL_PROFILE_KEYS.get(tool_name, []):
         if key in args:

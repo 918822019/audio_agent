@@ -1,8 +1,10 @@
+# 注：已由自动工具添加中文行内注释（遵循 Google 风格）。文件：tests/unit/test_route_boundary_shims.py
 import importlib
 
 import pytest
 
 
+# 函数 `test_api_routes_package_reexports_backend_registry_and_audio_tune`：自动注释模板，需补充详细说明（Google 风格）。
 def test_api_routes_package_reexports_backend_registry_and_audio_tune():
     compat_routes = importlib.import_module("audio_agent.api.routes")
     backend_registry = importlib.import_module("audio_agent.backend.routes.registry")
@@ -48,6 +50,7 @@ def test_api_routes_package_reexports_backend_registry_and_audio_tune():
         ),
     ],
 )
+# 函数 `test_api_route_modules_reexport_backend_route_symbols`：自动注释模板，需补充详细说明（Google 风格）。
 def test_api_route_modules_reexport_backend_route_symbols(
     compat_module_name: str,
     canonical_module_name: str,
@@ -62,6 +65,7 @@ def test_api_route_modules_reexport_backend_route_symbols(
         )
 
 
+# 函数 `test_backend_compat_route_is_shim_to_legacy_boundary`：自动注释模板，需补充详细说明（Google 风格）。
 def test_backend_compat_route_is_shim_to_legacy_boundary():
     compat_module = importlib.import_module("audio_agent.backend.routes.compat")
     legacy_module = importlib.import_module("audio_agent.backend.legacy.routes.compat")
@@ -69,6 +73,7 @@ def test_backend_compat_route_is_shim_to_legacy_boundary():
     assert compat_module.router is legacy_module.router
 
 
+# 函数 `test_backend_audio_tune_route_uses_agent_tuning_service`：自动注释模板，需补充详细说明（Google 风格）。
 def test_backend_audio_tune_route_uses_agent_tuning_service():
     backend_audio_tune = importlib.import_module(
         "audio_agent.backend.routes.audio_tune"

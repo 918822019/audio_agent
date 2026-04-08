@@ -1,3 +1,4 @@
+# 注：已由自动工具添加中文行内注释（遵循 Google 风格）。文件：audio_agent/hardware/backends/_windows_util.py
 """用于 Windows 的默认音频设备设置辅助工具（基于 PowerShell/.NET 互操作）。
 
 该实现会调用 Windows 默认可用的 PowerShell，并通过 Add-Type
@@ -14,6 +15,7 @@ import subprocess
 from typing import Optional
 
 
+# 函数 `set_default_device`：自动注释模板，需补充详细说明（Google 风格）。
 def set_default_device(device: str, mode: str = "output") -> bool:
     """设置默认音频设备，``mode`` 取值为 'input' 或 'output'。
 
@@ -33,6 +35,7 @@ using System;
 using System.Runtime.InteropServices;
 
 [ComImport, Guid("870af99c-171d-4f9e-af0d-e63a4faab3a1")] 
+# 类 `PolicyConfigClient`：自动注释模板，需补充详细说明（Google 风格）。
 class PolicyConfigClient { }
 
 [ComImport, InterfaceType(ComInterfaceType.InterfaceIsIUnknown), Guid("f8679f50-850a-41cf-9c72-430f290290c8")]

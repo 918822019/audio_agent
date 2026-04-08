@@ -1,3 +1,4 @@
+# 注：已由自动工具添加中文行内注释（遵循 Google 风格）。文件：tests/unit/test_tune_orchestrator.py
 import importlib
 import time
 import numpy as np
@@ -8,6 +9,7 @@ from audio_agent.domain.agent import (
 )
 
 
+# 函数 `_mk_emit_recorder`：自动注释模板，需补充详细说明（Google 风格）。
 def _mk_emit_recorder():
     events = []
 
@@ -17,10 +19,12 @@ def _mk_emit_recorder():
     return events, _emit_event_fn
 
 
+# 函数 `test_orchestrator_with_design_is_domain_alias`：自动注释模板，需补充详细说明（Google 风格）。
 def test_orchestrator_with_design_is_domain_alias():
     assert orchestrator.run_agent_tuning_with_design is run_domain_agent_tuning
 
 
+# 函数 `test_orchestrator_module_alias_resolves_to_tune_package`：自动注释模板，需补充详细说明（Google 风格）。
 def test_orchestrator_module_alias_resolves_to_tune_package():
     assert importlib.import_module(
         "audio_agent.api.tune.orchestrator"
@@ -29,6 +33,7 @@ def test_orchestrator_module_alias_resolves_to_tune_package():
     )
 
 
+# 函数 `test_orchestrator_stops_on_fit_good_immediately`：自动注释模板，需补充详细说明（Google 风格）。
 def test_orchestrator_stops_on_fit_good_immediately():
     audio = np.zeros(800, dtype=np.float64)
     samplerate = 16000
@@ -91,6 +96,7 @@ def test_orchestrator_stops_on_fit_good_immediately():
     assert any(e.get("event_type") == "upload_tune_completed" for e in events)
 
 
+# 函数 `test_orchestrator_max_steps_is_clamped_to_12_and_runs`：自动注释模板，需补充详细说明（Google 风格）。
 def test_orchestrator_max_steps_is_clamped_to_12_and_runs():
     audio = np.ones(400, dtype=np.float64) * 0.01
     samplerate = 16000
@@ -149,6 +155,7 @@ def test_orchestrator_max_steps_is_clamped_to_12_and_runs():
     assert len(out["history"]) <= 12
 
 
+# 函数 `test_orchestrator_respects_min_step_ms`：自动注释模板，需补充详细说明（Google 风格）。
 def test_orchestrator_respects_min_step_ms():
     audio = np.zeros(320, dtype=np.float64)
     samplerate = 16000
@@ -208,6 +215,7 @@ def test_orchestrator_respects_min_step_ms():
     assert elapsed_ms >= 100.0
 
 
+# 函数 `test_orchestrator_propagates_error_code_from_llm_step`：自动注释模板，需补充详细说明（Google 风格）。
 def test_orchestrator_propagates_error_code_from_llm_step():
     audio = np.zeros(640, dtype=np.float64)
     samplerate = 16000
@@ -270,6 +278,7 @@ def test_orchestrator_propagates_error_code_from_llm_step():
     assert step_events[0].get("payload", {}).get("error_code") == "llm_parse_failed"
 
 
+# 函数 `test_orchestrator_rollback_to_best_when_late_steps_degrade`：自动注释模板，需补充详细说明（Google 风格）。
 def test_orchestrator_rollback_to_best_when_late_steps_degrade():
     audio = np.zeros(640, dtype=np.float64)
     samplerate = 16000
@@ -333,6 +342,7 @@ def test_orchestrator_rollback_to_best_when_late_steps_degrade():
     assert any(a.get("action") == "rollback_to_best" for a in out["actions"])
 
 
+# 函数 `test_orchestrator_first_step_llm_no_change_forces_numeric_fallback`：自动注释模板，需补充详细说明（Google 风格）。
 def test_orchestrator_first_step_llm_no_change_forces_numeric_fallback():
     audio = np.zeros(512, dtype=np.float64)
     samplerate = 16000
@@ -403,6 +413,7 @@ def test_orchestrator_first_step_llm_no_change_forces_numeric_fallback():
     assert any(a.get("action") == "fallback_numeric_update" for a in out["actions"])
 
 
+# 函数 `test_orchestrator_thought_fallback_when_empty`：自动注释模板，需补充详细说明（Google 风格）。
 def test_orchestrator_thought_fallback_when_empty():
     audio = np.zeros(256, dtype=np.float64)
     samplerate = 16000
@@ -472,6 +483,7 @@ def test_orchestrator_thought_fallback_when_empty():
     assert isinstance(thought, str) and len(thought.strip()) > 0
 
 
+# 函数 `test_orchestrator_use_llm_true_without_key_falls_back_numeric`：自动注释模板，需补充详细说明（Google 风格）。
 def test_orchestrator_use_llm_true_without_key_falls_back_numeric():
     audio = np.zeros(320, dtype=np.float64)
     samplerate = 16000

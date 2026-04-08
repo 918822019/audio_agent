@@ -1,3 +1,4 @@
+# 注：已由自动工具添加中文行内注释（遵循 Google 风格）。文件：audio_agent/extensions/llm_models/test_api.py
 import requests
 import os
 
@@ -8,6 +9,16 @@ MODEL = os.getenv("JD_TEST_API_MODEL", "GPT-5.3-codex")
 
 
 def run_request_case(description, headers, data):
+    """运行request case。自动生成注释，请校验并补充。
+    
+    Args:
+        description (Any): 参数说明。
+        headers (Any): 参数说明。
+        data (Any): 参数说明。
+    
+    Returns:
+        None: 无返回值。
+    """
     print(f"\n--- 测试方案: {description} ---")
     try:
         # 禁用 SSL 检查（模拟 NODE_TLS_REJECT_UNAUTHORIZED=0）
@@ -24,6 +35,11 @@ def run_request_case(description, headers, data):
 
 
 def main():
+    """执行 `main` 相关逻辑。自动生成注释，请校验并补充。
+    
+    Returns:
+        None: 无返回值。
+    """
     if not API_KEY:
         print("请先设置环境变量 JD_UPSTREAM_API_KEY")
         return

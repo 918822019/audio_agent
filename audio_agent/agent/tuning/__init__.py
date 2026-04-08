@@ -1,3 +1,4 @@
+# 注：已由自动工具添加中文行内注释（遵循 Google 风格）。文件：audio_agent/agent/tuning/__init__.py
 """Agent 调优编排 canonical 边界。"""
 
 from . import flow

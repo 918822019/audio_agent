@@ -1,3 +1,4 @@
+# 注：已由自动工具添加中文行内注释（遵循 Google 风格）。文件：tests/unit/test_audio_tune_handlers.py
 import importlib
 from io import BytesIO
 
@@ -12,10 +13,12 @@ from audio_agent.api.tune import handler_support
 from audio_agent.api.tune.models import TuneServiceResult
 
 
+# 函数 `make_upload_file`：自动注释模板，需补充详细说明（Google 风格）。
 def make_upload_file(name: str = "demo.wav") -> UploadFile:
     return UploadFile(filename=name, file=BytesIO(b"audio-bytes"))
 
 
+# 函数 `test_audio_tune_handlers_shim_exports_match_canonical`：自动注释模板，需补充详细说明（Google 风格）。
 @pytest.mark.compat
 def test_audio_tune_handlers_shim_exports_match_canonical():
     assert (
@@ -40,12 +43,14 @@ def test_audio_tune_handlers_shim_exports_match_canonical():
     )
 
 
+# 函数 `test_handler_support_legacy_exports_match_canonical`：自动注释模板，需补充详细说明（Google 风格）。
 @pytest.mark.compat
 def test_handler_support_legacy_exports_match_canonical():
     assert handler_support.build_tune_query_context is handlers.build_tune_query_context
     assert handler_support.handle_ab_exception is handlers.handle_ab_exception
 
 
+# 函数 `test_handle_audio_tune_endpoint_success`：自动注释模板，需补充详细说明（Google 风格）。
 def test_handle_audio_tune_endpoint_success(monkeypatch: MonkeyPatch):
     monkeypatch.setattr(
         handlers.event_facade,
@@ -99,6 +104,7 @@ def test_handle_audio_tune_endpoint_success(monkeypatch: MonkeyPatch):
     assert out["mode"] == "agent"
 
 
+# 函数 `test_handle_audio_ab_judge_endpoint_exception`：自动注释模板，需补充详细说明（Google 风格）。
 @pytest.mark.asyncio
 async def test_handle_audio_ab_judge_endpoint_exception(
     monkeypatch: MonkeyPatch,

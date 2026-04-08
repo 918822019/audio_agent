@@ -1,3 +1,4 @@
+# 注：已由自动工具添加中文行内注释（遵循 Google 风格）。文件：tests/integration/test_style_auto_tune_api.py
 import math
 
 from fastapi.testclient import TestClient
@@ -8,6 +9,7 @@ from audio_agent.api import server as server_mod
 client = TestClient(server_mod.app)
 
 
+# 函数 `test_style_auto_tune_returns_history_and_final_config`：自动注释模板，需补充详细说明（Google 风格）。
 def test_style_auto_tune_returns_history_and_final_config(monkeypatch):
     actions = []
 
@@ -49,6 +51,7 @@ def test_style_auto_tune_returns_history_and_final_config(monkeypatch):
     assert actions[0][0] == "auto_adjust_virtual_amplitude"
 
 
+# 函数 `test_style_auto_tune_applies_virtual_backend`：自动注释模板，需补充详细说明（Google 风格）。
 def test_style_auto_tune_applies_virtual_backend(monkeypatch):
     rebuild_calls = []
     actions = []
@@ -97,6 +100,7 @@ def test_style_auto_tune_applies_virtual_backend(monkeypatch):
     assert actions[-1][0] == "apply_virtual_style_backend"
 
 
+# 函数 `test_style_auto_tune_by_prompt_selects_expected_style`：自动注释模板，需补充详细说明（Google 风格）。
 def test_style_auto_tune_by_prompt_selects_expected_style(monkeypatch):
     monkeypatch.setattr(
         server_mod,
@@ -128,6 +132,7 @@ def test_style_auto_tune_by_prompt_selects_expected_style(monkeypatch):
     assert len(data["prompt"]["llm_trace"]) >= 1
 
 
+# 函数 `test_style_auto_tune_by_prompt_empty_fallback`：自动注释模板，需补充详细说明（Google 风格）。
 def test_style_auto_tune_by_prompt_empty_fallback(monkeypatch):
     monkeypatch.setattr(
         server_mod,

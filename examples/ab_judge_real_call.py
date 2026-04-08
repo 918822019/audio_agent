@@ -1,3 +1,4 @@
+# 注：已由自动工具添加中文行内注释（遵循 Google 风格）。文件：examples/ab_judge_real_call.py
 """兼容层转发：examples/api/ab_judge_real_call.py."""
 
 import runpy

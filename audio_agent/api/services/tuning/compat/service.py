@@ -1,3 +1,4 @@
+# 注：已由自动工具添加中文行内注释（遵循 Google 风格）。文件：audio_agent/api/services/tuning/compat/service.py
 """兼容包装层。
 
 主路径已由 `audio_agent.backend.routes.audio_tune` 直接调用
@@ -23,6 +24,19 @@ def _emit_trace(
     status: str,
     **fields: Any,
 ) -> None:
+    """执行 `_emit_trace` 相关逻辑。自动生成注释，请校验并补充。
+    
+    Args:
+        request_id (Any): 参数说明。
+        trace_id (Any): 参数说明。
+        span (Any): 参数说明。
+        stage (Any): 参数说明。
+        status (Any): 参数说明。
+        **fields (Any): 参数说明。
+    
+    Returns:
+        None: 无返回值。
+    """
     payload_fields: dict[str, Any] = dict(fields)
     io_payload: Any = payload_fields.pop("io", {})
     if not isinstance(io_payload, dict):
@@ -51,6 +65,14 @@ def _trace_start(
     io_in: dict[str, Any],
     **fields: Any,
 ) -> float:
+    """执行 `_trace_start` 相关逻辑。自动生成注释，请校验并补充。
+    
+    Args:
+        **fields (Any): 参数说明。
+    
+    Returns:
+        Any: 返回值说明。
+    """
     started = time.perf_counter()
     _emit_trace(
         request_id,
@@ -73,6 +95,14 @@ def _trace_end_ok(
     io_out: dict[str, Any],
     **fields: Any,
 ) -> None:
+    """执行 `_trace_end_ok` 相关逻辑。自动生成注释，请校验并补充。
+    
+    Args:
+        **fields (Any): 参数说明。
+    
+    Returns:
+        None: 无返回值。
+    """
     _emit_trace(
         request_id,
         trace_id,
@@ -93,6 +123,11 @@ def _trace_end_error(
     started: float,
     error: Exception,
 ) -> None:
+    """执行 `_trace_end_error` 相关逻辑。自动生成注释，请校验并补充。
+    
+    Returns:
+        None: 无返回值。
+    """
     _emit_trace(
         request_id,
         trace_id,
@@ -114,6 +149,11 @@ def _build_tune_service_io(
     llm_api_key: str,
     upload_file: Any,
 ) -> dict[str, Any]:
+    """执行 `_build_tune_service_io` 相关逻辑。自动生成注释，请校验并补充。
+    
+    Returns:
+        Any: 返回值说明。
+    """
     return {
         "mode": mode,
         "max_steps": max_steps,
@@ -137,6 +177,23 @@ def run_audio_tune(
     trace_id: str,
     logger: Any,
 ) -> dict[str, Any]:
+    """运行audio tune。自动生成注释，请校验并补充。
+    
+    Args:
+        upload_file (Any): 参数说明。
+        mode (Any): 参数说明。
+        max_steps (Any): 参数说明。
+        min_step_ms (Any): 参数说明。
+        prompt (Any): 参数说明。
+        use_llm (Any): 参数说明。
+        llm_api_key (Any): 参数说明。
+        request_id (Any): 参数说明。
+        trace_id (Any): 参数说明。
+        logger (Any): 参数说明。
+    
+    Returns:
+        Any: 返回值说明。
+    """
     span = "tuning_service.run_audio_tune"
 
     started = _trace_start(
@@ -215,6 +272,24 @@ def make_ab_judge_result(
     notify_fn: Any,
     err_builder: Any,
 ) -> dict[str, Any]:
+    """执行 `make_ab_judge_result` 相关逻辑。自动生成注释，请校验并补充。
+    
+    Args:
+        prompt (Any): 参数说明。
+        before_bytes (Any): 参数说明。
+        after_bytes (Any): 参数说明。
+        mime_type (Any): 参数说明。
+        before_mime_type (Any): 参数说明。
+        after_mime_type (Any): 参数说明。
+        llm_api_key (Any): 参数说明。
+        request_id (Any): 参数说明。
+        trace_id (Any): 参数说明。
+        notify_fn (Any): 参数说明。
+        err_builder (Any): 参数说明。
+    
+    Returns:
+        Any: 返回值说明。
+    """
     span = "tuning_service.make_ab_judge_result"
 
     started = _trace_start(

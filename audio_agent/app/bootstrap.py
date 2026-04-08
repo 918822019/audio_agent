@@ -1,3 +1,9 @@
+"""应用装配辅助函数集合。
+
+本模块暴露若干便捷函数用于构建默认硬件、决策引擎以及一站式创建 `Application` 实例。
+这些函数包装了 `ApplicationFactory`，为上层提供开箱即用的入口。
+"""
+
 from __future__ import annotations
 
 from typing import Any, Callable

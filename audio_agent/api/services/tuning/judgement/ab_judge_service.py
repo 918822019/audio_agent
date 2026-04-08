@@ -1,3 +1,4 @@
+# 注：已由自动工具添加中文行内注释（遵循 Google 风格）。文件：audio_agent/api/services/tuning/judgement/ab_judge_service.py
 from __future__ import annotations
 
 # flake8: noqa: E501
@@ -25,6 +26,14 @@ AB_JUDGE_SWAP_ROUNDS = 10
 
 
 def _normalize_winner(value: Any) -> str:
+    """执行 `_normalize_winner` 相关逻辑。自动生成注释，请校验并补充。
+    
+    Args:
+        value (Any): 参数说明。
+    
+    Returns:
+        Any: 返回值说明。
+    """
     raw = str(value or "").strip().lower()
     if raw in {"before", "sample_a", "a", "first", "left"}:
         return "before"
@@ -36,6 +45,15 @@ def _normalize_winner(value: Any) -> str:
 
 
 def _safe_float(value: Any, default: float = 0.0) -> float:
+    """执行 `_safe_float` 相关逻辑。自动生成注释，请校验并补充。
+    
+    Args:
+        value (Any): 参数说明。
+        default (Any): 参数说明。
+    
+    Returns:
+        Any: 返回值说明。
+    """
     try:
         return float(value)
     except Exception:
@@ -43,6 +61,11 @@ def _safe_float(value: Any, default: float = 0.0) -> float:
 
 
 def _canonicalize_judge_round(*, judge: JsonDict, swapped: bool) -> JsonDict:
+    """执行 `_canonicalize_judge_round` 相关逻辑。自动生成注释，请校验并补充。
+    
+    Returns:
+        Any: 返回值说明。
+    """
     winner_local = _normalize_winner(judge.get("winner"))
     if swapped and winner_local == "before":
         winner = "after"
@@ -74,6 +97,14 @@ def _canonicalize_judge_round(*, judge: JsonDict, swapped: bool) -> JsonDict:
 
 
 def _aggregate_judge_rounds(rounds: list[JsonDict]) -> JsonDict:
+    """执行 `_aggregate_judge_rounds` 相关逻辑。自动生成注释，请校验并补充。
+    
+    Args:
+        rounds (Any): 参数说明。
+    
+    Returns:
+        Any: 返回值说明。
+    """
     if not rounds:
         return {
             "winner": "tie",
@@ -137,6 +168,11 @@ def _run_swapped_ab_judge_rounds(
     after_mime_type: str | None,
     llm_api_key: str,
 ) -> JsonDict:
+    """执行 `_run_swapped_ab_judge_rounds` 相关逻辑。自动生成注释，请校验并补充。
+    
+    Returns:
+        Any: 返回值说明。
+    """
     rounds: list[JsonDict] = []
     raw_rounds: list[JsonDict] = []
     started = time.perf_counter()
@@ -180,6 +216,11 @@ def _run_swapped_ab_judge_rounds(
 def _build_server_event(
     *, event_type: str, request_id: str, trace_id: str, payload: JsonDict
 ) -> JsonDict:
+    """执行 `_build_server_event` 相关逻辑。自动生成注释，请校验并补充。
+    
+    Returns:
+        Any: 返回值说明。
+    """
     return {
         "event_type": event_type,
         "request_id": request_id,
@@ -197,6 +238,11 @@ def _emit_ab_judge_started(
     mime_type: str,
     prompt: str,
 ) -> None:
+    """执行 `_emit_ab_judge_started` 相关逻辑。自动生成注释，请校验并补充。
+    
+    Returns:
+        None: 无返回值。
+    """
     notify_fn(
         _build_server_event(
             event_type="ab_judge_started",
@@ -217,6 +263,11 @@ def _emit_ab_judge_completed(
     trace_id: str,
     payload: JsonDict,
 ) -> None:
+    """执行 `_emit_ab_judge_completed` 相关逻辑。自动生成注释，请校验并补充。
+    
+    Returns:
+        None: 无返回值。
+    """
     notify_fn(
         _build_server_event(
             event_type="ab_judge_completed",
@@ -228,6 +279,14 @@ def _emit_ab_judge_completed(
 
 
 def _ab_judge_error_code(message: str) -> str:
+    """执行 `_ab_judge_error_code` 相关逻辑。自动生成注释，请校验并补充。
+    
+    Args:
+        message (Any): 参数说明。
+    
+    Returns:
+        Any: 返回值说明。
+    """
     msg = str(message or "")
     for prefix, code in AB_JUDGE_ERROR_PREFIX_CODE_PAIRS:
         if msg.startswith(prefix):
@@ -236,6 +295,14 @@ def _ab_judge_error_code(message: str) -> str:
 
 
 def _extract_ab_judge_meta(message: str) -> JsonDict:
+    """执行 `_extract_ab_judge_meta` 相关逻辑。自动生成注释，请校验并补充。
+    
+    Args:
+        message (Any): 参数说明。
+    
+    Returns:
+        Any: 返回值说明。
+    """
     meta: JsonDict = {}
     for part in str(message or "").split("|"):
         chunk = part.strip()
@@ -259,6 +326,11 @@ def _build_ab_judge_success_response(
     request_id: str,
     trace_id: str,
 ) -> JsonDict:
+    """执行 `_build_ab_judge_success_response` 相关逻辑。自动生成注释，请校验并补充。
+    
+    Returns:
+        Any: 返回值说明。
+    """
     winner = str(judge.get("winner") or "tie")
     confidence = float(judge.get("confidence") or 0.0)
     reason = str(judge.get("reason") or "")
@@ -299,6 +371,11 @@ def run_make_ab_judge_result(
     err_builder: ErrBuilderFn,
     log_error_fn: Callable[..., None],
 ) -> JsonDict:
+    """运行make ab judge result。自动生成注释，请校验并补充。
+    
+    Returns:
+        Any: 返回值说明。
+    """
     if not str(prompt or "").strip() or not before_bytes or not after_bytes:
         return err_builder(
             code="ab_judge_invalid_request",

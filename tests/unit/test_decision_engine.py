@@ -1,6 +1,8 @@
+# 注：已由自动工具添加中文行内注释（遵循 Google 风格）。文件：tests/unit/test_decision_engine.py
 from audio_agent.judgement import Rule, RuleSet, SimplePolicy, DecisionEngine
 
 
+# 函数 `test_ruleset_and_policy`：自动注释模板，需补充详细说明（Google 风格）。
 def test_ruleset_and_policy():
     rules = RuleSet()
     rules.add(Rule("r1", lambda m: m.get("x", 0) > 10, {"name": "do_a", "priority": 5}))

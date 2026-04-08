@@ -1,3 +1,4 @@
+# 注：已由自动工具添加中文行内注释（遵循 Google 风格）。文件：audio_agent/agent/tuning/payloads.py
 from __future__ import annotations
 
 from typing import Any
@@ -18,6 +19,11 @@ JsonDict = dict[str, Any]
 def build_error_out(
     *, request_id: str, trace_id: str, code: str, message: str
 ) -> JsonDict:
+    """构建error out。自动生成注释，请校验并补充。
+    
+    Returns:
+        Any: 返回值说明。
+    """
     return {
         "ok": False,
         "request_id": request_id,
@@ -44,6 +50,11 @@ def build_agent_tune_success_out(
     min_step_ms: int,
     total_elapsed: float,
 ) -> JsonDict:
+    """构建agent tune success out。自动生成注释，请校验并补充。
+    
+    Returns:
+        Any: 返回值说明。
+    """
     applied_audio = np.asarray(result.get("applied_audio"), dtype=np.float64)
     out_wav = _wav_bytes_from_float64(applied_audio, sr)
 

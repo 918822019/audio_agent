@@ -1,3 +1,4 @@
+# 注：已由自动工具添加中文行内注释（遵循 Google 风格）。文件：audio_agent/hardware/backends/_coreaudio_util.py
 """基于 ctypes 的纯 Python CoreAudio 辅助工具。
 
 提供 `set_default_device(uid, mode)`，可通过 CoreAudio 设备 UID
@@ -24,11 +25,17 @@ from ctypes.util import find_library
 from typing import Optional
 
 
-class AudioObjectPropertyAddress(Structure):
     _fields_ = [("mSelector", c_uint32), ("mScope", c_uint32), ("mElement", c_uint32)]
+    """执行 `AudioObjectPropertyAddress` 相关逻辑。自动生成注释，请校验并补充。
+    """
 
 
 def _load_frameworks():
+    """执行 `_load_frameworks` 相关逻辑。自动生成注释，请校验并补充。
+    
+    Returns:
+        Any: 返回值说明。
+    """
     coreaudio_path = "/System/Library/Frameworks/CoreAudio.framework/CoreAudio"
     corefoundation_path = (
         "/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation"
@@ -46,6 +53,7 @@ def _load_frameworks():
     return None, None
 
 
+# 函数 `set_default_device`：自动注释模板，需补充详细说明（Google 风格）。
 def set_default_device(
     uid: str, mode: str = "input", timeout: Optional[float] = 5.0
 ) -> bool:

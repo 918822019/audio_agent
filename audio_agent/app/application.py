@@ -1,3 +1,14 @@
+"""应用层核心：Application 类与与应用级别的生命周期/摘要/日志接口。
+
+该模块定义对上层（API/前端）暴露的应用聚合对象，负责：
+- 管理组件生命周期（start/stop）；
+- 提供应用运行态摘要与探测信息；
+- 提供内存日志缓冲读取与临时捕获能力；
+- 对可选组件（hardware/analysis/decision）做安全调用封装。
+
+注：实现尽量保持瘦而明确，复杂业务逻辑放置于 `decision`/`analysis` 子系统。
+"""
+
 import logging
 from collections import deque
 from typing import Any
@@ -9,7 +20,6 @@ from .models import ApplicationComponents, ApplicationSettings
 
 
 logger = get_logger(__name__)
-
 
 class Application:
     """

@@ -1,3 +1,4 @@
+# 注：已由自动工具添加中文行内注释（遵循 Google 风格）。文件：audio_agent/agent/tuning/service.py
 from __future__ import annotations
 
 from functools import partial
@@ -63,6 +64,16 @@ _llm_log_warning = partial(emit_log_warning, _llm_logger)
 
 
 def _log_error(msg: str, *args: Any, **fields: Any) -> None:
+    """执行 `_log_error` 相关逻辑。自动生成注释，请校验并补充。
+    
+    Args:
+        msg (Any): 参数说明。
+        *args (Any): 参数说明。
+        **fields (Any): 参数说明。
+    
+    Returns:
+        None: 无返回值。
+    """
     request_id = fields.pop("request_id", None)
     trace_id = fields.pop("trace_id", None)
     emit_log_error(
@@ -88,6 +99,11 @@ _read_upload_bytes = read_upload_bytes
 def _resolve_style_and_target(
     *, prompt_text: str, llm_api_key: str
 ) -> tuple[dict[str, Any], str, float]:
+    """执行 `_resolve_style_and_target` 相关逻辑。自动生成注释，请校验并补充。
+    
+    Returns:
+        Any: 返回值说明。
+    """
     return audio_tune_runtime.resolve_style_and_target(
         prompt_text=prompt_text,
         llm_api_key=llm_api_key,
@@ -127,6 +143,11 @@ def run_audio_tune(
     trace_id: str,
     logger: Any,
 ) -> JsonDict:
+    """运行audio tune。自动生成注释，请校验并补充。
+    
+    Returns:
+        Any: 返回值说明。
+    """
     spans = audio_tune_flow.AudioTuneFlowSpans(
         root=SPAN_RUN_AUDIO_TUNE_ROOT,
         upload_read=SPAN_UPLOAD_READ,
@@ -176,6 +197,15 @@ def llm_parse_prompt(
     prompt: str,
     api_key_override: str | None = None,
 ) -> JsonDict:
+    """执行 `llm_parse_prompt` 相关逻辑。自动生成注释，请校验并补充。
+    
+    Args:
+        prompt (Any): 参数说明。
+        api_key_override (Any): 参数说明。
+    
+    Returns:
+        Any: 返回值说明。
+    """
     return llm_prompt_parse.run_llm_parse_prompt(
         prompt=prompt,
         api_key_override=api_key_override,
@@ -206,6 +236,11 @@ def make_ab_judge_result(
     notify_fn: NotifyFn,
     err_builder: ErrBuilderFn,
 ) -> JsonDict:
+    """执行 `make_ab_judge_result` 相关逻辑。自动生成注释，请校验并补充。
+    
+    Returns:
+        Any: 返回值说明。
+    """
     return ab_judge_service.run_make_ab_judge_result(
         prompt=prompt,
         before_bytes=before_bytes,

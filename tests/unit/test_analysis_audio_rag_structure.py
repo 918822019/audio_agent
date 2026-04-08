@@ -1,3 +1,4 @@
+# 注：已由自动工具添加中文行内注释（遵循 Google 风格）。文件：tests/unit/test_analysis_audio_rag_structure.py
 import importlib
 
 import numpy as np
@@ -7,6 +8,7 @@ from audio_agent.analysis.retrieval import CLAPEmbeddingSimulator
 from audio_agent.analysis.retrieval import StyleReference
 
 
+# 函数 `test_audio_rag_compat_module_reexports_retrieval_symbols`：自动注释模板，需补充详细说明（Google 风格）。
 def test_audio_rag_compat_module_reexports_retrieval_symbols():
     compat_module = importlib.import_module("audio_agent.analysis.audio_rag")
     retrieval_module = importlib.import_module(
@@ -21,6 +23,7 @@ def test_audio_rag_compat_module_reexports_retrieval_symbols():
     assert compat_module.StyleReference is retrieval_module.StyleReference
 
 
+# 函数 `test_analysis_package_exposes_retrieval_subpackage`：自动注释模板，需补充详细说明（Google 风格）。
 def test_analysis_package_exposes_retrieval_subpackage():
     import audio_agent.analysis as analysis
 
@@ -29,6 +32,7 @@ def test_analysis_package_exposes_retrieval_subpackage():
     assert analysis.retrieval.StyleReference is StyleReference
 
 
+# 函数 `test_audio_rag_retrieval_basic_flow`：自动注释模板，需补充详细说明（Google 风格）。
 def test_audio_rag_retrieval_basic_flow():
     rag = AudioRAGSystem(embedding_dim=4)
     reference_embedding = np.array([1.0, 0.0, 0.0, 0.0], dtype=np.float32)
@@ -55,6 +59,7 @@ def test_audio_rag_retrieval_basic_flow():
     assert recommendations["recommendations"][0]["title"] == "Warm Voice"
 
 
+# 函数 `test_clap_embedding_simulator_is_seed_stable`：自动注释模板，需补充详细说明（Google 风格）。
 def test_clap_embedding_simulator_is_seed_stable():
     first = CLAPEmbeddingSimulator.generate_test_embedding(dimension=8, seed=7)
     second = CLAPEmbeddingSimulator.generate_test_embedding(

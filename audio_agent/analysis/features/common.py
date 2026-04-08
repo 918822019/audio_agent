@@ -1,3 +1,4 @@
+# 注：已由自动工具添加中文行内注释（遵循 Google 风格）。文件：audio_agent/analysis/features/common.py
 from __future__ import annotations
 
 from typing import SupportsFloat
@@ -9,6 +10,15 @@ _EPS = 1e-20
 
 
 def _safe_float(x: SupportsFloat, default: float = 0.0) -> float:
+    """执行 `_safe_float` 相关逻辑。自动生成注释，请校验并补充。
+    
+    Args:
+        x (Any): 参数说明。
+        default (Any): 参数说明。
+    
+    Returns:
+        Any: 返回值说明。
+    """
     v = float(x)
     if not np.isfinite(v):
         return default
@@ -16,6 +26,14 @@ def _safe_float(x: SupportsFloat, default: float = 0.0) -> float:
 
 
 def _to_mono_float64(signal: np.ndarray) -> np.ndarray:
+    """执行 `_to_mono_float64` 相关逻辑。自动生成注释，请校验并补充。
+    
+    Args:
+        signal (Any): 参数说明。
+    
+    Returns:
+        Any: 返回值说明。
+    """
     x = np.asarray(signal, dtype=np.float64)
     if x.ndim == 0:
         x = x.reshape(1)
@@ -27,6 +45,14 @@ def _to_mono_float64(signal: np.ndarray) -> np.ndarray:
 
 
 def _to_stereo_float64(signal: np.ndarray) -> np.ndarray:
+    """执行 `_to_stereo_float64` 相关逻辑。自动生成注释，请校验并补充。
+    
+    Args:
+        signal (Any): 参数说明。
+    
+    Returns:
+        Any: 返回值说明。
+    """
     x = np.asarray(signal, dtype=np.float64)
     if x.ndim == 0:
         x = x.reshape(1, 1)
@@ -44,6 +70,16 @@ def _frame_signal(
     frame_size: int = 2048,
     hop: int = 1024,
 ) -> np.ndarray:
+    """执行 `_frame_signal` 相关逻辑。自动生成注释，请校验并补充。
+    
+    Args:
+        signal (Any): 参数说明。
+        frame_size (Any): 参数说明。
+        hop (Any): 参数说明。
+    
+    Returns:
+        Any: 返回值说明。
+    """
     frame_size = max(1, int(frame_size))
     hop = max(1, int(hop))
 
@@ -70,5 +106,15 @@ def _frame_rms(
     frame_size: int = 2048,
     hop: int = 1024,
 ) -> np.ndarray:
+    """执行 `_frame_rms` 相关逻辑。自动生成注释，请校验并补充。
+    
+    Args:
+        signal (Any): 参数说明。
+        frame_size (Any): 参数说明。
+        hop (Any): 参数说明。
+    
+    Returns:
+        Any: 返回值说明。
+    """
     frames = _frame_signal(signal, frame_size=frame_size, hop=hop)
     return np.sqrt(np.mean(frames * frames, axis=1))

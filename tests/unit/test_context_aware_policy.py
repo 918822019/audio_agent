@@ -1,7 +1,9 @@
+# 注：已由自动工具添加中文行内注释（遵循 Google 风格）。文件：tests/unit/test_context_aware_policy.py
 from audio_agent.judgement.context import DecisionContext, RuleResult
 from audio_agent.judgement.policies import ContextAwarePolicy
 
 
+# 函数 `_rr`：自动注释模板，需补充详细说明（Google 风格）。
 def _rr(name: str, priority: int, cooldown: float | None = None) -> RuleResult:
     action = {"name": name, "priority": priority}
     if cooldown is not None:
@@ -15,6 +17,7 @@ def _rr(name: str, priority: int, cooldown: float | None = None) -> RuleResult:
     )
 
 
+# 函数 `test_context_aware_policy_cooldown_blocks_recent_same_action`：自动注释模板，需补充详细说明（Google 风格）。
 def test_context_aware_policy_cooldown_blocks_recent_same_action():
     policy = ContextAwarePolicy(max_actions=5, default_cooldown_seconds=0.0)
 
@@ -40,6 +43,7 @@ def test_context_aware_policy_cooldown_blocks_recent_same_action():
     assert "increase_presence" in names
 
 
+# 函数 `test_context_aware_policy_capabilities_filter_blocks_unsupported`：自动注释模板，需补充详细说明（Google 风格）。
 def test_context_aware_policy_capabilities_filter_blocks_unsupported():
     policy = ContextAwarePolicy(max_actions=5)
 
@@ -65,6 +69,7 @@ def test_context_aware_policy_capabilities_filter_blocks_unsupported():
     assert names == ["allowed_action"]
 
 
+# 函数 `test_context_aware_policy_conflict_resolution_keeps_highest_priority`：自动注释模板，需补充详细说明（Google 风格）。
 def test_context_aware_policy_conflict_resolution_keeps_highest_priority():
     policy = ContextAwarePolicy(max_actions=5)
 

@@ -1,3 +1,4 @@
+# 注：已由自动工具添加中文行内注释（遵循 Google 风格）。文件：audio_agent/api/style_presets.py
 from __future__ import annotations
 
 from typing import Any
@@ -79,11 +80,26 @@ STYLE_PRESETS: dict[str, dict[str, Any]] = {
 }
 
 
-def get_style_preset(style_id: str) -> dict[str, Any] | None:
     return STYLE_PRESETS.get(style_id)
+    """获取style preset。自动生成注释，请校验并补充。
+    
+    Args:
+        style_id (Any): 参数说明。
+    
+    Returns:
+        Any: 返回值说明。
+    """
 
 
 def target_center_db(style_id: str) -> float | None:
+    """执行 `target_center_db` 相关逻辑。自动生成注释，请校验并补充。
+    
+    Args:
+        style_id (Any): 参数说明。
+    
+    Returns:
+        Any: 返回值说明。
+    """
     preset = get_style_preset(style_id)
     if not isinstance(preset, dict):
         return None
@@ -96,6 +112,7 @@ def target_center_db(style_id: str) -> float | None:
     return (rms_min + rms_max) / 2.0
 
 
+# 函数 `eq_target`：自动注释模板，需补充详细说明（Google 风格）。
 def eq_target(style_id: str) -> dict[str, float]:
     """返回风格对应的 EQ 目标参数，无匹配时返回零值。"""
     preset = get_style_preset(style_id)

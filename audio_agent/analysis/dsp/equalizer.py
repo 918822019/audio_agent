@@ -1,3 +1,4 @@
+# 注：已由自动工具添加中文行内注释（遵循 Google 风格）。文件：audio_agent/analysis/dsp/equalizer.py
 from __future__ import annotations
 
 from typing import Any
@@ -9,6 +10,7 @@ from .types import AudioFrame
 from .types import DSPParamDict
 
 
+# 类 `EQOperator`：自动注释模板，需补充详细说明（Google 风格）。
 class EQOperator(DSPOperator):
     """用于频响塑形的参量均衡器。"""
 
@@ -19,6 +21,11 @@ class EQOperator(DSPOperator):
     }
 
     def __init__(self):
+        """执行 `__init__` 相关逻辑。自动生成注释，请校验并补充。
+        
+        Returns:
+            None: 无返回值。
+        """
         super().__init__()
         self.supported_params = dict(self.SAFE_RANGES)
         self.operators: list[Any] = []
@@ -30,6 +37,16 @@ class EQOperator(DSPOperator):
         gain_db: float,
         q: float,
     ) -> tuple[bool, str]:
+        """执行 `add_band` 相关逻辑。自动生成注释，请校验并补充。
+        
+        Args:
+            freq_hz (Any): 参数说明。
+            gain_db (Any): 参数说明。
+            q (Any): 参数说明。
+        
+        Returns:
+            Any: 返回值说明。
+        """
         if len(self.operators) >= self.max_bands:
             return False, f"Max EQ bands ({self.max_bands}) reached"
 
@@ -53,6 +70,15 @@ class EQOperator(DSPOperator):
         return True, "Band added"
 
     def apply(self, audio: AudioFrame, sample_rate: int) -> AudioFrame:
+        """应用。自动生成注释，请校验并补充。
+        
+        Args:
+            audio (Any): 参数说明。
+            sample_rate (Any): 参数说明。
+        
+        Returns:
+            Any: 返回值说明。
+        """
         result = audio.copy()
         for eq in self.operators:
             if eq is not None:
@@ -60,6 +86,14 @@ class EQOperator(DSPOperator):
         return result
 
     def validate_params(self, params: DSPParamDict) -> tuple[bool, str]:
+        """执行 `validate_params` 相关逻辑。自动生成注释，请校验并补充。
+        
+        Args:
+            params (Any): 参数说明。
+        
+        Returns:
+            Any: 返回值说明。
+        """
         return validate_param_ranges(params, self.SAFE_RANGES)
 
 

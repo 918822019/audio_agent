@@ -1,9 +1,11 @@
+# 注：已由自动工具添加中文行内注释（遵循 Google 风格）。文件：tests/unit/test_api_events_notify.py
 import asyncio
 import pytest
 
 from audio_agent.api import events as ev
 
 
+# 类 `DummyWS`：自动注释模板，需补充详细说明（Google 风格）。
 class DummyWS:
     def __init__(self, fail=False):
         self.fail = fail
@@ -15,6 +17,7 @@ class DummyWS:
         self.sent.append(data)
 
 
+# 函数 `test_register_broadcast_unregister`：自动注释模板，需补充详细说明（Google 风格）。
 @pytest.mark.asyncio
 async def test_register_broadcast_unregister():
     ws = DummyWS()
@@ -24,6 +27,7 @@ async def test_register_broadcast_unregister():
     await ev.unregister(ws)
 
 
+# 函数 `test_broadcast_removes_dead_connections`：自动注释模板，需补充详细说明（Google 风格）。
 @pytest.mark.asyncio
 async def test_broadcast_removes_dead_connections():
     ok = DummyWS()
@@ -41,12 +45,14 @@ async def test_broadcast_removes_dead_connections():
     await ev.unregister(bad)
 
 
+# 函数 `test_notify_without_running_loop_is_safe`：自动注释模板，需补充详细说明（Google 风格）。
 def test_notify_without_running_loop_is_safe():
     # 在无运行事件循环上下文下，notify 不应抛异常
     ev.notify({"type": "noop"})
     assert True
 
 
+# 函数 `test_broadcast_normalizes_required_fields_from_legacy_type`：自动注释模板，需补充详细说明（Google 风格）。
 @pytest.mark.asyncio
 async def test_broadcast_normalizes_required_fields_from_legacy_type():
     ws = DummyWS()
@@ -66,6 +72,7 @@ async def test_broadcast_normalizes_required_fields_from_legacy_type():
     await ev.unregister(ws)
 
 
+# 函数 `test_broadcast_keeps_explicit_standard_fields`：自动注释模板，需补充详细说明（Google 风格）。
 @pytest.mark.asyncio
 async def test_broadcast_keeps_explicit_standard_fields():
     ws = DummyWS()

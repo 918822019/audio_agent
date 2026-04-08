@@ -1,3 +1,4 @@
+# 注：已由自动工具添加中文行内注释（遵循 Google 风格）。文件：audio_agent/api/services/tuning/tracing/instrumentation.py
 from __future__ import annotations
 
 import time
@@ -10,6 +11,17 @@ from audio_agent.api import events as api_events
 def emit_event_compat(
     event_type: str, request_id: str, trace_id: str, payload: dict[str, Any]
 ) -> None:
+    """执行 `emit_event_compat` 相关逻辑。自动生成注释，请校验并补充。
+    
+    Args:
+        event_type (Any): 参数说明。
+        request_id (Any): 参数说明。
+        trace_id (Any): 参数说明。
+        payload (Any): 参数说明。
+    
+    Returns:
+        None: 无返回值。
+    """
     with suppress(Exception):
         api_events.notify(
             {
@@ -36,6 +48,11 @@ def trace_emit(
     fields: dict[str, Any] | None = None,
     io: dict[str, Any] | None = None,
 ) -> None:
+    """执行 `trace_emit` 相关逻辑。自动生成注释，请校验并补充。
+    
+    Returns:
+        None: 无返回值。
+    """
     api_events.notify(
         api_events.build_trace_event(
             request_id=request_id,
@@ -70,6 +87,11 @@ def trace_span(
     fields: dict[str, Any] | None = None,
     io_in: dict[str, Any] | None = None,
 ):
+    """执行 `trace_span` 相关逻辑。自动生成注释，请校验并补充。
+    
+    Returns:
+        Any: 返回值说明。
+    """
     started = time.perf_counter()
     trace_emit(
         request_id=request_id,

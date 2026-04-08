@@ -1,3 +1,4 @@
+# 注：已由自动工具添加中文行内注释（遵循 Google 风格）。文件：audio_agent/api/telemetry.py
 from audio_agent.observability import telemetry as _telemetry
 
 
@@ -14,6 +15,14 @@ event_notify = _telemetry.event_notify
 
 
 def __getattr__(name: str):
+    """执行 `__getattr__` 相关逻辑。自动生成注释，请校验并补充。
+    
+    Args:
+        name (Any): 参数说明。
+    
+    Returns:
+        Any: 返回值说明。
+    """
     return getattr(_telemetry, name)
 
 

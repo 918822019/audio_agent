@@ -1,3 +1,4 @@
+# 注：已由自动工具添加中文行内注释（遵循 Google 风格）。文件：audio_agent/api/services/tuning_llm.py
 """兼容 shim：真实 agent 调优服务已迁到 `audio_agent.agent.tuning.service`。"""
 
 from audio_agent.agent.tuning.service import API_KEY_MASK_MIN_LEN

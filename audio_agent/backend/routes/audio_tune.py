@@ -1,3 +1,4 @@
+# 注：已由自动工具添加中文行内注释（遵循 Google 风格）。文件：audio_agent/backend/routes/audio_tune.py
 from __future__ import annotations
 
 from dataclasses import dataclass
@@ -45,6 +46,8 @@ tune_service = agent_tuning_service
 
 @dataclass
 class TuneQueryContext:
+    """执行 `TuneQueryContext` 相关逻辑。自动生成注释，请校验并补充。
+    """
     req_id: str
     trc_id: str
     requested_mode: str
@@ -66,6 +69,15 @@ from audio_agent.api.services.tuning.judgement.ab_judge_handler_helpers import (
 
 
 def parse_bool(v: Any, default: bool = False) -> bool:
+    """解析bool。自动生成注释，请校验并补充。
+    
+    Args:
+        v (Any): 参数说明。
+        default (Any): 参数说明。
+    
+    Returns:
+        Any: 返回值说明。
+    """
     if isinstance(v, bool):
         return v
     if v is None:
@@ -82,21 +94,52 @@ def resolve_trace_ids(
     request_id: str | None,
     trace_id: str | None,
 ) -> tuple[str, str]:
+    """执行 `resolve_trace_ids` 相关逻辑。自动生成注释，请校验并补充。
+    
+    Args:
+        request_id (Any): 参数说明。
+        trace_id (Any): 参数说明。
+    
+    Returns:
+        Any: 返回值说明。
+    """
     req_id = str(request_id or uuid.uuid4().hex)
     trc_id = str(trace_id or req_id)
     return req_id, trc_id
 
 
-def text_preview(value: Any, limit: int = 200) -> str:
     return str(value or "")[:limit]
+    """执行 `text_preview` 相关逻辑。自动生成注释，请校验并补充。
+    
+    Args:
+        value (Any): 参数说明。
+        limit (Any): 参数说明。
+    
+    Returns:
+        Any: 返回值说明。
+    """
 
 
-def secret_present(value: Any) -> bool:
     return bool(str(value or "").strip())
+    """执行 `secret_present` 相关逻辑。自动生成注释，请校验并补充。
+    
+    Args:
+        value (Any): 参数说明。
+    
+    Returns:
+        Any: 返回值说明。
+    """
 
 
-def normalize_mode(_incoming_mode: str | None) -> str:
     return "agent"
+    """执行 `normalize_mode` 相关逻辑。自动生成注释，请校验并补充。
+    
+    Args:
+        _incoming_mode (Any): 参数说明。
+    
+    Returns:
+        Any: 返回值说明。
+    """
 
 
 def build_tune_query_context(
@@ -111,6 +154,11 @@ def build_tune_query_context(
     request_id: str,
     trace_id: str,
 ) -> TuneQueryContext:
+    """构建tune query context。自动生成注释，请校验并补充。
+    
+    Returns:
+        Any: 返回值说明。
+    """
     req_id, trc_id = resolve_trace_ids(request_id, trace_id)
     requested_mode = str(mode or "agent")
     resolved_mode = normalize_mode(mode)
@@ -143,6 +191,11 @@ def build_tune_query_context(
 def emit_tune_chain_summary(
     *, req_id: str, trc_id: str, payload: TuneChainSummary
 ) -> None:
+    """执行 `emit_tune_chain_summary` 相关逻辑。自动生成注释，请校验并补充。
+    
+    Returns:
+        None: 无返回值。
+    """
     event_facade.emit_named_event(
         event_type="tune_chain_summary",
         request_id=req_id,
@@ -154,6 +207,11 @@ def emit_tune_chain_summary(
 def build_tune_success_summary_payload(
     *, q: TuneQueryContext, out: TuneServiceResult
 ) -> TuneChainSummary:
+    """构建tune success summary payload。自动生成注释，请校验并补充。
+    
+    Returns:
+        Any: 返回值说明。
+    """
     raw_agent_debug = out.raw.get("agent_debug")
     agent_debug: dict[str, Any] = (
         cast(dict[str, Any], raw_agent_debug)
@@ -191,6 +249,11 @@ def build_tune_error_summary_payload(
     out: TuneServiceResult | None = None,
     error: str | None = None,
 ) -> TuneChainSummary:
+    """构建tune error summary payload。自动生成注释，请校验并补充。
+    
+    Returns:
+        Any: 返回值说明。
+    """
     total_elapsed_ms = round(
         (time.perf_counter() - q.endpoint_started) * 1000.0,
         2,
@@ -231,6 +294,11 @@ def build_tune_error_summary_payload(
 def emit_tune_final_summary_trace(
     *, trace: TraceSession, out: TuneServiceResult
 ) -> None:
+    """执行 `emit_tune_final_summary_trace` 相关逻辑。自动生成注释，请校验并补充。
+    
+    Returns:
+        None: 无返回值。
+    """
     summary = TuneTraceSummary(
         ok=out.ok,
         mode=out.mode,
@@ -266,6 +334,11 @@ def _run_tune_service(
     use_llm: str,
     llm_api_key: str,
 ) -> TuneServiceResult:
+    """执行 `_run_tune_service` 相关逻辑。自动生成注释，请校验并补充。
+    
+    Returns:
+        Any: 返回值说明。
+    """
     raw_out = agent_tuning_service.run_audio_tune(
         upload_file=file,
         mode=q.requested_mode,
@@ -295,6 +368,11 @@ def _run_tune_service(
 def _handle_tune_success(
     *, q: TuneQueryContext, trace: TraceSession, out: TuneServiceResult
 ) -> dict[str, Any]:
+    """执行 `_handle_tune_success` 相关逻辑。自动生成注释，请校验并补充。
+    
+    Returns:
+        Any: 返回值说明。
+    """
     log_info(
         logger,
         (
@@ -330,6 +408,11 @@ def _handle_tune_success(
 def _handle_tune_service_error(
     *, q: TuneQueryContext, trace: TraceSession, out: TuneServiceResult
 ) -> dict[str, Any]:
+    """执行 `_handle_tune_service_error` 相关逻辑。自动生成注释，请校验并补充。
+    
+    Returns:
+        Any: 返回值说明。
+    """
     log_info(
         logger,
         "trace_summary endpoint=audio_tune_endpoint service_failed error=%s",
@@ -358,6 +441,11 @@ def _handle_tune_service_error(
 def _handle_tune_exception(
     *, q: TuneQueryContext, trace: TraceSession, err: Exception
 ) -> dict[str, Any]:
+    """执行 `_handle_tune_exception` 相关逻辑。自动生成注释，请校验并补充。
+    
+    Returns:
+        Any: 返回值说明。
+    """
     tb = traceback.format_exc()
     log_info(
         logger,
@@ -403,6 +491,11 @@ def handle_audio_tune_endpoint(
     request_id: str,
     trace_id: str,
 ):
+    """处理audio tune endpoint。自动生成注释，请校验并补充。
+    
+    Returns:
+        Any: 返回值说明。
+    """
     q = build_tune_query_context(
         file=file,
         mode=mode,
@@ -482,6 +575,22 @@ def audio_tune_endpoint(
     request_id: str = Form(""),
     trace_id: str = Form(""),
 ):
+    """执行 `audio_tune_endpoint` 相关逻辑。自动生成注释，请校验并补充。
+    
+    Args:
+        file (Any): 参数说明。
+        mode (Any): 参数说明。
+        max_steps (Any): 参数说明。
+        min_step_ms (Any): 参数说明。
+        prompt (Any): 参数说明。
+        use_llm (Any): 参数说明。
+        llm_api_key (Any): 参数说明。
+        request_id (Any): 参数说明。
+        trace_id (Any): 参数说明。
+    
+    Returns:
+        Any: 返回值说明。
+    """
     return handle_audio_tune_endpoint(
         file=file,
         mode=mode,
@@ -508,6 +617,22 @@ async def audio_ab_judge_endpoint(
     request_id: str = Form(""),
     trace_id: str = Form(""),
 ):
+    """执行 `audio_ab_judge_endpoint` 相关逻辑。自动生成注释，请校验并补充。
+    
+    Args:
+        before_file (Any): 参数说明。
+        after_file (Any): 参数说明。
+        prompt (Any): 参数说明。
+        mime_type (Any): 参数说明。
+        before_mime_type (Any): 参数说明。
+        after_mime_type (Any): 参数说明。
+        llm_api_key (Any): 参数说明。
+        request_id (Any): 参数说明。
+        trace_id (Any): 参数说明。
+    
+    Returns:
+        Any: 返回值说明。
+    """
     return await handle_audio_ab_judge_endpoint(
         before_file=before_file,
         after_file=after_file,
@@ -533,6 +658,11 @@ async def handle_audio_ab_judge_endpoint(
     request_id: str,
     trace_id: str,
 ):
+    """处理audio ab judge endpoint。自动生成注释，请校验并补充。
+    
+    Returns:
+        Any: 返回值说明。
+    """
     resolved_mime = str(mime_type or "").strip()
     resolved_before_mime = (
         str(before_mime_type or "").strip()

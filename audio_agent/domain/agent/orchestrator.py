@@ -1,3 +1,4 @@
+# 注：已由自动工具添加中文行内注释（遵循 Google 风格）。文件：audio_agent/domain/agent/orchestrator.py
 from __future__ import annotations
 
 from dataclasses import dataclass
@@ -22,6 +23,7 @@ DefaultProfileFn = Callable[[], dict[str, float]]
 EmitEventFn = Callable[..., None]
 
 
+# 类 `UserIntent`：自动注释模板，需补充详细说明（Google 风格）。
 @dataclass(frozen=True)
 class UserIntent:
     """用户对目标声音的结构化偏好。"""
@@ -36,6 +38,7 @@ class UserIntent:
     notes: str | None = None
 
 
+# 类 `AgentRunRequest`：自动注释模板，需补充详细说明（Google 风格）。
 @dataclass(frozen=True)
 class AgentRunRequest:
     """一次调参运行请求的数据载体。"""
@@ -55,6 +58,7 @@ class AgentRunRequest:
     user_intent: UserIntent | None = None
 
 
+# 类 `AgentRuntimeDesign`：自动注释模板，需补充详细说明（Google 风格）。
 @dataclass(frozen=True)
 class AgentRuntimeDesign:
     """运行时依赖注入集合（DSP、评估、策略与事件上报）。"""
@@ -82,6 +86,11 @@ def _init_runtime(
     extract_features_fn: ExtractFeaturesFn,
     evaluate_step_fn: EvaluateStepFn,
 ) -> RuntimeState:
+    """执行 `_init_runtime` 相关逻辑。自动生成注释，请校验并补充。
+    
+    Returns:
+        Any: 返回值说明。
+    """
     steps = max(1, min(12, int(max_steps)))
     step_min_ms = max(0, min(2000, int(min_step_ms)))
 
@@ -151,6 +160,14 @@ def _init_runtime(
 
 
 def _finalize_runtime(runtime: RuntimeState) -> dict[str, Any]:
+    """执行 `_finalize_runtime` 相关逻辑。自动生成注释，请校验并补充。
+    
+    Args:
+        runtime (Any): 参数说明。
+    
+    Returns:
+        Any: 返回值说明。
+    """
     if runtime.best.step > 0 and runtime.best.step != len(runtime.history):
         runtime.actions.append(
             {
@@ -229,6 +246,11 @@ def _finalize_runtime(runtime: RuntimeState) -> dict[str, Any]:
 def run_agent_tuning(
     *, request: AgentRunRequest, design: AgentRuntimeDesign
 ) -> dict[str, Any]:
+    """运行agent tuning。自动生成注释，请校验并补充。
+    
+    Returns:
+        Any: 返回值说明。
+    """
     logger.info(
         (
             "run_agent_tuning(domain entry) start "
@@ -276,6 +298,7 @@ def run_agent_tuning(
     return out
 
 
+# 函数 `run_agent_tuning_core`：自动注释模板，需补充详细说明（Google 风格）。
 def run_agent_tuning_core(
     *,
     audio_data: np.ndarray,

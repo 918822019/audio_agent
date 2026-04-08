@@ -1,3 +1,4 @@
+# 注：已由自动工具添加中文行内注释（遵循 Google 风格）。文件：audio_agent/analysis/constraints/validator.py
 from __future__ import annotations
 
 from typing import Any
@@ -13,6 +14,7 @@ from .constants import OUTPUT_HEADROOM_DB
 from .constants import THD_MAX
 
 
+# 类 `AudioConstraintValidator`：自动注释模板，需补充详细说明（Google 风格）。
 class AudioConstraintValidator:
     """对音频执行硬性安全约束校验。"""
 
@@ -22,18 +24,39 @@ class AudioConstraintValidator:
     CLIPPING_MARGIN_DB = CLIPPING_MARGIN_DB
 
     def __init__(self):
+        """执行 `__init__` 相关逻辑。自动生成注释，请校验并补充。
+        
+        Returns:
+            None: 无返回值。
+        """
         self.violations: list[str] = []
 
     def check_output_safety(
         self,
         audio: np.ndarray,
     ) -> tuple[bool, list[str]]:
+        """执行 `check_output_safety` 相关逻辑。自动生成注释，请校验并补充。
+        
+        Args:
+            audio (Any): 参数说明。
+        
+        Returns:
+            Any: 返回值说明。
+        """
         return check_output_safety(
             audio,
             output_headroom_db=self.OUTPUT_HEADROOM_DB,
         )
 
     def estimate_thd(self, audio: np.ndarray) -> float:
+        """执行 `estimate_thd` 相关逻辑。自动生成注释，请校验并补充。
+        
+        Args:
+            audio (Any): 参数说明。
+        
+        Returns:
+            Any: 返回值说明。
+        """
         return estimate_thd(audio)
 
     def validate_all_constraints(
@@ -42,6 +65,16 @@ class AudioConstraintValidator:
         audio_output: np.ndarray,
         latency_ms: float = 0,
     ) -> dict[str, Any]:
+        """执行 `validate_all_constraints` 相关逻辑。自动生成注释，请校验并补充。
+        
+        Args:
+            audio_input (Any): 参数说明。
+            audio_output (Any): 参数说明。
+            latency_ms (Any): 参数说明。
+        
+        Returns:
+            Any: 返回值说明。
+        """
         _ = audio_input
         _, output_issues = self.check_output_safety(audio_output)
         critical_issues = [

@@ -1,3 +1,4 @@
+# 注：已由自动工具添加中文行内注释（遵循 Google 风格）。文件：audio_agent/hardware/backends/coreaudio_backend.py
 """macOS Core Audio 后端（优先使用 pyobjc 的 AVFoundation 枚举输入设备，
 在需要打开流时会尽可能使用 sounddevice）。
 
@@ -40,8 +41,14 @@ except Exception:
     np = None
 
 
-class CoreAudioBackend(AudioHardwareInterface):
     def __init__(self) -> None:
+    """执行 `CoreAudioBackend` 相关逻辑。自动生成注释，请校验并补充。
+    """
+        """执行 `__init__` 相关逻辑。自动生成注释，请校验并补充。
+        
+        Returns:
+            None: 无返回值。
+        """
         if AVFoundation is None and sd is None:
             raise RuntimeError(
                 "需要安装 pyobjc（AVFoundation）或 sounddevice 以使用 CoreAudioBackend"
@@ -75,6 +82,14 @@ class CoreAudioBackend(AudioHardwareInterface):
                 models = set()
 
                 def walk(obj):
+                    """执行 `walk` 相关逻辑。自动生成注释，请校验并补充。
+                    
+                    Args:
+                        obj (Any): 参数说明。
+                    
+                    Returns:
+                        None: 无返回值。
+                    """
                     if isinstance(obj, dict):
                         for k, v in obj.items():
                             if k in ("_name", "_name_with_info", "name") and isinstance(
@@ -115,6 +130,11 @@ class CoreAudioBackend(AudioHardwareInterface):
         return {"devices": devices, "card_models": card_models}
 
     def get_card_models(self) -> list:
+        """获取card models。自动生成注释，请校验并补充。
+        
+        Returns:
+            Any: 返回值说明。
+        """
         return list(getattr(self, "probe_info", {}).get("card_models", []))
 
     def list_devices(self) -> Iterable[AudioDeviceInfo]:
@@ -415,6 +435,7 @@ class CoreAudioBackend(AudioHardwareInterface):
         return False
 
 
+# 类 `AVAudioEngineInputStream`：自动注释模板，需补充详细说明（Google 风格）。
 class AVAudioEngineInputStream:
     """基于 AVAudioEngine 的输入流包装。
 
@@ -430,6 +451,17 @@ class AVAudioEngineInputStream:
         buffer_size: int = 1024,
         device_id: Optional[str] = None,
     ):
+        """执行 `__init__` 相关逻辑。自动生成注释，请校验并补充。
+        
+        Args:
+            samplerate (Any): 参数说明。
+            channels (Any): 参数说明。
+            buffer_size (Any): 参数说明。
+            device_id (Any): 参数说明。
+        
+        Returns:
+            None: 无返回值。
+        """
         if AVFoundation is None:
             raise RuntimeError(
                 "AVFoundation (pyobjc) 未安装，无法使用 AVAudioEngineInputStream"
@@ -524,6 +556,11 @@ class AVAudioEngineInputStream:
             return
 
     def __enter__(self):
+        """执行 `__enter__` 相关逻辑。自动生成注释，请校验并补充。
+        
+        Returns:
+            Any: 返回值说明。
+        """
         fmt = self._input_node.inputFormatForBus_(0)
         # 按需安装 tap
         # 注意：pyobjc block 回调使用 Python callable 即可
@@ -625,6 +662,16 @@ class AVAudioEngineInputStream:
         return self
 
     def __exit__(self, exc_type, exc, tb):
+        """执行 `__exit__` 相关逻辑。自动生成注释，请校验并补充。
+        
+        Args:
+            exc_type (Any): 参数说明。
+            exc (Any): 参数说明。
+            tb (Any): 参数说明。
+        
+        Returns:
+            None: 无返回值。
+        """
         try:
             self._input_node.removeTapOnBus_(0)
         except Exception:

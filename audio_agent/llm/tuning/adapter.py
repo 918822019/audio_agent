@@ -1,3 +1,4 @@
+# 注：已由自动工具添加中文行内注释（遵循 Google 风格）。文件：audio_agent/llm/tuning/adapter.py
 from __future__ import annotations
 
 # flake8: noqa: E203,E501
@@ -35,6 +36,14 @@ class AbJudgeError(RuntimeError):
         code: str | None = None,
         preview: str | None = None,
     ):
+        """执行 `__init__` 相关逻辑。自动生成注释，请校验并补充。
+        
+        Args:
+            message (Any): 参数说明。
+        
+        Returns:
+            None: 无返回值。
+        """
         super().__init__(message)
         self.code = normalize_error_code(code)
         self.preview = preview
@@ -53,6 +62,11 @@ _post_json_with_retry = llm_api.post_json_with_retry
 
 
 def maybe_load_env_file() -> None:
+    """执行 `maybe_load_env_file` 相关逻辑。自动生成注释，请校验并补充。
+    
+    Returns:
+        None: 无返回值。
+    """
     if os.environ.get("LLM_API_KEY") or os.environ.get("OPENAI_API_KEY"):
         return
     try:
@@ -78,6 +92,14 @@ def maybe_load_env_file() -> None:
 
 
 def extract_first_json_object(text: str) -> str | None:
+    """提取first json object。自动生成注释，请校验并补充。
+    
+    Args:
+        text (Any): 参数说明。
+    
+    Returns:
+        Any: 返回值说明。
+    """
     depth = 0
     start = -1
     in_string = False
@@ -112,6 +134,14 @@ def extract_first_json_object(text: str) -> str | None:
 
 
 def extract_last_json_object(text: str) -> str | None:
+    """提取last json object。自动生成注释，请校验并补充。
+    
+    Args:
+        text (Any): 参数说明。
+    
+    Returns:
+        Any: 返回值说明。
+    """
     depth = 0
     end = -1
     in_string = False
@@ -138,6 +168,14 @@ def extract_last_json_object(text: str) -> str | None:
 
 
 def parse_llm_json_object(content: str) -> dict[str, Any]:
+    """解析llm json object。自动生成注释，请校验并补充。
+    
+    Args:
+        content (Any): 参数说明。
+    
+    Returns:
+        Any: 返回值说明。
+    """
     text = str(content or "").strip()
     if not text:
         raise ValueError("empty_llm_content")
@@ -172,6 +210,14 @@ def parse_llm_json_object(content: str) -> dict[str, Any]:
 
 
 def parse_llm_profile_from_text(content: str) -> dict[str, Any]:
+    """解析llm profile from text。自动生成注释，请校验并补充。
+    
+    Args:
+        content (Any): 参数说明。
+    
+    Returns:
+        Any: 返回值说明。
+    """
     text = str(content or "")
     if not text.strip():
         raise ValueError("empty_llm_content")
@@ -213,6 +259,15 @@ def parse_llm_profile_from_text(content: str) -> dict[str, Any]:
 
 
 def _sanitize_thought_short(text: str, max_len: int = 120) -> str:
+    """执行 `_sanitize_thought_short` 相关逻辑。自动生成注释，请校验并补充。
+    
+    Args:
+        text (Any): 参数说明。
+        max_len (Any): 参数说明。
+    
+    Returns:
+        Any: 返回值说明。
+    """
     s = re.sub(r"\s+", " ", str(text or "")).strip()
     if not s:
         return "LLM 已返回，但未提供有效推理。"
@@ -221,11 +276,26 @@ def _sanitize_thought_short(text: str, max_len: int = 120) -> str:
     return s
 
 
-def _elapsed_ms(started: float) -> float:
     return round((time.perf_counter() - started) * 1000.0, 2)
+    """执行 `_elapsed_ms` 相关逻辑。自动生成注释，请校验并补充。
+    
+    Args:
+        started (Any): 参数说明。
+    
+    Returns:
+        Any: 返回值说明。
+    """
 
 
 def _log_retry_429(**kwargs: Any) -> None:
+    """执行 `_log_retry_429` 相关逻辑。自动生成注释，请校验并补充。
+    
+    Args:
+        **kwargs (Any): 参数说明。
+    
+    Returns:
+        None: 无返回值。
+    """
     _log_warning(
         ("llm_retry_on_429 attempt=%s max_retries=%s " "wait_s=%.2f code=%s reason=%s"),
         kwargs["attempt"],
@@ -237,6 +307,14 @@ def _log_retry_429(**kwargs: Any) -> None:
 
 
 def _log_retry_network_error(**kwargs: Any) -> None:
+    """执行 `_log_retry_network_error` 相关逻辑。自动生成注释，请校验并补充。
+    
+    Args:
+        **kwargs (Any): 参数说明。
+    
+    Returns:
+        None: 无返回值。
+    """
     _log_warning(
         (
             "llm_retry_on_network_error attempt=%s max_retries=%s "
@@ -262,6 +340,11 @@ def _numeric_fallback_result(
     error_code: str,
     attempt_trace: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
+    """执行 `_numeric_fallback_result` 相关逻辑。自动生成注释，请校验并补充。
+    
+    Returns:
+        Any: 返回值说明。
+    """
     fallback = numeric_step_fn(profile, features, target_center_db)
     fallback, hint_note = _apply_prompt_feedback_numeric_hint(
         fallback,
@@ -290,6 +373,14 @@ def _apply_prompt_feedback_numeric_hint(
     prompt_text: str,
     prompt_feedback: str,
 ) -> tuple[dict[str, float], str]:
+    """执行 `_apply_prompt_feedback_numeric_hint` 相关逻辑。自动生成注释，请校验并补充。
+    
+    Args:
+        profile (Any): 参数说明。
+    
+    Returns:
+        Any: 返回值说明。
+    """
     combined = (
         f"{str(prompt_text or '').strip()}\n" f"{str(prompt_feedback or '').strip()}"
     ).lower()
@@ -297,6 +388,16 @@ def _apply_prompt_feedback_numeric_hint(
     notes: list[str] = []
 
     def _adj(key: str, delta: float, note: str) -> None:
+        """执行 `_adj` 相关逻辑。自动生成注释，请校验并补充。
+        
+        Args:
+            key (Any): 参数说明。
+            delta (Any): 参数说明。
+            note (Any): 参数说明。
+        
+        Returns:
+            None: 无返回值。
+        """
         next_profile[key] = float(next_profile.get(key, 0.0)) + float(delta)
         notes.append(note)
 
@@ -342,6 +443,11 @@ def _build_chat_completions_body(
     temperature: float,
     max_tokens: int,
 ) -> dict[str, Any]:
+    """执行 `_build_chat_completions_body` 相关逻辑。自动生成注释，请校验并补充。
+    
+    Returns:
+        Any: 返回值说明。
+    """
     return {
         "model": model_name,
         "messages": [
@@ -360,6 +466,11 @@ def _build_responses_body(
     temperature: float,
     max_output_tokens: int,
 ) -> dict[str, Any]:
+    """执行 `_build_responses_body` 相关逻辑。自动生成注释，请校验并补充。
+    
+    Returns:
+        Any: 返回值说明。
+    """
     return {
         "model": model_name,
         "input": [
@@ -391,6 +502,23 @@ def _build_prompt_fallback_result(
     started: float | None = None,
     error: Exception | None = None,
 ) -> dict[str, Any]:
+    """执行 `_build_prompt_fallback_result` 相关逻辑。自动生成注释，请校验并补充。
+    
+    Args:
+        prompt (Any): 参数说明。
+        fallback_fn (Any): 参数说明。
+        reason (Any): 参数说明。
+        model_name (Any): 参数说明。
+        api_url (Any): 参数说明。
+        attempted (Any): 参数说明。
+        source (Any): 参数说明。
+        trace_reason (Any): 参数说明。
+        started (Any): 参数说明。
+        error (Any): 参数说明。
+    
+    Returns:
+        Any: 返回值说明。
+    """
     out = dict(fallback_fn(prompt))
     out["reason"] = reason
     trace = {
@@ -410,6 +538,15 @@ def _build_prompt_fallback_result(
 def _resolve_prompt_style_id(
     parsed: dict[str, Any], style_target_center_db: dict[str, float] | None
 ) -> str:
+    """执行 `_resolve_prompt_style_id` 相关逻辑。自动生成注释，请校验并补充。
+    
+    Args:
+        parsed (Any): 参数说明。
+        style_target_center_db (Any): 参数说明。
+    
+    Returns:
+        Any: 返回值说明。
+    """
     style_id = str(
         parsed.get("style_id") or parsed.get("parsed_style_id") or "natural_chat"
     )
@@ -424,6 +561,17 @@ def llm_parse_prompt(
     style_fallback_fn: Callable[[str], dict[str, Any]] | None = None,
     api_key_override: str | None = None,
 ) -> dict[str, Any]:
+    """执行 `llm_parse_prompt` 相关逻辑。自动生成注释，请校验并补充。
+    
+    Args:
+        prompt (Any): 参数说明。
+        style_target_center_db (Any): 参数说明。
+        style_fallback_fn (Any): 参数说明。
+        api_key_override (Any): 参数说明。
+    
+    Returns:
+        Any: 返回值说明。
+    """
     style_target_center_db = style_target_center_db or {}
     fallback_fn = style_fallback_fn or (
         lambda _p: {
@@ -542,6 +690,11 @@ def _resolve_llm_step_config(
     request_api_key: str | None,
     llm_api_key: str | None,
 ) -> dict[str, Any]:
+    """执行 `_resolve_llm_step_config` 相关逻辑。自动生成注释，请校验并补充。
+    
+    Returns:
+        Any: 返回值说明。
+    """
     return {
         "model_name": os.environ.get("LLM_MODEL", "gpt-4o-mini"),
         "api_key_resolved": (
@@ -568,10 +721,28 @@ def _resolve_llm_step_config(
 def _build_llm_attempt_plan(
     api_url: str, response_api_url: str
 ) -> list[tuple[str, str]]:
+    """执行 `_build_llm_attempt_plan` 相关逻辑。自动生成注释，请校验并补充。
+    
+    Args:
+        api_url (Any): 参数说明。
+        response_api_url (Any): 参数说明。
+    
+    Returns:
+        Any: 返回值说明。
+    """
     attempts: list[tuple[str, str]] = []
     seen: set[tuple[str, str]] = set()
 
     def _add_attempt(style: str, url: str) -> None:
+        """执行 `_add_attempt` 相关逻辑。自动生成注释，请校验并补充。
+        
+        Args:
+            style (Any): 参数说明。
+            url (Any): 参数说明。
+        
+        Returns:
+            None: 无返回值。
+        """
         u = str(url or "").strip()
         if not u:
             return
@@ -582,6 +753,14 @@ def _build_llm_attempt_plan(
         attempts.append(key)
 
     def _to_base(url: str) -> str:
+        """执行 `_to_base` 相关逻辑。自动生成注释，请校验并补充。
+        
+        Args:
+            url (Any): 参数说明。
+        
+        Returns:
+            Any: 返回值说明。
+        """
         base = re.sub(r"/chat/completions/?$", "", url, flags=re.IGNORECASE)
         base = re.sub(r"/messages/?$", "", base, flags=re.IGNORECASE)
         base = re.sub(
@@ -625,6 +804,11 @@ def _build_llm_step_user_content(
     agent_tools: dict[str, dict[str, Any]],
     eq_target: dict[str, float] | None = None,
 ) -> str:
+    """执行 `_build_llm_step_user_content` 相关逻辑。自动生成注释，请校验并补充。
+    
+    Returns:
+        Any: 返回值说明。
+    """
     history_tail = history[-3:] if len(history) > 3 else history
     tools_desc = "\n".join(
         (
@@ -697,6 +881,11 @@ def llm_step_agent_profile(
     llm_api_key: str | None = None,
     eq_target: dict[str, float] | None = None,
 ) -> dict[str, Any]:
+    """执行 `llm_step_agent_profile` 相关逻辑。自动生成注释，请校验并补充。
+    
+    Returns:
+        Any: 返回值说明。
+    """
     parsed_prompt = dict(parsed_prompt or {})
     maybe_load_env_file()
     cfg = _resolve_llm_step_config(
@@ -1234,6 +1423,7 @@ def llm_step_agent_profile(
         )
 
 
+# 函数 `_compress_audio_for_ab_judge`：自动注释模板，需补充详细说明（Google 风格）。
 def _compress_audio_for_ab_judge(
     audio_base64: str,
     source_format: str = "wav",
@@ -1309,6 +1499,11 @@ def llm_ab_judge_audio_pair(
     after_mime_type: str | None = None,
     api_key_override: str | None = None,
 ) -> dict[str, Any]:
+    """执行 `llm_ab_judge_audio_pair` 相关逻辑。自动生成注释，请校验并补充。
+    
+    Returns:
+        Any: 返回值说明。
+    """
     maybe_load_env_file()
     primary_model = str(os.environ.get("AB_JUDGE_MODEL") or "").strip()
     fallback_model = str(os.environ.get("LLM_MODEL") or "").strip()
@@ -1346,6 +1541,14 @@ def llm_ab_judge_audio_pair(
         raise RuntimeError("ab_judge_missing_api_key")
 
     def _normalize_audio_mime(value: str | None) -> str:
+        """执行 `_normalize_audio_mime` 相关逻辑。自动生成注释，请校验并补充。
+        
+        Args:
+            value (Any): 参数说明。
+        
+        Returns:
+            Any: 返回值说明。
+        """
         candidate = str(value or "").strip().lower()
         if candidate:
             return candidate
@@ -1353,6 +1556,14 @@ def llm_ab_judge_audio_pair(
         return fallback or "audio/wav"
 
     def _mime_to_audio_format(value: str) -> str:
+        """执行 `_mime_to_audio_format` 相关逻辑。自动生成注释，请校验并补充。
+        
+        Args:
+            value (Any): 参数说明。
+        
+        Returns:
+            Any: 返回值说明。
+        """
         mime_value = str(value or "audio/wav").strip().lower()
         if "wav" in mime_value:
             return "wav"
@@ -1413,10 +1624,26 @@ def llm_ab_judge_audio_pair(
     audio_format_rejected = False
 
     def _is_gemini_model(name: str) -> bool:
+        """执行 `_is_gemini_model` 相关逻辑。自动生成注释，请校验并补充。
+        
+        Args:
+            name (Any): 参数说明。
+        
+        Returns:
+            Any: 返回值说明。
+        """
         low = str(name or "").lower()
         return "gemini" in low
 
     def _build_gemini_body(model_name: str) -> dict[str, Any]:
+        """执行 `_build_gemini_body` 相关逻辑。自动生成注释，请校验并补充。
+        
+        Args:
+            model_name (Any): 参数说明。
+        
+        Returns:
+            Any: 返回值说明。
+        """
         return {
             "model": model_name,
             "contents": {
@@ -1460,6 +1687,15 @@ def llm_ab_judge_audio_pair(
     ]
 
     def _build_openai_body(model_name: str, style: str) -> dict[str, Any]:
+        """执行 `_build_openai_body` 相关逻辑。自动生成注释，请校验并补充。
+        
+        Args:
+            model_name (Any): 参数说明。
+            style (Any): 参数说明。
+        
+        Returns:
+            Any: 返回值说明。
+        """
         if style == "responses":
             return {
                 "model": model_name,
@@ -1742,6 +1978,14 @@ def llm_ab_judge_audio_pair(
     content = extract_llm_message_content(response_text)
 
     def _parse_ab_judge_text_fallback(text: str) -> dict[str, Any] | None:
+        """执行 `_parse_ab_judge_text_fallback` 相关逻辑。自动生成注释，请校验并补充。
+        
+        Args:
+            text (Any): 参数说明。
+        
+        Returns:
+            Any: 返回值说明。
+        """
         s = str(text or "").strip()
         if not s:
             return None
@@ -1873,6 +2117,15 @@ def llm_ab_judge_audio_pair(
     scores_obj = parsed.get("scores") if isinstance(parsed.get("scores"), dict) else {}
 
     def _pick_score_value(d: dict[str, Any], keys: tuple[str, ...]) -> Any:
+        """执行 `_pick_score_value` 相关逻辑。自动生成注释，请校验并补充。
+        
+        Args:
+            d (Any): 参数说明。
+            keys (Any): 参数说明。
+        
+        Returns:
+            Any: 返回值说明。
+        """
         for key in keys:
             if key in d:
                 return d.get(key)

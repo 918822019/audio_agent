@@ -1,23 +1,48 @@
+# 注：已由自动工具添加中文行内注释（遵循 Google 风格）。文件：audio_agent/api/services/tuning/contracts/result_models.py
 from __future__ import annotations
 
 from dataclasses import dataclass
 from typing import Any, Mapping
 
 
-def _as_dict(value: Any) -> dict[str, Any]:
     return dict(value) if isinstance(value, Mapping) else {}
+    """执行 `_as_dict` 相关逻辑。自动生成注释，请校验并补充。
+    
+    Args:
+        value (Any): 参数说明。
+    
+    Returns:
+        Any: 返回值说明。
+    """
 
 
-def _as_list(value: Any) -> list[Any]:
     return list(value) if isinstance(value, list) else []
+    """执行 `_as_list` 相关逻辑。自动生成注释，请校验并补充。
+    
+    Args:
+        value (Any): 参数说明。
+    
+    Returns:
+        Any: 返回值说明。
+    """
 
 
 def _compact(data: dict[str, Any]) -> dict[str, Any]:
+    """执行 `_compact` 相关逻辑。自动生成注释，请校验并补充。
+    
+    Args:
+        data (Any): 参数说明。
+    
+    Returns:
+        Any: 返回值说明。
+    """
     return {key: value for key, value in data.items() if value is not None}
 
 
 @dataclass(frozen=True)
 class TuneServiceResult:
+    """执行 `TuneServiceResult` 相关逻辑。自动生成注释，请校验并补充。
+    """
     raw: dict[str, Any]
     ok: bool
     mode: str | None
@@ -35,6 +60,14 @@ class TuneServiceResult:
 
     @classmethod
     def from_dict(cls, raw: Mapping[str, Any] | None) -> TuneServiceResult:
+        """执行 `from_dict` 相关逻辑。自动生成注释，请校验并补充。
+        
+        Args:
+            raw (Any): 参数说明。
+        
+        Returns:
+            Any: 返回值说明。
+        """
         data = _as_dict(raw)
         best_step = data.get("best_step")
         best_score = data.get("best_score")
@@ -64,18 +97,35 @@ class TuneServiceResult:
 
     @property
     def history_count(self) -> int:
+        """执行 `history_count` 相关逻辑。自动生成注释，请校验并补充。
+        
+        Returns:
+            Any: 返回值说明。
+        """
         return len(self.history)
 
     @property
     def actions_count(self) -> int:
+        """执行 `actions_count` 相关逻辑。自动生成注释，请校验并补充。
+        
+        Returns:
+            Any: 返回值说明。
+        """
         return len(self.actions)
 
     def to_dict(self) -> dict[str, Any]:
+        """执行 `to_dict` 相关逻辑。自动生成注释，请校验并补充。
+        
+        Returns:
+            Any: 返回值说明。
+        """
         return dict(self.raw)
 
 
 @dataclass(frozen=True)
 class ABJudgeServiceResult:
+    """执行 `ABJudgeServiceResult` 相关逻辑。自动生成注释，请校验并补充。
+    """
     raw: dict[str, Any]
     ok: bool
     winner: str | None
@@ -87,6 +137,14 @@ class ABJudgeServiceResult:
 
     @classmethod
     def from_dict(cls, raw: Mapping[str, Any] | None) -> ABJudgeServiceResult:
+        """执行 `from_dict` 相关逻辑。自动生成注释，请校验并补充。
+        
+        Args:
+            raw (Any): 参数说明。
+        
+        Returns:
+            Any: 返回值说明。
+        """
         data = _as_dict(raw)
         confidence = data.get("confidence")
         elapsed_ms = data.get("elapsed_ms")
@@ -108,11 +166,18 @@ class ABJudgeServiceResult:
         )
 
     def to_dict(self) -> dict[str, Any]:
+        """执行 `to_dict` 相关逻辑。自动生成注释，请校验并补充。
+        
+        Returns:
+            Any: 返回值说明。
+        """
         return dict(self.raw)
 
 
 @dataclass(frozen=True)
 class TuneChainSummary:
+    """执行 `TuneChainSummary` 相关逻辑。自动生成注释，请校验并补充。
+    """
     ok: bool
     endpoint: str
     requested_mode: str
@@ -131,6 +196,11 @@ class TuneChainSummary:
     error_code: str | None = None
 
     def to_payload(self) -> dict[str, Any]:
+        """执行 `to_payload` 相关逻辑。自动生成注释，请校验并补充。
+        
+        Returns:
+            Any: 返回值说明。
+        """
         return _compact(
             {
                 "ok": self.ok,
@@ -155,6 +225,8 @@ class TuneChainSummary:
 
 @dataclass(frozen=True)
 class TuneTraceSummary:
+    """执行 `TuneTraceSummary` 相关逻辑。自动生成注释，请校验并补充。
+    """
     ok: bool
     mode: str | None
     history_len: int
@@ -169,6 +241,11 @@ class TuneTraceSummary:
     audio_base64_len: int
 
     def to_fields(self) -> dict[str, Any]:
+        """执行 `to_fields` 相关逻辑。自动生成注释，请校验并补充。
+        
+        Returns:
+            Any: 返回值说明。
+        """
         return {
             "ok": self.ok,
             "steps": self.history_len,
@@ -177,6 +254,11 @@ class TuneTraceSummary:
         }
 
     def to_io_out(self) -> dict[str, Any]:
+        """执行 `to_io_out` 相关逻辑。自动生成注释，请校验并补充。
+        
+        Returns:
+            Any: 返回值说明。
+        """
         return {
             "ok": self.ok,
             "mode": self.mode,
@@ -195,6 +277,8 @@ class TuneTraceSummary:
 
 @dataclass(frozen=True)
 class ABJudgeTraceSummary:
+    """执行 `ABJudgeTraceSummary` 相关逻辑。自动生成注释，请校验并补充。
+    """
     ok: bool
     winner: str | None
     confidence: float | None
@@ -203,6 +287,11 @@ class ABJudgeTraceSummary:
     reason_preview: str
 
     def to_io_out(self) -> dict[str, Any]:
+        """执行 `to_io_out` 相关逻辑。自动生成注释，请校验并补充。
+        
+        Returns:
+            Any: 返回值说明。
+        """
         return {
             "ok": self.ok,
             "winner": self.winner,

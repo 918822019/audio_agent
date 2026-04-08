@@ -1,3 +1,4 @@
+# 注：已由自动工具添加中文行内注释（遵循 Google 风格）。文件：audio_agent/domain/agent/stage/stages.py
 """Agent stages 分层门面导出（精简版）。
 
 将原先分散在多个 stage 文件中的逻辑集中到本文件，减少文件数量与跨文件跳转成本。
@@ -40,6 +41,11 @@ def stage_evaluate_and_track(
     evaluate_step_fn: Callable[[dict[str, Any], float], dict[str, Any]],
     user_prompt: str | None = None,
 ) -> dict[str, Any]:
+    """执行 `stage_evaluate_and_track` 相关逻辑。自动生成注释，请校验并补充。
+    
+    Returns:
+        Any: 返回值说明。
+    """
     applied = apply_profile_fn(audio_data, profile)
     features = extract_features_fn(applied, samplerate)
     evaluation = evaluate_step_fn(features, target_center)
@@ -116,6 +122,11 @@ def collect_upload_tune_step_event(
     include_llm_used: bool = False,
     include_error_code: bool = False,
 ) -> None:
+    """执行 `collect_upload_tune_step_event` 相关逻辑。自动生成注释，请校验并补充。
+    
+    Returns:
+        None: 无返回值。
+    """
     payload: dict[str, Any] = {
         "step": step,
         "action": action,
@@ -148,6 +159,11 @@ def finalize_step_and_collect_event(
     include_llm_used: bool = False,
     include_error_code: bool = False,
 ) -> float:
+    """执行 `finalize_step_and_collect_event` 相关逻辑。自动生成注释，请校验并补充。
+    
+    Returns:
+        Any: 返回值说明。
+    """
     step_elapsed_ms = compute_step_elapsed_ms(step_started_at, step_min_ms)
     history[-1]["step_elapsed_ms"] = step_elapsed_ms
     history[-1]["thought"] = thought
@@ -189,6 +205,11 @@ def stop_iteration(
     include_error_code: bool = False,
     extra_action_fields: dict[str, Any] | None = None,
 ) -> str:
+    """停止iteration。自动生成注释，请校验并补充。
+    
+    Returns:
+        Any: 返回值说明。
+    """
     action_item: dict[str, Any] = {
         "step": step,
         "action": action_name,
@@ -227,6 +248,11 @@ def _early_stop_decision(
     good_small_fluct_count: int,
     no_improve_count: int,
 ) -> tuple[str, str, str] | None:
+    """执行 `_early_stop_decision` 相关逻辑。自动生成注释，请校验并补充。
+    
+    Returns:
+        Any: 返回值说明。
+    """
     fit = evaluation.get("fit", "unknown")
 
     if fit == "good":
@@ -264,6 +290,11 @@ def stage_try_early_stop(
     step_min_ms: int,
     domain_events: list[dict[str, Any]],
 ) -> str | None:
+    """执行 `stage_try_early_stop` 相关逻辑。自动生成注释，请校验并补充。
+    
+    Returns:
+        Any: 返回值说明。
+    """
     early_stop = _early_stop_decision(
         evaluation=evaluation,
         good_small_fluct_count=counters.good_small_fluct_count,
@@ -333,6 +364,11 @@ def stage_commit_or_stop(
     numeric_step_fn: Callable[..., dict[str, float]],
     decision_candidate: dict[str, Any],
 ) -> dict[str, Any]:
+    """执行 `stage_commit_or_stop` 相关逻辑。自动生成注释，请校验并补充。
+    
+    Returns:
+        Any: 返回值说明。
+    """
     step_reasoning = decision_candidate["step_reasoning"]
     step_llm_used = decision_candidate["step_llm_used"]
     llm_tool_name = decision_candidate["llm_tool_name"]

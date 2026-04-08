@@ -1,3 +1,4 @@
+# 注：已由自动工具添加中文行内注释（遵循 Google 风格）。文件：audio_agent/hardware/streams.py
 """通用输入流与缓冲管理。
 
 提供 `BufferedInputStream`：封装底层后端（优先使用 sounddevice 回调以获得低延迟），
@@ -20,6 +21,7 @@ import threading
 import time
 
 
+# 类 `BufferedInputStream`：自动注释模板，需补充详细说明（Google 风格）。
 class BufferedInputStream:
     """统一的输入流管理器。
 
@@ -40,6 +42,19 @@ class BufferedInputStream:
         frames_per_buffer: int = 1024,
         callback: Optional[Callable[[Any], None]] = None,
     ) -> None:
+        """执行 `__init__` 相关逻辑。自动生成注释，请校验并补充。
+        
+        Args:
+            backend (Any): 参数说明。
+            device_id (Any): 参数说明。
+            samplerate (Any): 参数说明。
+            channels (Any): 参数说明。
+            frames_per_buffer (Any): 参数说明。
+            callback (Any): 参数说明。
+        
+        Returns:
+            None: 无返回值。
+        """
         self.backend = backend
         self.device_id = device_id
         self.samplerate = samplerate
@@ -52,6 +67,17 @@ class BufferedInputStream:
         self._sd_stream = None
 
     def _sd_callback(self, indata, frames, timeinfo, status):
+        """执行 `_sd_callback` 相关逻辑。自动生成注释，请校验并补充。
+        
+        Args:
+            indata (Any): 参数说明。
+            frames (Any): 参数说明。
+            timeinfo (Any): 参数说明。
+            status (Any): 参数说明。
+        
+        Returns:
+            None: 无返回值。
+        """
         if self.callback is None:
             return
         if np is not None:
@@ -93,6 +119,11 @@ class BufferedInputStream:
         )
 
         def run():
+            """运行。自动生成注释，请校验并补充。
+            
+            Returns:
+                None: 无返回值。
+            """
             with stream:
                 while not self._stop_event.is_set():
                     try:

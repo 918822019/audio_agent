@@ -1,3 +1,4 @@
+# 注：已由自动工具添加中文行内注释（遵循 Google 风格）。文件：examples/api/ab_judge_real_call.py
 import argparse
 import json
 import mimetypes
@@ -8,6 +9,7 @@ from typing import Any
 import requests
 
 
+# 函数 `call_ab_judge`：自动注释模板，需补充详细说明（Google 风格）。
 def call_ab_judge(
     *,
     base_url: str,
@@ -63,6 +65,7 @@ def call_ab_judge(
     }
 
 
+# 函数 `main`：自动注释模板，需补充详细说明（Google 风格）。
 def main() -> int:
     parser = argparse.ArgumentParser(
         description="真实调用 /api/audio/ab_judge（multipart 文件直传）"

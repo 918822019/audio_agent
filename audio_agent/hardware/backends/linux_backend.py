@@ -1,3 +1,4 @@
+# 注：已由自动工具添加中文行内注释（遵循 Google 风格）。文件：audio_agent/hardware/backends/linux_backend.py
 """Linux 音频后端：优先使用 `sounddevice`（PortAudio/ALSA/JACK），作为 ALSA/JACK 的实用回退实现。"""
 
 from typing import Any, Iterable, Optional
@@ -10,14 +11,31 @@ except Exception:  # pragma: no cover - 可选依赖
 from ..abstraction import AudioHardwareInterface, AudioDeviceInfo
 
 
-class LinuxBackend(AudioHardwareInterface):
     def __init__(self, preferred_hostapi: Optional[str] = "ALSA") -> None:
+    """执行 `LinuxBackend` 相关逻辑。自动生成注释，请校验并补充。
+    """
+        """执行 `__init__` 相关逻辑。自动生成注释，请校验并补充。
+        
+        Args:
+            preferred_hostapi (Any): 参数说明。
+        
+        Returns:
+            None: 无返回值。
+        """
         if sd is None:
             raise RuntimeError("未检测到 sounddevice，请先执行 pip install sounddevice")
         self._preferred_hostapi = preferred_hostapi
         self._hostapi_id = self._select_hostapi(preferred_hostapi)
 
     def _select_hostapi(self, name_substring: Optional[str]) -> Optional[int]:
+        """执行 `_select_hostapi` 相关逻辑。自动生成注释，请校验并补充。
+        
+        Args:
+            name_substring (Any): 参数说明。
+        
+        Returns:
+            Any: 返回值说明。
+        """
         if name_substring is None:
             return None
         try:

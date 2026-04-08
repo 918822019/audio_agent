@@ -1,3 +1,4 @@
+# 注：已由自动工具添加中文行内注释（遵循 Google 风格）。文件：audio_agent/logs.py
 from __future__ import annotations
 
 import inspect
@@ -33,6 +34,14 @@ _LOG_FORMAT = (
 
 
 def _ensure_log_file_ready(file_path: Path) -> None:
+    """执行 `_ensure_log_file_ready` 相关逻辑。自动生成注释，请校验并补充。
+    
+    Args:
+        file_path (Any): 参数说明。
+    
+    Returns:
+        None: 无返回值。
+    """
     try:
         file_path.parent.mkdir(parents=True, exist_ok=True)
         if not file_path.exists():
@@ -46,6 +55,11 @@ def _ensure_log_file_ready(file_path: Path) -> None:
 
 
 def _current_trace_context() -> tuple[str, str]:
+    """执行 `_current_trace_context` 相关逻辑。自动生成注释，请校验并补充。
+    
+    Returns:
+        Any: 返回值说明。
+    """
     for module_name in _TRACE_CONTEXT_MODULES:
         events_module = sys.modules.get(module_name)
         if events_module is None:
@@ -66,6 +80,11 @@ def _current_trace_context() -> tuple[str, str]:
 
 
 def current_trace_ids() -> tuple[str, str]:
+    """执行 `current_trace_ids` 相关逻辑。自动生成注释，请校验并补充。
+    
+    Returns:
+        Any: 返回值说明。
+    """
     request_id, trace_id = _current_trace_context()
     return str(request_id or "-") or "-", str(trace_id or "-") or "-"
 
@@ -73,12 +92,25 @@ def current_trace_ids() -> tuple[str, str]:
 def _resolved_trace_ids(
     *, request_id: str | None = None, trace_id: str | None = None
 ) -> tuple[str, str]:
+    """执行 `_resolved_trace_ids` 相关逻辑。自动生成注释，请校验并补充。
+    
+    Returns:
+        Any: 返回值说明。
+    """
     if request_id is not None or trace_id is not None:
         return str(request_id or "-"), str(trace_id or "-")
     return current_trace_ids()
 
 
 def _patch_record(record: Any) -> None:
+    """执行 `_patch_record` 相关逻辑。自动生成注释，请校验并补充。
+    
+    Args:
+        record (Any): 参数说明。
+    
+    Returns:
+        None: 无返回值。
+    """
     extra = record["extra"]
 
     logger_name = str(
@@ -109,6 +141,16 @@ def log_debug(
     request_id: str | None = None,
     trace_id: str | None = None,
 ) -> None:
+    """执行 `log_debug` 相关逻辑。自动生成注释，请校验并补充。
+    
+    Args:
+        logger (Any): 参数说明。
+        msg (Any): 参数说明。
+        *args (Any): 参数说明。
+    
+    Returns:
+        None: 无返回值。
+    """
     req_id, trc_id = _resolved_trace_ids(
         request_id=request_id,
         trace_id=trace_id,
@@ -123,6 +165,16 @@ def log_info(
     request_id: str | None = None,
     trace_id: str | None = None,
 ) -> None:
+    """执行 `log_info` 相关逻辑。自动生成注释，请校验并补充。
+    
+    Args:
+        logger (Any): 参数说明。
+        msg (Any): 参数说明。
+        *args (Any): 参数说明。
+    
+    Returns:
+        None: 无返回值。
+    """
     req_id, trc_id = _resolved_trace_ids(
         request_id=request_id,
         trace_id=trace_id,
@@ -137,6 +189,16 @@ def log_warning(
     request_id: str | None = None,
     trace_id: str | None = None,
 ) -> None:
+    """执行 `log_warning` 相关逻辑。自动生成注释，请校验并补充。
+    
+    Args:
+        logger (Any): 参数说明。
+        msg (Any): 参数说明。
+        *args (Any): 参数说明。
+    
+    Returns:
+        None: 无返回值。
+    """
     req_id, trc_id = _resolved_trace_ids(
         request_id=request_id,
         trace_id=trace_id,
@@ -156,6 +218,16 @@ def log_error(
     trace_id: str | None = None,
     fields: dict[str, Any] | None = None,
 ) -> None:
+    """执行 `log_error` 相关逻辑。自动生成注释，请校验并补充。
+    
+    Args:
+        logger (Any): 参数说明。
+        msg (Any): 参数说明。
+        *args (Any): 参数说明。
+    
+    Returns:
+        None: 无返回值。
+    """
     req_id, trc_id = _resolved_trace_ids(
         request_id=request_id,
         trace_id=trace_id,
@@ -184,6 +256,16 @@ def log_exception(
     request_id: str | None = None,
     trace_id: str | None = None,
 ) -> None:
+    """执行 `log_exception` 相关逻辑。自动生成注释，请校验并补充。
+    
+    Args:
+        logger (Any): 参数说明。
+        msg (Any): 参数说明。
+        *args (Any): 参数说明。
+    
+    Returns:
+        None: 无返回值。
+    """
     req_id, trc_id = _resolved_trace_ids(
         request_id=request_id,
         trace_id=trace_id,
@@ -195,29 +277,75 @@ def log_exception(
     )
 
 
-def _record_logger_name(record: Any) -> str:
     return str(record["extra"].get("logger_name") or record.get("name") or "")
+    """执行 `_record_logger_name` 相关逻辑。自动生成注释，请校验并补充。
+    
+    Args:
+        record (Any): 参数说明。
+    
+    Returns:
+        Any: 返回值说明。
+    """
 
 
 def _matches_prefixes(record: Any, prefixes: tuple[str, ...]) -> bool:
+    """执行 `_matches_prefixes` 相关逻辑。自动生成注释，请校验并补充。
+    
+    Args:
+        record (Any): 参数说明。
+        prefixes (Any): 参数说明。
+    
+    Returns:
+        Any: 返回值说明。
+    """
     logger_name = _record_logger_name(record)
     return any(logger_name.startswith(prefix) for prefix in prefixes)
 
 
-def _backend_filter(record: Any) -> bool:
     return not _matches_prefixes(record, _LLM_PREFIXES + _TRACE_PREFIXES)
+    """执行 `_backend_filter` 相关逻辑。自动生成注释，请校验并补充。
+    
+    Args:
+        record (Any): 参数说明。
+    
+    Returns:
+        Any: 返回值说明。
+    """
 
 
-def _llm_filter(record: Any) -> bool:
     return _matches_prefixes(record, _LLM_PREFIXES)
+    """执行 `_llm_filter` 相关逻辑。自动生成注释，请校验并补充。
+    
+    Args:
+        record (Any): 参数说明。
+    
+    Returns:
+        Any: 返回值说明。
+    """
 
 
-def _trace_filter(record: Any) -> bool:
     return _matches_prefixes(record, _TRACE_PREFIXES)
+    """执行 `_trace_filter` 相关逻辑。自动生成注释，请校验并补充。
+    
+    Args:
+        record (Any): 参数说明。
+    
+    Returns:
+        Any: 返回值说明。
+    """
 
 
-class _InterceptHandler(py_logging.Handler):
     def emit(self, record: py_logging.LogRecord) -> None:
+    """执行 `_InterceptHandler` 相关逻辑。自动生成注释，请校验并补充。
+    """
+        """执行 `emit` 相关逻辑。自动生成注释，请校验并补充。
+        
+        Args:
+            record (Any): 参数说明。
+        
+        Returns:
+            None: 无返回值。
+        """
         try:
             level: str | int = _loguru_logger.level(record.levelname).name
         except Exception:
@@ -236,12 +364,28 @@ class _InterceptHandler(py_logging.Handler):
         ).opt(depth=depth, exception=record.exc_info,).log(level, record.getMessage())
 
 
-class LogBufferHandler(py_logging.Handler):
-    def __init__(self, buffer_ref: Any):
         super().__init__()
+    """执行 `LogBufferHandler` 相关逻辑。自动生成注释，请校验并补充。
+    """
+        """执行 `__init__` 相关逻辑。自动生成注释，请校验并补充。
+        
+        Args:
+            buffer_ref (Any): 参数说明。
+        
+        Returns:
+            None: 无返回值。
+        """
         self.buffer_ref = buffer_ref
 
     def emit(self, record: py_logging.LogRecord) -> None:
+        """执行 `emit` 相关逻辑。自动生成注释，请校验并补充。
+        
+        Args:
+            record (Any): 参数说明。
+        
+        Returns:
+            None: 无返回值。
+        """
         try:
             message = self.format(record)
         except Exception:
@@ -256,6 +400,15 @@ class LogBufferHandler(py_logging.Handler):
 
 
 def _configure_named_stdlib_logger(name: str, level: int) -> None:
+    """执行 `_configure_named_stdlib_logger` 相关逻辑。自动生成注释，请校验并补充。
+    
+    Args:
+        name (Any): 参数说明。
+        level (Any): 参数说明。
+    
+    Returns:
+        None: 无返回值。
+    """
     logger = py_logging.getLogger(name)
     logger.handlers = [_InterceptHandler()]
     logger.setLevel(level)
@@ -267,6 +420,14 @@ def attach_buffer_handler(
     *,
     min_level: int = py_logging.INFO,
 ) -> tuple[LogBufferHandler, int]:
+    """执行 `attach_buffer_handler` 相关逻辑。自动生成注释，请校验并补充。
+    
+    Args:
+        buffer_ref (Any): 参数说明。
+    
+    Returns:
+        Any: 返回值说明。
+    """
     root = py_logging.getLogger()
     previous_root_level = root.level
     if root.level > min_level:
@@ -283,6 +444,15 @@ def detach_buffer_handler(
     handler: LogBufferHandler | None,
     previous_root_level: int | None,
 ) -> None:
+    """执行 `detach_buffer_handler` 相关逻辑。自动生成注释，请校验并补充。
+    
+    Args:
+        handler (Any): 参数说明。
+        previous_root_level (Any): 参数说明。
+    
+    Returns:
+        None: 无返回值。
+    """
     if handler is None:
         return
 
@@ -300,6 +470,11 @@ def detach_buffer_handler(
 
 
 def configure_logging(*, force: bool = False, level_name: str | None = None) -> None:
+    """执行 `configure_logging` 相关逻辑。自动生成注释，请校验并补充。
+    
+    Returns:
+        None: 无返回值。
+    """
     resolved_level_name = str(
         level_name or os.environ.get("AUDIO_AGENT_LOG_LEVEL", "INFO")
     ).upper()
@@ -398,16 +573,41 @@ def configure_logging(*, force: bool = False, level_name: str | None = None) -> 
 
 
 def get_logger(name: str | None = None) -> py_logging.Logger:
+    """获取logger。自动生成注释，请校验并补充。
+    
+    Args:
+        name (Any): 参数说明。
+    
+    Returns:
+        Any: 返回值说明。
+    """
     configure_logging()
     return py_logging.getLogger(name or _DEFAULT_LOGGER_NAME)
 
 
 def add_sink(*args: Any, **kwargs: Any) -> int:
+    """执行 `add_sink` 相关逻辑。自动生成注释，请校验并补充。
+    
+    Args:
+        *args (Any): 参数说明。
+        **kwargs (Any): 参数说明。
+    
+    Returns:
+        Any: 返回值说明。
+    """
     configure_logging()
     return _loguru_logger.add(*args, **kwargs)
 
 
 def remove_sink(sink_id: int) -> None:
+    """执行 `remove_sink` 相关逻辑。自动生成注释，请校验并补充。
+    
+    Args:
+        sink_id (Any): 参数说明。
+    
+    Returns:
+        None: 无返回值。
+    """
     _loguru_logger.remove(sink_id)
 
 

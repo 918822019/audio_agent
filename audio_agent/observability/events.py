@@ -1,3 +1,4 @@
+# 注：已由自动工具添加中文行内注释（遵循 Google 风格）。文件：audio_agent/observability/events.py
 from typing import Any
 
 from fastapi import WebSocket
@@ -25,21 +26,54 @@ __all__ = [
 ]
 
 
-def _hub():
     return get_runtime_store().event_hub
+    """执行 `_hub` 相关逻辑。自动生成注释，请校验并补充。
+    
+    Returns:
+        Any: 返回值说明。
+    """
 
 
-async def register(ws: WebSocket) -> None:
     await _hub().register(ws)
+    """执行 `register` 相关逻辑。自动生成注释，请校验并补充。
+    
+    Args:
+        ws (Any): 参数说明。
+    
+    Returns:
+        None: 无返回值。
+    """
 
 
-async def unregister(ws: WebSocket) -> None:
     await _hub().unregister(ws)
+    """执行 `unregister` 相关逻辑。自动生成注释，请校验并补充。
+    
+    Args:
+        ws (Any): 参数说明。
+    
+    Returns:
+        None: 无返回值。
+    """
 
 
-async def broadcast(event: Any) -> None:
     await _hub().broadcast(event)
+    """执行 `broadcast` 相关逻辑。自动生成注释，请校验并补充。
+    
+    Args:
+        event (Any): 参数说明。
+    
+    Returns:
+        None: 无返回值。
+    """
 
 
 def notify(event: Any) -> None:
+    """执行 `notify` 相关逻辑。自动生成注释，请校验并补充。
+    
+    Args:
+        event (Any): 参数说明。
+    
+    Returns:
+        None: 无返回值。
+    """
     _hub().notify(event)

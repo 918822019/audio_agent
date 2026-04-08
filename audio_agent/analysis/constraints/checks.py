@@ -1,3 +1,4 @@
+# 注：已由自动工具添加中文行内注释（遵循 Google 风格）。文件：audio_agent/analysis/constraints/checks.py
 from __future__ import annotations
 
 from typing import Any
@@ -9,6 +10,15 @@ def check_output_safety(
     audio: np.ndarray,
     output_headroom_db: float,
 ) -> tuple[bool, list[str]]:
+    """执行 `check_output_safety` 相关逻辑。自动生成注释，请校验并补充。
+    
+    Args:
+        audio (Any): 参数说明。
+        output_headroom_db (Any): 参数说明。
+    
+    Returns:
+        Any: 返回值说明。
+    """
     issues: list[str] = []
 
     max_amplitude = np.abs(audio).max()
@@ -32,6 +42,14 @@ def check_output_safety(
 
 
 def estimate_thd(audio: np.ndarray) -> float:
+    """执行 `estimate_thd` 相关逻辑。自动生成注释，请校验并补充。
+    
+    Args:
+        audio (Any): 参数说明。
+    
+    Returns:
+        Any: 返回值说明。
+    """
     if len(audio) < 44100:
         audio = np.pad(audio, (0, 44100 - len(audio)), mode="constant")
     else:
@@ -66,6 +84,18 @@ def build_validation_result(
     latency_ms: float,
     thd: float,
 ) -> dict[str, Any]:
+    """构建validation result。自动生成注释，请校验并补充。
+    
+    Args:
+        audio_output (Any): 参数说明。
+        critical_issues (Any): 参数说明。
+        warnings (Any): 参数说明。
+        latency_ms (Any): 参数说明。
+        thd (Any): 参数说明。
+    
+    Returns:
+        Any: 返回值说明。
+    """
     max_amplitude = np.abs(audio_output).max()
     output_peak_db = 20 * np.log10(max_amplitude + 1e-8)
     rms_level = 20 * np.log10(np.sqrt(np.mean(audio_output**2)) + 1e-8)

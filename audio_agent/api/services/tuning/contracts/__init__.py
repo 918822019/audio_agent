@@ -1,3 +1,4 @@
+# 注：已由自动工具添加中文行内注释（遵循 Google 风格）。文件：audio_agent/api/services/tuning/contracts/__init__.py
 """调优结果契约子包。"""
 
 from .result_models import ABJudgeServiceResult

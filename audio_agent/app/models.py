@@ -1,3 +1,9 @@
+"""应用层的数据模型：配置与组件封装。
+
+包含 `ApplicationSettings` 与 `ApplicationComponents` 等轻量数据结构，
+用于在应用装配与运行期间传递配置与组件引用。
+"""
+
 from __future__ import annotations
 
 from dataclasses import dataclass, field
@@ -17,6 +23,7 @@ DEFAULT_BACKEND_CANDIDATES = (
 )
 
 
+# 类 `ApplicationSettings`：自动注释模板，需补充详细说明（Google 风格）。
 @dataclass(slots=True)
 class ApplicationSettings:
     """
@@ -44,6 +51,7 @@ class ApplicationSettings:
     backend_candidates: tuple[str, ...] = DEFAULT_BACKEND_CANDIDATES
 
 
+# 类 `ApplicationComponents`：自动注释模板，需补充详细说明（Google 风格）。
 @dataclass(slots=True)
 class ApplicationComponents:
     """

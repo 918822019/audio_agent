@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# 注：已由自动工具添加中文行内注释（遵循 Google 风格）。文件：tests/migrate_tests.py
 """迁移 tests 到分层目录的脚本。
 
 用法:
@@ -54,6 +55,7 @@ MAPPING: Dict[str, str] = {
 }
 
 
+# 函数 `plan_moves`：自动注释模板，需补充详细说明（Google 风格）。
 def plan_moves() -> List[Tuple[Path, Path]]:
     moves: List[Tuple[Path, Path]] = []
     for src_name, dst_rel in MAPPING.items():
@@ -67,12 +69,14 @@ def plan_moves() -> List[Tuple[Path, Path]]:
     return moves
 
 
+# 函数 `ensure_dirs`：自动注释模板，需补充详细说明（Google 风格）。
 def ensure_dirs(paths: List[Path]):
     for p in paths:
         d = p.parent
         d.mkdir(parents=True, exist_ok=True)
 
 
+# 函数 `apply_moves`：自动注释模板，需补充详细说明（Google 风格）。
 def apply_moves(moves: List[Tuple[Path, Path]], dry_run: bool = True):
     # 备份目录放在 tests/ 之外，避免 pytest 导入名冲突
     backup_dir = ROOT.parent / "tests_backup"
@@ -101,6 +105,7 @@ def apply_moves(moves: List[Tuple[Path, Path]], dry_run: bool = True):
         shutil.move(str(src), str(dst_abs))
 
 
+# 函数 `main`：自动注释模板，需补充详细说明（Google 风格）。
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--apply", action="store_true", help="执行迁移")

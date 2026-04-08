@@ -1,7 +1,9 @@
+# 注：已由自动工具添加中文行内注释（遵循 Google 风格）。文件：audio_agent/judgement/policies.py
 from typing import List, Dict, Any
 from .context import RuleResult, DecisionContext
 
 
+# 类 `BasePolicy`：自动注释模板，需补充详细说明（Google 风格）。
 class BasePolicy:
     """
     策略基类接口。
@@ -14,9 +16,19 @@ class BasePolicy:
     """
 
     def select(self, candidates: List[Any], context: DecisionContext) -> List[Any]:
+        """执行 `select` 相关逻辑。自动生成注释，请校验并补充。
+        
+        Args:
+            candidates (Any): 参数说明。
+            context (Any): 参数说明。
+        
+        Returns:
+            None: 无返回值。
+        """
         raise NotImplementedError()
 
 
+# 类 `SimplePolicy`：自动注释模板，需补充详细说明（Google 风格）。
 class SimplePolicy(BasePolicy):
     """
     简单策略：按优先级排序并返回最多 N 个动作。
@@ -30,6 +42,14 @@ class SimplePolicy(BasePolicy):
     """
 
     def __init__(self, max_actions: int = 3):
+        """执行 `__init__` 相关逻辑。自动生成注释，请校验并补充。
+        
+        Args:
+            max_actions (Any): 参数说明。
+        
+        Returns:
+            None: 无返回值。
+        """
         self.max_actions = max_actions
 
     def select(self, candidates: List[Any], context: DecisionContext) -> List[Any]:
@@ -46,6 +66,14 @@ class SimplePolicy(BasePolicy):
 
         # candidates 既可能是 dict，也可能是 RuleResult 对象
         def key_fn(a: Any) -> int:
+            """执行 `key_fn` 相关逻辑。自动生成注释，请校验并补充。
+            
+            Args:
+                a (Any): 参数说明。
+            
+            Returns:
+                Any: 返回值说明。
+            """
             if isinstance(a, RuleResult):
                 return -a.priority
             if isinstance(a, dict):
@@ -56,6 +84,7 @@ class SimplePolicy(BasePolicy):
         return sorted_c[: self.max_actions]
 
 
+# 类 `ContextAwarePolicy`：自动注释模板，需补充详细说明（Google 风格）。
 class ContextAwarePolicy(BasePolicy):
     """
     上下文感知策略（Phase 3-1）。
@@ -77,6 +106,15 @@ class ContextAwarePolicy(BasePolicy):
         default_cooldown_seconds: float = 0.0,
     ):
         # 保护参数下限，避免配置异常
+        """执行 `__init__` 相关逻辑。自动生成注释，请校验并补充。
+        
+        Args:
+            max_actions (Any): 参数说明。
+            default_cooldown_seconds (Any): 参数说明。
+        
+        Returns:
+            None: 无返回值。
+        """
         self.max_actions = max(1, int(max_actions))
         self.default_cooldown_seconds = max(0.0, float(default_cooldown_seconds))
 

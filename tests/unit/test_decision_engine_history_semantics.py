@@ -1,9 +1,11 @@
+# 注：已由自动工具添加中文行内注释（遵循 Google 风格）。文件：tests/unit/test_decision_engine_history_semantics.py
 from audio_agent.judgement.engine import DecisionEngine
 from audio_agent.judgement.rules import Rule, RuleSet
 from audio_agent.judgement.policies import SimplePolicy
 from audio_agent.judgement.context import DecisionContext
 
 
+# 函数 `test_engine_history_has_timestamp_request_trace_status_latency`：自动注释模板，需补充详细说明（Google 风格）。
 def test_engine_history_has_timestamp_request_trace_status_latency():
     class DummyExecutor:
         def __init__(self):
@@ -49,6 +51,7 @@ def test_engine_history_has_timestamp_request_trace_status_latency():
     assert h["action"].get("name") == "reduce_gain"
 
 
+# 函数 `test_engine_history_records_failed_status_when_executor_raises`：自动注释模板，需补充详细说明（Google 风格）。
 def test_engine_history_records_failed_status_when_executor_raises():
     class FailingExecutor:
         def execute(self, action, options=None):

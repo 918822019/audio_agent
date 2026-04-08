@@ -1,7 +1,9 @@
+# 注：已由自动工具添加中文行内注释（遵循 Google 风格）。文件：audio_agent/hardware/backends/miniaudio_virtual.py
 from typing import Any, Iterable, Optional
 from ..abstraction import AudioHardwareInterface, AudioDeviceInfo
 
 
+# 类 `MiniaudioVirtualBackend`：自动注释模板，需补充详细说明（Google 风格）。
 class MiniaudioVirtualBackend(AudioHardwareInterface):
     """可生成测试信号的虚拟声卡后端。
 
@@ -22,6 +24,17 @@ class MiniaudioVirtualBackend(AudioHardwareInterface):
         freq: float = 1000.0,
         sweep_end: float = 8000.0,
     ) -> None:
+        """执行 `__init__` 相关逻辑。自动生成注释，请校验并补充。
+        
+        Args:
+            waveform (Any): 参数说明。
+            amplitude (Any): 参数说明。
+            freq (Any): 参数说明。
+            sweep_end (Any): 参数说明。
+        
+        Returns:
+            None: 无返回值。
+        """
         self.waveform = waveform
         self.amplitude = float(amplitude)
         self.freq = float(freq)
@@ -45,22 +58,54 @@ class MiniaudioVirtualBackend(AudioHardwareInterface):
         self._default_output_id = self._devices[1]["id"]
 
     def list_devices(self) -> Iterable[AudioDeviceInfo]:
+        """执行 `list_devices` 相关逻辑。自动生成注释，请校验并补充。
+        
+        Returns:
+            Any: 返回值说明。
+        """
         for d in self._devices:
             yield AudioDeviceInfo(d)
 
     def get_default_input(self) -> Optional[AudioDeviceInfo]:
+        """获取default input。自动生成注释，请校验并补充。
+        
+        Returns:
+            Any: 返回值说明。
+        """
         return AudioDeviceInfo(self._devices[0])
 
     def get_default_output(self) -> Optional[AudioDeviceInfo]:
+        """获取default output。自动生成注释，请校验并补充。
+        
+        Returns:
+            Any: 返回值说明。
+        """
         return AudioDeviceInfo(self._devices[1])
 
     def get_device_info(self, device_id: Any) -> AudioDeviceInfo:
+        """获取device info。自动生成注释，请校验并补充。
+        
+        Args:
+            device_id (Any): 参数说明。
+        
+        Returns:
+            Any: 返回值说明。
+        """
         for d in self._devices:
             if d["id"] == device_id:
                 return AudioDeviceInfo(d)
         raise KeyError(f"device {device_id} not found")
 
     def supports_sample_rate(self, device_id: Any, rate: float) -> bool:
+        """执行 `supports_sample_rate` 相关逻辑。自动生成注释，请校验并补充。
+        
+        Args:
+            device_id (Any): 参数说明。
+            rate (Any): 参数说明。
+        
+        Returns:
+            Any: 返回值说明。
+        """
         info = self.get_device_info(device_id)
         return abs(info.get("default_samplerate", 48000) - rate) <= 0.01 * rate
 
@@ -68,19 +113,52 @@ class MiniaudioVirtualBackend(AudioHardwareInterface):
         """返回一个可读取测试信号的上下文管理器。"""
 
         class VirtualStream:
+            """执行 `VirtualStream` 相关逻辑。自动生成注释，请校验并补充。
+            """
             def __init__(self, parent: "MiniaudioVirtualBackend"):
+                """执行 `__init__` 相关逻辑。自动生成注释，请校验并补充。
+                
+                Args:
+                    parent (Any): 参数说明。
+                
+                Returns:
+                    None: 无返回值。
+                """
                 self.parent = parent
                 self.samplerate = None
                 self.channels = None
                 self._pos = 0.0  # 以秒为单位的时间位置
 
             def __enter__(self):
+                """执行 `__enter__` 相关逻辑。自动生成注释，请校验并补充。
+                
+                Returns:
+                    Any: 返回值说明。
+                """
                 return self
 
             def __exit__(self, exc_type, exc, tb):
+                """执行 `__exit__` 相关逻辑。自动生成注释，请校验并补充。
+                
+                Args:
+                    exc_type (Any): 参数说明。
+                    exc (Any): 参数说明。
+                    tb (Any): 参数说明。
+                
+                Returns:
+                    Any: 返回值说明。
+                """
                 return False
 
             def read(self, frames: int):
+                """执行 `read` 相关逻辑。自动生成注释，请校验并补充。
+                
+                Args:
+                    frames (Any): 参数说明。
+                
+                Returns:
+                    Any: 返回值说明。
+                """
                 try:
                     import numpy as np
 
@@ -130,6 +208,14 @@ class MiniaudioVirtualBackend(AudioHardwareInterface):
         return vs
 
     def set_default_input(self, device_id: Any) -> bool:
+        """设置default input。自动生成注释，请校验并补充。
+        
+        Args:
+            device_id (Any): 参数说明。
+        
+        Returns:
+            Any: 返回值说明。
+        """
         try:
             self.get_device_info(device_id)
             self._default_input_id = device_id
@@ -138,6 +224,14 @@ class MiniaudioVirtualBackend(AudioHardwareInterface):
             return False
 
     def set_default_output(self, device_id: Any) -> bool:
+        """设置default output。自动生成注释，请校验并补充。
+        
+        Args:
+            device_id (Any): 参数说明。
+        
+        Returns:
+            Any: 返回值说明。
+        """
         try:
             self.get_device_info(device_id)
             self._default_output_id = device_id

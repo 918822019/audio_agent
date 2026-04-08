@@ -1,3 +1,4 @@
+# 注：已由自动工具添加中文行内注释（遵循 Google 风格）。文件：audio_agent/observability/telemetry.py
 from __future__ import annotations
 
 """Common telemetry support for traces, events, and logging."""
@@ -15,18 +16,41 @@ from audio_agent.logs import log_info
 from audio_agent.logs import log_warning
 
 
-class TuneEventFacade:
     def set_context(
+    """执行 `TuneEventFacade` 相关逻辑。自动生成注释，请校验并补充。
+    """
         self,
         request_id: str | None,
         trace_id: str | None,
     ) -> None:
+        """设置context。自动生成注释，请校验并补充。
+        
+        Args:
+            request_id (Any): 参数说明。
+            trace_id (Any): 参数说明。
+        
+        Returns:
+            None: 无返回值。
+        """
         obs_events.set_trace_context(request_id, trace_id)
 
     def clear_context(self) -> None:
+        """执行 `clear_context` 相关逻辑。自动生成注释，请校验并补充。
+        
+        Returns:
+            None: 无返回值。
+        """
         obs_events.clear_trace_context()
 
     def summarize(self, value: Any) -> Any:
+        """执行 `summarize` 相关逻辑。自动生成注释，请校验并补充。
+        
+        Args:
+            value (Any): 参数说明。
+        
+        Returns:
+            Any: 返回值说明。
+        """
         return obs_events.summarize_for_trace(value)
 
     def emit_trace(
@@ -45,6 +69,11 @@ class TuneEventFacade:
         io: dict[str, Any] | None = None,
         source: str = "api.audio_tune",
     ) -> None:
+        """执行 `emit_trace` 相关逻辑。自动生成注释，请校验并补充。
+        
+        Returns:
+            None: 无返回值。
+        """
         obs_events.notify(
             obs_events.build_trace_event(
                 request_id=request_id,
@@ -75,6 +104,11 @@ class TuneEventFacade:
         payload: dict[str, Any],
         source: str = "api.audio_tune",
     ) -> None:
+        """执行 `emit_named_event` 相关逻辑。自动生成注释，请校验并补充。
+        
+        Returns:
+            None: 无返回值。
+        """
         self.notify_safe(
             {
                 "event_type": event_type,
@@ -86,6 +120,14 @@ class TuneEventFacade:
         )
 
     def notify_safe(self, event: dict[str, Any]) -> None:
+        """执行 `notify_safe` 相关逻辑。自动生成注释，请校验并补充。
+        
+        Args:
+            event (Any): 参数说明。
+        
+        Returns:
+            None: 无返回值。
+        """
         try:
             obs_events.notify(event)
         except Exception:
@@ -95,8 +137,19 @@ class TuneEventFacade:
 event_facade = TuneEventFacade()
 
 
-class TraceSession:
     def __init__(self, request_id: str, trace_id: str, root_span: str):
+    """执行 `TraceSession` 相关逻辑。自动生成注释，请校验并补充。
+    """
+        """执行 `__init__` 相关逻辑。自动生成注释，请校验并补充。
+        
+        Args:
+            request_id (Any): 参数说明。
+            trace_id (Any): 参数说明。
+            root_span (Any): 参数说明。
+        
+        Returns:
+            None: 无返回值。
+        """
         self.request_id = request_id
         self.trace_id = trace_id
         self.root_span = root_span
@@ -113,6 +166,11 @@ class TraceSession:
         fields: dict[str, Any] | None = None,
         io: dict[str, Any] | None = None,
     ) -> None:
+        """执行 `emit` 相关逻辑。自动生成注释，请校验并补充。
+        
+        Returns:
+            None: 无返回值。
+        """
         event_facade.emit_trace(
             request_id=self.request_id,
             trace_id=self.trace_id,
@@ -140,6 +198,22 @@ def trace_span(
     io_in: dict[str, Any] | None = None,
     **fields: Any,
 ) -> Iterator[None]:
+    """执行 `trace_span` 相关逻辑。自动生成注释，请校验并补充。
+    
+    Args:
+        logger (Any): 参数说明。
+        request_id (Any): 参数说明。
+        trace_id (Any): 参数说明。
+        span (Any): 参数说明。
+        trace (Any): 参数说明。
+        parent_span (Any): 参数说明。
+        kind (Any): 参数说明。
+        io_in (Any): 参数说明。
+        **fields (Any): 参数说明。
+    
+    Returns:
+        Any: 返回值说明。
+    """
     started = time.perf_counter()
     safe_fields = {k: v for k, v in fields.items() if v is not None}
 
@@ -209,6 +283,14 @@ def trace_span(
 
 
 def event_notify(event: dict[str, Any]) -> None:
+    """执行 `event_notify` 相关逻辑。自动生成注释，请校验并补充。
+    
+    Args:
+        event (Any): 参数说明。
+    
+    Returns:
+        None: 无返回值。
+    """
     event_facade.notify_safe(event)
 
 
@@ -234,6 +316,14 @@ _LEGACY_AUDIO_TUNE_EXPORTS = {
 
 
 def __getattr__(name: str) -> Any:
+    """执行 `__getattr__` 相关逻辑。自动生成注释，请校验并补充。
+    
+    Args:
+        name (Any): 参数说明。
+    
+    Returns:
+        Any: 返回值说明。
+    """
     if name in _LEGACY_AUDIO_TUNE_EXPORTS:
         from audio_agent.backend.routes import audio_tune
 

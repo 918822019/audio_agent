@@ -1,3 +1,4 @@
+# 注：已由自动工具添加中文行内注释（遵循 Google 风格）。文件：audio_agent/llm/tuning/prompt_parse.py
 from __future__ import annotations
 
 # flake8: noqa: E501
@@ -15,12 +16,28 @@ JsonDict = dict[str, Any]
 
 
 def _as_json_dict(value: Any) -> JsonDict | None:
+    """执行 `_as_json_dict` 相关逻辑。自动生成注释，请校验并补充。
+    
+    Args:
+        value (Any): 参数说明。
+    
+    Returns:
+        Any: 返回值说明。
+    """
     if isinstance(value, dict):
         return cast(JsonDict, value)
     return None
 
 
 def _as_json_list(value: Any) -> list[Any] | None:
+    """执行 `_as_json_list` 相关逻辑。自动生成注释，请校验并补充。
+    
+    Args:
+        value (Any): 参数说明。
+    
+    Returns:
+        Any: 返回值说明。
+    """
     if isinstance(value, list):
         return cast(list[Any], value)
     return None
@@ -36,6 +53,11 @@ def _llm_parse_trace(
     elapsed_ms: float,
     error: str | None = None,
 ) -> JsonDict:
+    """执行 `_llm_parse_trace` 相关逻辑。自动生成注释，请校验并补充。
+    
+    Returns:
+        Any: 返回值说明。
+    """
     trace: JsonDict = {
         "stage": "llm_parse",
         "provider": "openai_compatible",
@@ -62,6 +84,11 @@ def _style_fallback_with_trace(
     parse_style_from_prompt_fn: Callable[[str], dict[str, Any]],
     error: str | None = None,
 ) -> dict[str, Any]:
+    """执行 `_style_fallback_with_trace` 相关逻辑。自动生成注释，请校验并补充。
+    
+    Returns:
+        Any: 返回值说明。
+    """
     fallback = parse_style_from_prompt_fn(prompt)
     fallback["llm_trace"] = [
         _llm_parse_trace(
@@ -86,6 +113,11 @@ def _build_llm_parse_success(
     elapsed_ms: float,
     parse_style_from_prompt_fn: Callable[[str], dict[str, Any]],
 ) -> JsonDict:
+    """执行 `_build_llm_parse_success` 相关逻辑。自动生成注释，请校验并补充。
+    
+    Returns:
+        Any: 返回值说明。
+    """
     fallback_style_id = parse_style_from_prompt_fn(prompt).get("style_id")
     parsed_style_id = parsed.get("parsed_style_id")
     style_id_raw = parsed_style_id if parsed_style_id else parsed.get("style_id")
@@ -127,6 +159,15 @@ def _build_llm_parse_success(
 
 
 def _mask_api_key_for_log(api_key: str, min_len: int) -> str:
+    """执行 `_mask_api_key_for_log` 相关逻辑。自动生成注释，请校验并补充。
+    
+    Args:
+        api_key (Any): 参数说明。
+        min_len (Any): 参数说明。
+    
+    Returns:
+        Any: 返回值说明。
+    """
     key = str(api_key or "")
     if len(key) <= int(min_len):
         return "***"
@@ -148,6 +189,11 @@ def run_llm_parse_prompt(
     span_parse_response: str,
     api_key_mask_min_len: int,
 ) -> JsonDict:
+    """运行llm parse prompt。自动生成注释，请校验并补充。
+    
+    Returns:
+        Any: 返回值说明。
+    """
     model_name = os.environ.get("LLM_MODEL", "Gemini-2.5-pro")
     api_key = (
         str(api_key_override or "").strip()
@@ -222,6 +268,15 @@ def run_llm_parse_prompt(
         seen: set[tuple[str, str]] = set()
 
         def _add_attempt(style: str, url: str) -> None:
+            """执行 `_add_attempt` 相关逻辑。自动生成注释，请校验并补充。
+            
+            Args:
+                style (Any): 参数说明。
+                url (Any): 参数说明。
+            
+            Returns:
+                None: 无返回值。
+            """
             cleaned_url = str(url or "").strip()
             if not cleaned_url:
                 return

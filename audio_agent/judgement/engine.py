@@ -1,3 +1,4 @@
+# 注：已由自动工具添加中文行内注释（遵循 Google 风格）。文件：audio_agent/judgement/engine.py
 from typing import Dict, Any, List, Optional
 from .rules import RuleSet
 from .policies import BasePolicy, SimplePolicy
@@ -8,6 +9,7 @@ import numpy as np
 import time
 
 
+# 类 `DecisionEngine`：自动注释模板，需补充详细说明（Google 风格）。
 class DecisionEngine:
     """
     决策引擎：把“分析指标 metrics”转换成“执行动作 actions”。
@@ -187,6 +189,7 @@ class DecisionEngine:
         return tune_audio(audio_data, samplerate)
 
 
+# 函数 `tune_audio`：自动注释模板，需补充详细说明（Google 风格）。
 def tune_audio(audio_data: np.ndarray, samplerate: int) -> np.ndarray:
     """
     简易音频调优函数（默认兜底实现）。

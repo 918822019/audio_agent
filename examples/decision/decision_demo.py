@@ -1,7 +1,9 @@
+# 注：已由自动工具添加中文行内注释（遵循 Google 风格）。文件：examples/decision/decision_demo.py
 import sys
 from pathlib import Path
 
 
+# 函数 `_ensure_project_root_on_path`：自动注释模板，需补充详细说明（Google 风格）。
 def _ensure_project_root_on_path() -> None:
     project_root = Path(__file__).resolve().parents[2]
     if str(project_root) not in sys.path:
@@ -13,6 +15,7 @@ _ensure_project_root_on_path()
 # 简单示例：当 RMS 超过阈值或延迟过高触发动作
 
 
+# 函数 `main`：自动注释模板，需补充详细说明（Google 风格）。
 def main():
     from audio_agent.decision import (
         DecisionEngine,

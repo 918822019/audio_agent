@@ -1,3 +1,4 @@
+# 注：已由自动工具添加中文行内注释（遵循 Google 风格）。文件：audio_agent/api/services/tuning/judgement/auto_judge.py
 from __future__ import annotations
 
 import base64
@@ -13,8 +14,16 @@ NotifyFn = Callable[[JsonDict], None]
 ErrBuilderFn = Callable[..., JsonDict]
 
 
-def _contains_any(text: str, keywords: tuple[str, ...]) -> bool:
     return any(token in text for token in keywords)
+    """执行 `_contains_any` 相关逻辑。自动生成注释，请校验并补充。
+    
+    Args:
+        text (Any): 参数说明。
+        keywords (Any): 参数说明。
+    
+    Returns:
+        Any: 返回值说明。
+    """
 
 
 def _build_cognition(
@@ -25,6 +34,11 @@ def _build_cognition(
     status: str,
     adjustment_count: int,
 ) -> JsonDict:
+    """执行 `_build_cognition` 相关逻辑。自动生成注释，请校验并补充。
+    
+    Returns:
+        Any: 返回值说明。
+    """
     reason = str((auto_judge or {}).get("reason") or "").strip().lower()
     prompt_lower = str(prompt_text or "").strip().lower()
 
@@ -59,6 +73,14 @@ def _build_cognition(
 
 
 def _float_or_none(value: Any) -> float | None:
+    """执行 `_float_or_none` 相关逻辑。自动生成注释，请校验并补充。
+    
+    Args:
+        value (Any): 参数说明。
+    
+    Returns:
+        Any: 返回值说明。
+    """
     try:
         result = float(value)
     except Exception:
@@ -69,6 +91,14 @@ def _float_or_none(value: Any) -> float | None:
 
 
 def winner_rank(value: str) -> int:
+    """执行 `winner_rank` 相关逻辑。自动生成注释，请校验并补充。
+    
+    Args:
+        value (Any): 参数说明。
+    
+    Returns:
+        Any: 返回值说明。
+    """
     winner = str(value or "").strip().lower()
     if winner == "after":
         return 2
@@ -82,6 +112,14 @@ def winner_rank(value: str) -> int:
 def auto_judge_rank(
     auto_judge: dict[str, Any] | None,
 ) -> tuple[int, float, float]:
+    """执行 `auto_judge_rank` 相关逻辑。自动生成注释，请校验并补充。
+    
+    Args:
+        auto_judge (Any): 参数说明。
+    
+    Returns:
+        Any: 返回值说明。
+    """
     if not isinstance(auto_judge, dict) or auto_judge.get("ok") is not True:
         return (-1, float("-inf"), 0.0)
 
@@ -111,6 +149,11 @@ def apply_auto_judge(
     notify_fn: NotifyFn,
     err_builder: ErrBuilderFn,
 ) -> None:
+    """应用auto judge。自动生成注释，请校验并补充。
+    
+    Returns:
+        None: 无返回值。
+    """
     prompt_for_judge = str(prompt_text or "").strip()
     if not prompt_for_judge:
         return
@@ -187,6 +230,11 @@ def refine_profile_for_next_round(
     auto_judge: dict[str, Any] | None,
     prompt_text: str,
 ) -> tuple[dict[str, float] | None, str]:
+    """执行 `refine_profile_for_next_round` 相关逻辑。自动生成注释，请校验并补充。
+    
+    Returns:
+        Any: 返回值说明。
+    """
     next_profile, note, _ = refine_profile_for_next_round_with_cognition(
         current_profile=current_profile,
         auto_judge=auto_judge,
@@ -201,6 +249,11 @@ def refine_profile_for_next_round_with_cognition(
     auto_judge: dict[str, Any] | None,
     prompt_text: str,
 ) -> tuple[dict[str, float] | None, str, JsonDict]:
+    """执行 `refine_profile_for_next_round_with_cognition` 相关逻辑。自动生成注释，请校验并补充。
+    
+    Returns:
+        Any: 返回值说明。
+    """
     if not isinstance(auto_judge, dict) or auto_judge.get("ok") is not True:
         return (
             None,
@@ -233,6 +286,16 @@ def refine_profile_for_next_round_with_cognition(
     notes: list[str] = []
 
     def _adj(key: str, delta: float, note: str) -> None:
+        """执行 `_adj` 相关逻辑。自动生成注释，请校验并补充。
+        
+        Args:
+            key (Any): 参数说明。
+            delta (Any): 参数说明。
+            note (Any): 参数说明。
+        
+        Returns:
+            None: 无返回值。
+        """
         next_profile[key] = float(next_profile.get(key, 0.0)) + float(delta)
         notes.append(note)
 
@@ -299,6 +362,11 @@ def build_iteration_entry(
     out: JsonDict,
     cognition: JsonDict | None = None,
 ) -> JsonDict:
+    """构建iteration entry。自动生成注释，请校验并补充。
+    
+    Returns:
+        Any: 返回值说明。
+    """
     auto_judge_value = out.get("auto_judge")
     auto_judge: dict[str, Any] = (
         dict(cast(dict[str, Any], auto_judge_value).items())

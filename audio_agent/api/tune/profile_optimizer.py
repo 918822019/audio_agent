@@ -1,3 +1,4 @@
+# 注：已由自动工具添加中文行内注释（遵循 Google 风格）。文件：audio_agent/api/tune/profile_optimizer.py
 from __future__ import annotations
 
 from typing import Any
@@ -6,6 +7,7 @@ from scipy.ndimage import uniform_filter1d
 from scipy.signal import sosfilt, sosfilt_zi
 
 
+# 函数 `default_agent_profile`：自动注释模板，需补充详细说明（Google 风格）。
 def default_agent_profile() -> dict[str, float]:
     """
     返回调音 Agent 的默认参数配置。
@@ -29,6 +31,7 @@ def default_agent_profile() -> dict[str, float]:
     }
 
 
+# 函数 `normalize_agent_profile`：自动注释模板，需补充详细说明（Google 风格）。
 def normalize_agent_profile(profile: dict[str, Any]) -> dict[str, float]:
     """
     将任意输入 profile 归一化到合法范围，并保证字段完整。
@@ -84,6 +87,7 @@ def normalize_agent_profile(profile: dict[str, Any]) -> dict[str, float]:
     return out
 
 
+# 函数 `apply_soft_compressor`：自动注释模板，需补充详细说明（Google 风格）。
 def apply_soft_compressor(
     audio: np.ndarray,
     ratio: float,
@@ -207,6 +211,7 @@ def apply_soft_compressor(
     return arr * gain_linear
 
 
+# 函数 `_low_shelf_sos`：自动注释模板，需补充详细说明（Google 风格）。
 def _low_shelf_sos(freq: float, gain_db: float, sr: int) -> np.ndarray:
     """设计一个低架 (low-shelf) 二阶 IIR 滤波器，返回 sos (second-order sections) 格式。
 
@@ -252,6 +257,7 @@ def _low_shelf_sos(freq: float, gain_db: float, sr: int) -> np.ndarray:
     return sos
 
 
+# 函数 `_presence_peak_sos`：自动注释模板，需补充详细说明（Google 风格）。
 def _presence_peak_sos(freq: float, gain_db: float, q: float, sr: int) -> np.ndarray:
     """设计一个 peaking EQ（钟形/参量 EQ）二阶滤波器，返回 sos 格式。
 
@@ -294,6 +300,7 @@ def _presence_peak_sos(freq: float, gain_db: float, q: float, sr: int) -> np.nda
     return sos
 
 
+# 函数 `_apply_eq`：自动注释模板，需补充详细说明（Google 风格）。
 def _apply_eq(
     audio: np.ndarray,
     eq_low_db: float,
@@ -337,6 +344,7 @@ def _apply_eq(
     return out
 
 
+# 函数 `apply_agent_profile`：自动注释模板，需补充详细说明（Google 风格）。
 def apply_agent_profile(
     audio: np.ndarray,
     profile: dict[str, float],
@@ -392,6 +400,7 @@ def apply_agent_profile(
     return out
 
 
+# 函数 `_adaptive_gain_factor`：自动注释模板，需补充详细说明（Google 风格）。
 def _adaptive_gain_factor(abs_err: float) -> float:
     """
     根据响度绝对误差决定增益步长缩放系数（自适应步长核心）。
@@ -416,6 +425,7 @@ def _adaptive_gain_factor(abs_err: float) -> float:
     return 0.3
 
 
+# 函数 `_detect_gain_oscillation`：自动注释模板，需补充详细说明（Google 风格）。
 def _detect_gain_oscillation(
     history: list[dict[str, Any]] | None,
     current_gain: float,
@@ -458,6 +468,7 @@ def _detect_gain_oscillation(
     return (d_prev > 0 and d_now < 0) or (d_prev < 0 and d_now > 0)
 
 
+# 函数 `step_agent_profile`：自动注释模板，需补充详细说明（Google 风格）。
 def step_agent_profile(
     profile: dict[str, float],
     features: dict[str, Any],

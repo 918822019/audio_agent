@@ -1,7 +1,9 @@
+# 注：已由自动工具添加中文行内注释（遵循 Google 风格）。文件：tests/unit/test_api_state_runtime.py
 from audio_agent.app.runtime import ControllerProxy
 from audio_agent.app.runtime import RuntimeStore
 
 
+# 类 `DummyController`：自动注释模板，需补充详细说明（Google 风格）。
 class DummyController:
     def __init__(self, name: str):
         self.name = name
@@ -11,6 +13,7 @@ class DummyController:
         self.started = True
 
 
+# 函数 `test_runtime_store_controller_is_lazy`：自动注释模板，需补充详细说明（Google 风格）。
 def test_runtime_store_controller_is_lazy() -> None:
     calls: list[str | None] = []
 
@@ -27,6 +30,7 @@ def test_runtime_store_controller_is_lazy() -> None:
     assert calls == [None]
 
 
+# 函数 `test_controller_proxy_tracks_rebuilt_controller`：自动注释模板，需补充详细说明（Google 风格）。
 def test_controller_proxy_tracks_rebuilt_controller() -> None:
     created: list[DummyController] = []
 

@@ -1,3 +1,4 @@
+# 注：已由自动工具添加中文行内注释（遵循 Google 风格）。文件：audio_agent/extensions/llm_models/model.py
 import os
 import time
 import requests
@@ -19,6 +20,14 @@ app = Flask(__name__)
 
 
 def log(msg):
+    """执行 `log` 相关逻辑。自动生成注释，请校验并补充。
+    
+    Args:
+        msg (Any): 参数说明。
+    
+    Returns:
+        None: 无返回值。
+    """
     print(f"[{time.strftime('%H:%M:%S')}] {msg}")
     sys.stdout.flush()
 
@@ -26,6 +35,11 @@ def log(msg):
 @app.route("/v1/v1/messages", methods=["POST"])
 @app.route("/v1/messages", methods=["POST"])
 def handle_messages():
+    """处理messages。自动生成注释，请校验并补充。
+    
+    Returns:
+        Any: 返回值说明。
+    """
     req_id = str(int(time.time()))
     try:
         if not API_KEY:
@@ -152,6 +166,11 @@ def handle_messages():
 @app.route("/v1/v1/models", methods=["POST"])
 @app.route("/v1/models", methods=["GET"])
 def list_models():
+    """执行 `list_models` 相关逻辑。自动生成注释，请校验并补充。
+    
+    Returns:
+        Any: 返回值说明。
+    """
     log("📋 收到模型列表查询")
     return jsonify(
         {
@@ -175,6 +194,11 @@ def list_models():
 
 @app.route("/health", methods=["GET"])
 def health():
+    """执行 `health` 相关逻辑。自动生成注释，请校验并补充。
+    
+    Returns:
+        Any: 返回值说明。
+    """
     return jsonify({"status": "ok"})
 
 

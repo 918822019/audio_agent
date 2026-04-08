@@ -1,3 +1,4 @@
+# 注：已由自动工具添加中文行内注释（遵循 Google 风格）。文件：audio_agent/hardware/backends/sounddevice_backend.py
 """使用 `sounddevice` 提供的真实设备绑定（可跨平台）。
 
 这是一个轻量包装，供在支持 sounddevice 的环境下直接使用。
@@ -13,8 +14,14 @@ except Exception:  # pragma: no cover - 可选依赖
 from ..abstraction import AudioHardwareInterface, AudioDeviceInfo
 
 
-class SoundDeviceBackend(AudioHardwareInterface):
     def __init__(self) -> None:
+    """执行 `SoundDeviceBackend` 相关逻辑。自动生成注释，请校验并补充。
+    """
+        """执行 `__init__` 相关逻辑。自动生成注释，请校验并补充。
+        
+        Returns:
+            None: 无返回值。
+        """
         if sd is None:
             raise RuntimeError("未检测到 sounddevice，请先执行 pip install sounddevice")
         # 在初始化时可以选择自动扫描硬件并保存探测信息

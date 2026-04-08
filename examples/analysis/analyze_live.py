@@ -1,3 +1,4 @@
+# 注：已由自动工具添加中文行内注释（遵循 Google 风格）。文件：examples/analysis/analyze_live.py
 """实时采样示例：使用 sounddevice 录音并运行信号分析。"""
 
 import argparse
@@ -6,6 +7,7 @@ from pathlib import Path
 import numpy as np
 
 
+# 函数 `_ensure_project_root_on_path`：自动注释模板，需补充详细说明（Google 风格）。
 def _ensure_project_root_on_path() -> None:
     project_root = Path(__file__).resolve().parents[2]
     if str(project_root) not in sys.path:
@@ -15,6 +17,7 @@ def _ensure_project_root_on_path() -> None:
 _ensure_project_root_on_path()
 
 
+# 函数 `main`：自动注释模板，需补充详细说明（Google 风格）。
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--duration", type=float, default=2.0)

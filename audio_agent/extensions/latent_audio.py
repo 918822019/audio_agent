@@ -1,3 +1,4 @@
+# 注：已由自动工具添加中文行内注释（遵循 Google 风格）。文件：audio_agent/extensions/latent_audio.py
 """
 潜在空间音频重建 - 第四阶段实现
 
@@ -12,6 +13,7 @@ import numpy as np
 from dataclasses import dataclass
 
 
+# 类 `LatentAudioFrame`：自动注释模板，需补充详细说明（Google 风格）。
 @dataclass
 class LatentAudioFrame:
     """潜在空间中的音频表示。"""
@@ -21,6 +23,7 @@ class LatentAudioFrame:
     shape_info: Tuple  # 用于重建的原始形状信息
 
 
+# 类 `AudioCodec`：自动注释模板，需补充详细说明（Google 风格）。
 class AudioCodec:
     """神经音频编解码器基类。"""
 
@@ -33,6 +36,7 @@ class AudioCodec:
         raise NotImplementedError
 
 
+# 类 `DACSimulator`：自动注释模板，需补充详细说明（Google 风格）。
 class DACSimulator(AudioCodec):
     """
     用于开发/测试的 DAC（Descript Audio Codec）模拟器。
@@ -106,6 +110,7 @@ class DACSimulator(AudioCodec):
         return reconstructed
 
 
+# 类 `LatentSpaceTransformer`：自动注释模板，需补充详细说明（Google 风格）。
 class LatentSpaceTransformer:
     """
     在潜在空间中变换音频，实现创意音色处理。
@@ -250,6 +255,14 @@ class AudioStyleTransfer:
     """
 
     def __init__(self, codec: Optional[AudioCodec] = None):
+        """执行 `__init__` 相关逻辑。自动生成注释，请校验并补充。
+        
+        Args:
+            codec (Any): 参数说明。
+        
+        Returns:
+            None: 无返回值。
+        """
         self.codec = codec or DACSimulator()
 
     def extract_style(

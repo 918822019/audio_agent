@@ -1,8 +1,10 @@
+# 注：已由自动工具添加中文行内注释（遵循 Google 风格）。文件：audio_agent/judgement/context.py
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional
 import time
 
 
+# 类 `RuleResult`：自动注释模板，需补充详细说明（Google 风格）。
 @dataclass
 class RuleResult:
     """
@@ -40,6 +42,7 @@ class RuleResult:
     meta: Dict[str, Any] = field(default_factory=dict)
 
 
+# 类 `DecisionContext`：自动注释模板，需补充详细说明（Google 风格）。
 @dataclass
 class DecisionContext:
     """

@@ -1,3 +1,4 @@
+# 注：已由自动工具添加中文行内注释（遵循 Google 风格）。文件：tests/unit/test_tuning_response_payload.py
 import importlib
 
 import pytest
@@ -7,6 +8,7 @@ from audio_agent.api.services import tuning_llm
 from audio_agent.api.services.tuning import response_payload
 
 
+# 函数 `test_response_payload_alias_resolves_to_tuning_package`：自动注释模板，需补充详细说明（Google 风格）。
 @pytest.mark.compat
 def test_response_payload_alias_resolves_to_tuning_package():
     assert (
@@ -15,6 +17,7 @@ def test_response_payload_alias_resolves_to_tuning_package():
     )
 
 
+# 函数 `test_build_error_out_delegates_to_tuning_llm`：自动注释模板，需补充详细说明（Google 风格）。
 @pytest.mark.compat
 def test_build_error_out_delegates_to_tuning_llm(monkeypatch):
     sentinel = {"ok": False, "error": {"code": "x"}}
@@ -35,6 +38,7 @@ def test_build_error_out_delegates_to_tuning_llm(monkeypatch):
     assert out is sentinel
 
 
+# 函数 `test_build_agent_tune_success_out_delegates_to_tuning_llm`：自动注释模板，需补充详细说明（Google 风格）。
 @pytest.mark.compat
 def test_build_agent_tune_success_out_delegates_to_tuning_llm(monkeypatch):
     sentinel = {"ok": True, "mode": "agent"}

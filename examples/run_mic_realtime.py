@@ -1,3 +1,4 @@
+# 注：已由自动工具添加中文行内注释（遵循 Google 风格）。文件：examples/run_mic_realtime.py
 """兼容层转发：examples/realtime/run_mic_realtime.py."""
 
 import runpy

@@ -1,3 +1,9 @@
+"""应用层包导出。
+
+汇总并导出 `Application`、工厂、运行时存取函数等应用层的主要符号，
+便于上层模块从 `audio_agent.app` 一处导入所需对象。
+"""
+
 from .application import Application
 from .bootstrap import (
     build_decision_engine,

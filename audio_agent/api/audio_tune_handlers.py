@@ -1,3 +1,4 @@
+# 注：已由自动工具添加中文行内注释（遵循 Google 风格）。文件：audio_agent/api/audio_tune_handlers.py
 """兼容层：转发到 `audio_agent.backend.routes.audio_tune`。"""
 
 from audio_agent.backend.routes.audio_tune import _handle_tune_exception

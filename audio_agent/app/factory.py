@@ -1,3 +1,9 @@
+"""应用层依赖工厂：构建默认硬件、策略与决策引擎并组装组件。
+
+该模块提供 `ApplicationFactory`，用于按环境与候选实现装配运行时所需的组件。
+工厂实现以“best-effort / non-throwing”为设计原则，便于在受限环境下降级运行。
+"""
+
 from __future__ import annotations
 
 import os
@@ -33,6 +39,12 @@ class ApplicationFactory:
     """
 
     def __init__(self, settings: ApplicationSettings | None = None):
+        """初始化工厂并加载运行时配置。
+
+        Args:
+            settings (ApplicationSettings | None): 可选的应用设置对象；
+                未提供时使用 `ApplicationSettings()` 的默认值。
+        """
         # 若外部未提供配置，则使用默认配置
         self.settings = settings or ApplicationSettings()
 

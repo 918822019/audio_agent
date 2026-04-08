@@ -1,3 +1,4 @@
+# 注：已由自动工具添加中文行内注释（遵循 Google 风格）。文件：tests/hardware/test_hardware_backends.py
 import sys
 
 import pytest
@@ -5,6 +6,7 @@ import pytest
 from audio_agent.hardware.backends.mock_backend import MockBackend
 
 
+# 函数 `test_mock_backend_basic`：自动注释模板，需补充详细说明（Google 风格）。
 def test_mock_backend_basic():
     mb = MockBackend()
     devices = list(mb.list_devices())
@@ -22,6 +24,7 @@ def test_mock_backend_basic():
     ) or mb.supports_sample_rate(default_in.get("id"), 48000.0)
 
 
+# 函数 `test_mock_backend_stream_read`：自动注释模板，需补充详细说明（Google 风格）。
 def test_mock_backend_stream_read():
     mb = MockBackend()
     default_in = mb.get_default_input()

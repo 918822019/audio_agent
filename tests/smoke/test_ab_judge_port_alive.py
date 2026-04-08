@@ -1,3 +1,4 @@
+# 注：已由自动工具添加中文行内注释（遵循 Google 风格）。文件：tests/smoke/test_ab_judge_port_alive.py
 from fastapi.testclient import TestClient
 
 from audio_agent.api import server as server_mod
@@ -6,6 +7,7 @@ from audio_agent.api import server as server_mod
 client = TestClient(server_mod.app)
 
 
+# 函数 `test_ab_judge_endpoint_is_reachable`：自动注释模板，需补充详细说明（Google 风格）。
 def test_ab_judge_endpoint_is_reachable():
     """
     仅验证 AB 端口是否可达：

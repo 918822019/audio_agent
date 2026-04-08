@@ -1,3 +1,4 @@
+# 注：已由自动工具添加中文行内注释（遵循 Google 风格）。文件：audio_agent/api/services/tuning/audio/processing.py
 from __future__ import annotations
 
 import io
@@ -14,6 +15,14 @@ WAV_SAMPLE_WIDTH_BYTES_PCM16 = 2
 
 
 def to_mono_float64(audio: np.ndarray) -> np.ndarray:
+    """执行 `to_mono_float64` 相关逻辑。自动生成注释，请校验并补充。
+    
+    Args:
+        audio (Any): 参数说明。
+    
+    Returns:
+        Any: 返回值说明。
+    """
     arr = np.asarray(audio)
     if arr.ndim == 1:
         mono = arr
@@ -34,6 +43,15 @@ def to_mono_float64(audio: np.ndarray) -> np.ndarray:
 
 
 def wav_bytes_from_float64(audio: np.ndarray, samplerate: int) -> bytes:
+    """执行 `wav_bytes_from_float64` 相关逻辑。自动生成注释，请校验并补充。
+    
+    Args:
+        audio (Any): 参数说明。
+        samplerate (Any): 参数说明。
+    
+    Returns:
+        Any: 返回值说明。
+    """
     arr = np.asarray(audio, dtype=np.float64).reshape(-1)
     arr = np.clip(arr, -1.0, 1.0)
     dither = (
@@ -52,6 +70,15 @@ def wav_bytes_from_float64(audio: np.ndarray, samplerate: int) -> bytes:
 
 
 def extract_features(audio: np.ndarray, samplerate: int) -> dict[str, Any]:
+    """提取features。自动生成注释，请校验并补充。
+    
+    Args:
+        audio (Any): 参数说明。
+        samplerate (Any): 参数说明。
+    
+    Returns:
+        Any: 返回值说明。
+    """
     arr = np.asarray(audio, dtype=np.float64).reshape(-1)
     if arr.size == 0:
         return {
@@ -65,6 +92,14 @@ def extract_features(audio: np.ndarray, samplerate: int) -> dict[str, Any]:
     peak = float(np.max(np.abs(arr)))
 
     def _db(v: float) -> float:
+        """执行 `_db` 相关逻辑。自动生成注释，请校验并补充。
+        
+        Args:
+            v (Any): 参数说明。
+        
+        Returns:
+            Any: 返回值说明。
+        """
         return 20.0 * np.log10(max(v, 1e-12))
 
     rms_db = _db(rms)
@@ -90,6 +125,16 @@ def evaluate_step(
     target_center: float,
     eq_target: dict[str, float] | None = None,
 ) -> dict[str, Any]:
+    """执行 `evaluate_step` 相关逻辑。自动生成注释，请校验并补充。
+    
+    Args:
+        features (Any): 参数说明。
+        target_center (Any): 参数说明。
+        eq_target (Any): 参数说明。
+    
+    Returns:
+        Any: 返回值说明。
+    """
     rms_db = features.get("avg_rms_db")
     if not isinstance(rms_db, (int, float)):
         return {"fit": "warn", "error_db": None, "message": "missing_rms"}
@@ -127,6 +172,14 @@ def evaluate_step(
 
 
 def decode_audio_bytes(raw: bytes) -> tuple[np.ndarray, int]:
+    """解码audio bytes。自动生成注释，请校验并补充。
+    
+    Args:
+        raw (Any): 参数说明。
+    
+    Returns:
+        Any: 返回值说明。
+    """
     try:
         with wave.open(io.BytesIO(raw), "rb") as wf:
             sr = int(wf.getframerate())

@@ -1,6 +1,8 @@
+# 注：已由自动工具添加中文行内注释（遵循 Google 风格）。文件：tests/unit/test_observability_backend_boundaries.py
 import importlib
 
 
+# 函数 `test_api_events_reexport_observability_events`：自动注释模板，需补充详细说明（Google 风格）。
 def test_api_events_reexport_observability_events():
     compat_module = importlib.import_module("audio_agent.api.events")
     canonical_module = importlib.import_module("audio_agent.observability.events")
@@ -10,6 +12,7 @@ def test_api_events_reexport_observability_events():
     assert compat_module.get_trace_context is canonical_module.get_trace_context
 
 
+# 函数 `test_api_telemetry_reexport_observability_telemetry`：自动注释模板，需补充详细说明（Google 风格）。
 def test_api_telemetry_reexport_observability_telemetry():
     compat_module = importlib.import_module("audio_agent.api.telemetry")
     canonical_module = importlib.import_module("audio_agent.observability.telemetry")
@@ -19,6 +22,7 @@ def test_api_telemetry_reexport_observability_telemetry():
     assert compat_module.trace_span is canonical_module.trace_span
 
 
+# 函数 `test_api_ws_reexport_backend_ws_route`：自动注释模板，需补充详细说明（Google 风格）。
 def test_api_ws_reexport_backend_ws_route():
     compat_module = importlib.import_module("audio_agent.api.routes.ws")
     canonical_module = importlib.import_module("audio_agent.backend.routes.ws")
@@ -27,6 +31,7 @@ def test_api_ws_reexport_backend_ws_route():
     assert compat_module.ws_agent is canonical_module.ws_agent
 
 
+# 函数 `test_app_event_hub_reexport_observability_event_hub`：自动注释模板，需补充详细说明（Google 风格）。
 def test_app_event_hub_reexport_observability_event_hub():
     compat_module = importlib.import_module("audio_agent.app.event_hub")
     canonical_module = importlib.import_module("audio_agent.observability.event_hub")

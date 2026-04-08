@@ -1,3 +1,4 @@
+# 注：已由自动工具添加中文行内注释（遵循 Google 风格）。文件：tests/unit/test_tune_llm_adapter.py
 import importlib
 import io
 import json
@@ -29,6 +30,7 @@ _TEST_AGENT_TOOLS = {
 }
 
 
+# 类 `_FakeHTTPResponse`：自动注释模板，需补充详细说明（Google 风格）。
 class _FakeHTTPResponse:
     def __init__(self, body: str):
         self._body = body
@@ -43,6 +45,7 @@ class _FakeHTTPResponse:
         return self._body.encode("utf-8")
 
 
+# 函数 `test_api_llm_shim_exports_match_canonical`：自动注释模板，需补充详细说明（Google 风格）。
 def test_api_llm_shim_exports_match_canonical():
     assert (
         legacy_llm_api.extract_llm_message_content
@@ -51,11 +54,13 @@ def test_api_llm_shim_exports_match_canonical():
     assert legacy_llm_api.post_json_with_retry is llm_api.post_json_with_retry
 
 
+# 函数 `test_tune_llm_parse_http_alias_resolves_to_canonical_llm`：自动注释模板，需补充详细说明（Google 风格）。
 def test_tune_llm_parse_http_alias_resolves_to_canonical_llm():
     module = importlib.import_module("audio_agent.api.tune.llm_parse_http")
     assert module is llm_api
 
 
+# 函数 `test_tune_llm_adapter_alias_resolves_to_canonical_module`：自动注释模板，需补充详细说明（Google 风格）。
 def test_tune_llm_adapter_alias_resolves_to_canonical_module():
     assert (
         importlib.import_module("audio_agent.api.services.tuning.llm.adapter")
@@ -67,24 +72,28 @@ def test_tune_llm_adapter_alias_resolves_to_canonical_module():
     )
 
 
+# 函数 `test_tune_tools_alias_resolves_to_services_tuning_tools_module`：自动注释模板，需补充详细说明（Google 风格）。
 def test_tune_tools_alias_resolves_to_services_tuning_tools_module():
     assert importlib.import_module(
         "audio_agent.api.tune.tools"
     ) is importlib.import_module("audio_agent.api.services.tuning.tools.agent_tools")
 
 
+# 函数 `test_tuning_tool_calling_alias_resolves_to_tools_module`：自动注释模板，需补充详细说明（Google 风格）。
 def test_tuning_tool_calling_alias_resolves_to_tools_module():
     assert importlib.import_module(
         "audio_agent.api.services.tuning.tool_calling"
     ) is importlib.import_module("audio_agent.api.services.tuning.tools.tool_calling")
 
 
+# 函数 `test_services_tool_calling_alias_resolves_to_tools_module`：自动注释模板，需补充详细说明（Google 风格）。
 def test_services_tool_calling_alias_resolves_to_tools_module():
     assert importlib.import_module(
         "audio_agent.api.services.tool_calling"
     ) is importlib.import_module("audio_agent.api.services.tuning.tools.tool_calling")
 
 
+# 函数 `test_tuning_prompt_parse_alias_resolves_to_llm_prompt_module`：自动注释模板，需补充详细说明（Google 风格）。
 def test_tuning_prompt_parse_alias_resolves_to_llm_prompt_module():
     assert (
         importlib.import_module("audio_agent.api.services.tuning.prompt_parse_service")
@@ -96,12 +105,14 @@ def test_tuning_prompt_parse_alias_resolves_to_llm_prompt_module():
     )
 
 
+# 函数 `test_tune_response_builder_alias_resolves_to_services_tuning_module`：自动注释模板，需补充详细说明（Google 风格）。
 def test_tune_response_builder_alias_resolves_to_services_tuning_module():
     assert importlib.import_module(
         "audio_agent.api.tune.response_builder"
     ) is importlib.import_module("audio_agent.api.services.tuning.response_builder")
 
 
+# 函数 `test_parse_llm_json_object_from_fenced_json`：自动注释模板，需补充详细说明（Google 风格）。
 def test_parse_llm_json_object_from_fenced_json():
     content = """
 前置说明
@@ -115,6 +126,7 @@ def test_parse_llm_json_object_from_fenced_json():
     assert parsed["args"]["gain_db"] == 2.5
 
 
+# 函数 `test_extract_llm_message_content_from_direct_json_body`：自动注释模板，需补充详细说明（Google 风格）。
 def test_extract_llm_message_content_from_direct_json_body():
     body = json.dumps(
         {
@@ -130,6 +142,7 @@ def test_extract_llm_message_content_from_direct_json_body():
     assert parsed["args"]["gain_db"] == 1.2
 
 
+# 函数 `test_parse_llm_profile_from_text_kv`：自动注释模板，需补充详细说明（Google 风格）。
 def test_parse_llm_profile_from_text_kv():
     text = (
         "Thought: 需要提升响度\n"
@@ -146,6 +159,7 @@ def test_parse_llm_profile_from_text_kv():
     assert parsed["compressor_threshold_db"] == -20.0
 
 
+# 函数 `test_llm_step_agent_profile_non_json_fallback_has_error_code`：自动注释模板，需补充详细说明（Google 风格）。
 def test_llm_step_agent_profile_non_json_fallback_has_error_code(monkeypatch):
     def _fake_urlopen(*args, **kwargs):
         payload = {
@@ -192,6 +206,7 @@ def test_llm_step_agent_profile_non_json_fallback_has_error_code(monkeypatch):
     assert result["next_profile"]["gain_db"] == 1.0
 
 
+# 函数 `test_llm_parse_prompt_missing_api_key_fallback`：自动注释模板，需补充详细说明（Google 风格）。
 def test_llm_parse_prompt_missing_api_key_fallback():
     out = llm_adapter.llm_parse_prompt(
         "我想要更自然聊天",
@@ -219,6 +234,7 @@ def test_llm_parse_prompt_missing_api_key_fallback():
     assert len(out["llm_trace"]) >= 1
 
 
+# 函数 `test_llm_parse_prompt_http_error_fallback`：自动注释模板，需补充详细说明（Google 风格）。
 def test_llm_parse_prompt_http_error_fallback(monkeypatch):
     def _raise_http_error(*args, **kwargs):
         raise urllib.error.HTTPError(
@@ -260,6 +276,7 @@ def test_llm_parse_prompt_http_error_fallback(monkeypatch):
     assert out["llm_trace"][0]["reason"] == "llm_http_error"
 
 
+# 函数 `test_llm_step_invalid_tool_name_fallback_numeric`：自动注释模板，需补充详细说明（Google 风格）。
 def test_llm_step_invalid_tool_name_fallback_numeric(monkeypatch):
     def _fake_urlopen(*args, **kwargs):
         payload = {
@@ -316,6 +333,7 @@ def test_llm_step_invalid_tool_name_fallback_numeric(monkeypatch):
     assert result["next_profile"]["gain_db"] == 0.5
 
 
+# 函数 `test_llm_step_invalid_tool_args_are_sanitized`：自动注释模板，需补充详细说明（Google 风格）。
 def test_llm_step_invalid_tool_args_are_sanitized(monkeypatch):
     captured = {}
 
@@ -382,6 +400,7 @@ def test_llm_step_invalid_tool_args_are_sanitized(monkeypatch):
     assert "bad_key" not in captured["tool_args"]
 
 
+# 函数 `test_llm_ab_judge_audio_pair_success`：自动注释模板，需补充详细说明（Google 风格）。
 def test_llm_ab_judge_audio_pair_success(monkeypatch):
     reply = {
         "choices": [
@@ -423,6 +442,7 @@ def test_llm_ab_judge_audio_pair_success(monkeypatch):
     assert out["scores"]["after"] >= out["scores"]["before"]
 
 
+# 函数 `test_llm_ab_judge_audio_pair_parse_failed`：自动注释模板，需补充详细说明（Google 风格）。
 def test_llm_ab_judge_audio_pair_parse_failed(monkeypatch):
     reply = {"choices": [{"message": {"content": "普通文本，不是JSON"}}]}
     monkeypatch.setattr(

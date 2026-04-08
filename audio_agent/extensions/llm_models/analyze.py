@@ -1,3 +1,4 @@
+# 注：已由自动工具添加中文行内注释（遵循 Google 风格）。文件：audio_agent/extensions/llm_models/analyze.py
 import base64
 import requests
 import json
@@ -12,6 +13,7 @@ API_KEY = os.getenv("JD_UPSTREAM_API_KEY", "")
 MODEL = os.getenv("JD_ANALYZE_MODEL", "Gemini-2.5-pro")
 
 
+# 函数 `encode_audio_to_base64`：自动注释模板，需补充详细说明（Google 风格）。
 def encode_audio_to_base64(file_path):
     """将音频文件转换为 Base64 字符串"""
     if not os.path.exists(file_path):
@@ -21,6 +23,15 @@ def encode_audio_to_base64(file_path):
 
 
 def analyze_yujie_voice(audio1_path, audio2_path):
+    """执行 `analyze_yujie_voice` 相关逻辑。自动生成注释，请校验并补充。
+    
+    Args:
+        audio1_path (Any): 参数说明。
+        audio2_path (Any): 参数说明。
+    
+    Returns:
+        Any: 返回值说明。
+    """
     if not API_KEY:
         return "缺少 JD_UPSTREAM_API_KEY，请先配置环境变量。"
 

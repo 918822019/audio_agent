@@ -1,3 +1,4 @@
+# 注：已由自动工具添加中文行内注释（遵循 Google 风格）。文件：audio_agent/observability/event_hub.py
 from __future__ import annotations
 
 import asyncio
@@ -28,16 +29,34 @@ _TRACE_DEFAULT_MAX_STR = 1000
 
 
 def set_trace_context(request_id: str | None, trace_id: str | None) -> None:
+    """设置trace context。自动生成注释，请校验并补充。
+    
+    Args:
+        request_id (Any): 参数说明。
+        trace_id (Any): 参数说明。
+    
+    Returns:
+        None: 无返回值。
+    """
     _trace_request_id_var.set(str(request_id or "").strip())
     _trace_trace_id_var.set(str(trace_id or "").strip())
     _trace_seq_var.set(0)
 
 
-def get_trace_context() -> tuple[str, str]:
     return _trace_request_id_var.get(), _trace_trace_id_var.get()
+    """获取trace context。自动生成注释，请校验并补充。
+    
+    Returns:
+        Any: 返回值说明。
+    """
 
 
 def next_trace_seq() -> int:
+    """执行 `next_trace_seq` 相关逻辑。自动生成注释，请校验并补充。
+    
+    Returns:
+        Any: 返回值说明。
+    """
     seq = int(_trace_seq_var.get())
     seq += 1
     _trace_seq_var.set(seq)
@@ -45,6 +64,11 @@ def next_trace_seq() -> int:
 
 
 def clear_trace_context() -> None:
+    """执行 `clear_trace_context` 相关逻辑。自动生成注释，请校验并补充。
+    
+    Returns:
+        None: 无返回值。
+    """
     _trace_request_id_var.set("")
     _trace_trace_id_var.set("")
     _trace_seq_var.set(0)
@@ -57,6 +81,14 @@ def summarize_for_trace(
     max_items: int = _TRACE_DEFAULT_MAX_ITEMS,
     max_str_len: int = _TRACE_DEFAULT_MAX_STR,
 ) -> Any:
+    """执行 `summarize_for_trace` 相关逻辑。自动生成注释，请校验并补充。
+    
+    Args:
+        value (Any): 参数说明。
+    
+    Returns:
+        Any: 返回值说明。
+    """
     if max_depth <= 0:
         return str(type(value).__name__)
     if value is None or isinstance(value, (bool, int, float)):
@@ -110,6 +142,17 @@ def _stable_event_id(
     seq: int,
     event_type: str,
 ) -> str:
+    """执行 `_stable_event_id` 相关逻辑。自动生成注释，请校验并补充。
+    
+    Args:
+        request_id (Any): 参数说明。
+        trace_id (Any): 参数说明。
+        seq (Any): 参数说明。
+        event_type (Any): 参数说明。
+    
+    Returns:
+        Any: 返回值说明。
+    """
     return f"{request_id}:{trace_id}:{seq}:{event_type}"
 
 
@@ -129,6 +172,11 @@ def build_trace_event(
     io: dict[str, Any] | None = None,
     trace: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
+    """构建trace event。自动生成注释，请校验并补充。
+    
+    Returns:
+        Any: 返回值说明。
+    """
     payload: dict[str, Any] = {
         "span": span,
         "stage": stage,
@@ -164,12 +212,28 @@ def build_trace_event(
 
 
 def _coerce_event_raw(event: Any) -> dict[str, Any]:
+    """执行 `_coerce_event_raw` 相关逻辑。自动生成注释，请校验并补充。
+    
+    Args:
+        event (Any): 参数说明。
+    
+    Returns:
+        Any: 返回值说明。
+    """
     if isinstance(event, dict):
         return dict(event)
     return {"payload": event}
 
 
 def _extract_payload(raw: dict[str, Any]) -> dict[str, Any]:
+    """执行 `_extract_payload` 相关逻辑。自动生成注释，请校验并补充。
+    
+    Args:
+        raw (Any): 参数说明。
+    
+    Returns:
+        Any: 返回值说明。
+    """
     if "payload" in raw and isinstance(raw.get("payload"), dict):
         return raw.get("payload") or {}
     return {
@@ -201,6 +265,15 @@ def _mirror_legacy_fields(
     normalized: dict[str, Any],
     payload: dict[str, Any],
 ) -> None:
+    """执行 `_mirror_legacy_fields` 相关逻辑。自动生成注释，请校验并补充。
+    
+    Args:
+        normalized (Any): 参数说明。
+        payload (Any): 参数说明。
+    
+    Returns:
+        None: 无返回值。
+    """
     if "action" not in normalized and isinstance(payload.get("action"), dict):
         normalized["action"] = payload.get("action")
 
@@ -223,6 +296,14 @@ def _mirror_legacy_fields(
 
 
 def _normalize_event(event: Any) -> dict[str, Any]:
+    """执行 `_normalize_event` 相关逻辑。自动生成注释，请校验并补充。
+    
+    Args:
+        event (Any): 参数说明。
+    
+    Returns:
+        Any: 返回值说明。
+    """
     now_ts = time.time()
     raw = _coerce_event_raw(event)
 
@@ -288,14 +369,28 @@ def _normalize_event(event: Any) -> dict[str, Any]:
     return normalized
 
 
-class EventHub:
     def __init__(self) -> None:
+    """执行 `EventHub` 相关逻辑。自动生成注释，请校验并补充。
+    """
+        """执行 `__init__` 相关逻辑。自动生成注释，请校验并补充。
+        
+        Returns:
+            None: 无返回值。
+        """
         self._connections: set[WebSocket] = set()
         self._lock = threading.RLock()
         self._loop: asyncio.AbstractEventLoop | None = None
         self._logger = get_logger("audio_agent.observability.event_hub")
 
     async def register(self, ws: WebSocket) -> None:
+        """执行 `register` 相关逻辑。自动生成注释，请校验并补充。
+        
+        Args:
+            ws (Any): 参数说明。
+        
+        Returns:
+            None: 无返回值。
+        """
         with self._lock:
             self._connections.add(ws)
         try:
@@ -304,12 +399,28 @@ class EventHub:
             pass
 
     async def unregister(self, ws: WebSocket) -> None:
+        """执行 `unregister` 相关逻辑。自动生成注释，请校验并补充。
+        
+        Args:
+            ws (Any): 参数说明。
+        
+        Returns:
+            None: 无返回值。
+        """
         with self._lock:
             self._connections.discard(ws)
             if not self._connections:
                 self._loop = None
 
     async def broadcast(self, event: Any) -> None:
+        """执行 `broadcast` 相关逻辑。自动生成注释，请校验并补充。
+        
+        Args:
+            event (Any): 参数说明。
+        
+        Returns:
+            None: 无返回值。
+        """
         normalized = _normalize_event(event)
 
         with self._lock:
@@ -328,6 +439,14 @@ class EventHub:
                     self._connections.discard(ws)
 
     def notify(self, event: Any) -> None:
+        """执行 `notify` 相关逻辑。自动生成注释，请校验并补充。
+        
+        Args:
+            event (Any): 参数说明。
+        
+        Returns:
+            None: 无返回值。
+        """
         normalized = _normalize_event(event)
 
         payload_obj = normalized.get("payload") or {}
@@ -388,6 +507,14 @@ class EventHub:
         self._notify_via_background_thread(normalized)
 
     def _try_notify_on_registered_loop(self, event: Any) -> bool:
+        """执行 `_try_notify_on_registered_loop` 相关逻辑。自动生成注释，请校验并补充。
+        
+        Args:
+            event (Any): 参数说明。
+        
+        Returns:
+            Any: 返回值说明。
+        """
         if self._loop is None or not self._loop.is_running():
             return False
         try:
@@ -404,6 +531,14 @@ class EventHub:
             return False
 
     def _try_notify_on_current_loop(self, event: Any) -> bool:
+        """执行 `_try_notify_on_current_loop` 相关逻辑。自动生成注释，请校验并补充。
+        
+        Args:
+            event (Any): 参数说明。
+        
+        Returns:
+            Any: 返回值说明。
+        """
         try:
             loop = asyncio.get_running_loop()
         except Exception:
@@ -412,6 +547,14 @@ class EventHub:
         task = loop.create_task(self.broadcast(event))
 
         def _swallow_task_error(created_task: asyncio.Task[Any]) -> None:
+            """执行 `_swallow_task_error` 相关逻辑。自动生成注释，请校验并补充。
+            
+            Args:
+                created_task (Any): 参数说明。
+            
+            Returns:
+                None: 无返回值。
+            """
             try:
                 created_task.result()
             except Exception:
@@ -427,7 +570,20 @@ class EventHub:
         return True
 
     def _notify_via_background_thread(self, event: Any) -> None:
+        """执行 `_notify_via_background_thread` 相关逻辑。自动生成注释，请校验并补充。
+        
+        Args:
+            event (Any): 参数说明。
+        
+        Returns:
+            None: 无返回值。
+        """
         def _run_in_thread() -> None:
+            """执行 `_run_in_thread` 相关逻辑。自动生成注释，请校验并补充。
+            
+            Returns:
+                None: 无返回值。
+            """
             try:
                 asyncio.run(self.broadcast(event))
             except Exception:

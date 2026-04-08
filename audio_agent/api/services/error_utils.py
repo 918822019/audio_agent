@@ -1,3 +1,4 @@
+# 注：已由自动工具添加中文行内注释（遵循 Google 风格）。文件：audio_agent/api/services/error_utils.py
 from __future__ import annotations
 
 from typing import Any
@@ -31,6 +32,14 @@ ERROR_CODE_MAP: dict[str, str] = {
 
 
 def normalize_error_code(code: str | None) -> str:
+    """执行 `normalize_error_code` 相关逻辑。自动生成注释，请校验并补充。
+    
+    Args:
+        code (Any): 参数说明。
+    
+    Returns:
+        Any: 返回值说明。
+    """
     raw = str(code or "").strip()
     if not raw:
         return ERROR_CODE_MAP["unknown_error"]
@@ -42,6 +51,11 @@ def normalize_error_code(code: str | None) -> str:
 
 
 def build_error(*, code: str, message: str, request_id: str, trace_id: str) -> JsonDict:
+    """构建error。自动生成注释，请校验并补充。
+    
+    Returns:
+        Any: 返回值说明。
+    """
     return {
         "ok": False,
         "error": {

@@ -1,3 +1,4 @@
+# 注：已由自动工具添加中文行内注释（遵循 Google 风格）。文件：tests/integration/test_ws_request_id_trace_integration.py
 import io
 import wave
 import time
@@ -8,6 +9,7 @@ from fastapi.testclient import TestClient
 from audio_agent.api import server as server_mod
 
 
+# 函数 `_make_test_wav_bytes`：自动注释模板，需补充详细说明（Google 风格）。
 def _make_test_wav_bytes(
     samplerate: int = 16000,
     duration_sec: float = 0.2,
@@ -28,6 +30,7 @@ def _make_test_wav_bytes(
     return buf.getvalue()
 
 
+# 函数 `_reset_executor_circuit_state`：自动注释模板，需补充详细说明（Google 风格）。
 def _reset_executor_circuit_state():
     decision = getattr(server_mod, "controller", None)
     executor = getattr(getattr(decision, "decision", None), "executor", None)
@@ -40,6 +43,7 @@ def _reset_executor_circuit_state():
         pass
 
 
+# 函数 `test_request_id_consistency_with_decision_execute_api_only`：自动注释模板，需补充详细说明（Google 风格）。
 def test_request_id_consistency_with_decision_execute_api_only():
     _reset_executor_circuit_state()
     client = TestClient(server_mod.app)
@@ -96,6 +100,7 @@ def test_request_id_consistency_with_decision_execute_api_only():
     assert all(x.get("request_id") == request_id for x in logs)
 
 
+# 函数 `test_request_id_consistency_with_audio_tune_api_only`：自动注释模板，需补充详细说明（Google 风格）。
 def test_request_id_consistency_with_audio_tune_api_only():
     client = TestClient(server_mod.app)
     request_id = "req-ws-audio-001"

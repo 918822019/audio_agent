@@ -1,3 +1,4 @@
+# 注：已由自动工具添加中文行内注释（遵循 Google 风格）。文件：audio_agent/extensions/request_tools/ab_judge.py
 import requests
 import io
 import wave
@@ -14,9 +15,18 @@ ASSET_ROOT = Path(__file__).resolve().parents[1] / "assets" / "demo_audio"
 
 
 def _demo_audio_path(filename: str) -> Path:
+    """执行 `_demo_audio_path` 相关逻辑。自动生成注释，请校验并补充。
+    
+    Args:
+        filename (Any): 参数说明。
+    
+    Returns:
+        Any: 返回值说明。
+    """
     return ASSET_ROOT / filename
 
 
+# 函数 `generate_test_wav`：自动注释模板，需补充详细说明（Google 风格）。
 def generate_test_wav(duration_sec=2, frequency=440, filename_prefix="test"):
     """
     生成一个简单的 WAV 音频字节流用于测试。
@@ -47,6 +57,11 @@ def generate_test_wav(duration_sec=2, frequency=440, filename_prefix="test"):
 
 
 def run_ab_judge_test():
+    """运行ab judge test。自动生成注释，请校验并补充。
+    
+    Returns:
+        None: 无返回值。
+    """
     print(f"正在向 {URL} 发送请求...")
 
     # 方案 B: 动态生成两个不同的测试音频 (频率不同，模拟 before/after 变化)

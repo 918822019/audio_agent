@@ -1,3 +1,4 @@
+# 注：已由自动工具添加中文行内注释（遵循 Google 风格）。文件：audio_agent/judgement/actions.py
 from typing import Dict, Any, List, Callable, Optional
 from collections import deque
 import time
@@ -7,6 +8,7 @@ import json
 import uuid
 
 
+# 类 `Action`：自动注释模板，需补充详细说明（Google 风格）。
 class Action:
     """
     轻量动作对象。
@@ -15,13 +17,28 @@ class Action:
     """
 
     def __init__(self, name: str, params: Dict[str, Any] | None = None):
+        """执行 `__init__` 相关逻辑。自动生成注释，请校验并补充。
+        
+        Args:
+            name (Any): 参数说明。
+            params (Any): 参数说明。
+        
+        Returns:
+            None: 无返回值。
+        """
         self.name = name
         self.params = params or {}
 
     def __repr__(self):
+        """执行 `__repr__` 相关逻辑。自动生成注释，请校验并补充。
+        
+        Returns:
+            Any: 返回值说明。
+        """
         return f"Action(name={self.name!r}, params={self.params!r})"
 
 
+# 类 `ActionExecutor`：自动注释模板，需补充详细说明（Google 风格）。
 class ActionExecutor:
     """
     动作执行器（含治理能力）。
@@ -52,6 +69,14 @@ class ActionExecutor:
         default_max_retries: int = 1,
     ):
         # 历史成功动作（简单列表，便于 UI/测试查看）
+        """执行 `__init__` 相关逻辑。自动生成注释，请校验并补充。
+        
+        Args:
+            notifier (Any): 参数说明。
+        
+        Returns:
+            None: 无返回值。
+        """
         self.history: List[Action] = []
 
         # 外部通知函数（例如 WS 事件广播）
@@ -211,6 +236,14 @@ class ActionExecutor:
             items = list(self._audit)
 
         def _match(it: Dict[str, Any]) -> bool:
+            """执行 `_match` 相关逻辑。自动生成注释，请校验并补充。
+            
+            Args:
+                it (Any): 参数说明。
+            
+            Returns:
+                Any: 返回值说明。
+            """
             if status and str(it.get("status")) != str(status):
                 return False
             if action_name:
@@ -297,6 +330,15 @@ class ActionExecutor:
         action: Dict[str, Any],
         options: Dict[str, Any],
     ) -> Dict[str, Any]:
+        """执行 `_resolve_execute_options` 相关逻辑。自动生成注释，请校验并补充。
+        
+        Args:
+            action (Any): 参数说明。
+            options (Any): 参数说明。
+        
+        Returns:
+            Any: 返回值说明。
+        """
         request_id = str(options.get("request_id") or uuid.uuid4().hex)
         trace_id = str(options.get("trace_id") or request_id)
         timeout_ms = self._safe_int(
@@ -327,6 +369,11 @@ class ActionExecutor:
         action: Dict[str, Any],
         started_at: float,
     ) -> None:
+        """执行 `_reject_when_circuit_open` 相关逻辑。自动生成注释，请校验并补充。
+        
+        Returns:
+            None: 无返回值。
+        """
         if not self._circuit_is_open():
             return
         err = "circuit_open"
@@ -353,6 +400,11 @@ class ActionExecutor:
         trace_id: str,
         started_at: float,
     ) -> Optional[Action]:
+        """执行 `_get_deduplicated_action` 相关逻辑。自动生成注释，请校验并补充。
+        
+        Returns:
+            Any: 返回值说明。
+        """
         with self._lock:
             cached = self._idem_cache.get(idem_key)
         if cached is None:
@@ -389,6 +441,11 @@ class ActionExecutor:
         max_retries: int,
         started_at: float,
     ) -> None:
+        """执行 `_on_execute_success` 相关逻辑。自动生成注释，请校验并补充。
+        
+        Returns:
+            None: 无返回值。
+        """
         with self._lock:
             self._idem_cache[idem_key] = {
                 "ts": self._now(),
@@ -435,6 +492,11 @@ class ActionExecutor:
         request_id: str,
         trace_id: str,
     ) -> None:
+        """执行 `_on_execute_failure` 相关逻辑。自动生成注释，请校验并补充。
+        
+        Returns:
+            None: 无返回值。
+        """
         self._consecutive_failures += 1
 
         self._emit(
@@ -468,6 +530,11 @@ class ActionExecutor:
         trace_id: str,
         action: Dict[str, Any],
     ) -> None:
+        """执行 `_emit_action_started` 相关逻辑。自动生成注释，请校验并补充。
+        
+        Returns:
+            None: 无返回值。
+        """
         self._emit(
             {
                 "event_type": "action_started",
@@ -495,6 +562,11 @@ class ActionExecutor:
         max_retries: int,
         started_at: float,
     ) -> None:
+        """执行 `_raise_execute_failed` 相关逻辑。自动生成注释，请校验并补充。
+        
+        Returns:
+            None: 无返回值。
+        """
         self._record_audit(
             {
                 "ts": self._now(),

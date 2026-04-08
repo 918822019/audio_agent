@@ -1,3 +1,4 @@
+# 注：已由自动工具添加中文行内注释（遵循 Google 风格）。文件：audio_agent/api/tune/__init__.py
 """Tune 包兼容别名。
 
 `audio_agent.api.tune` 只保留策略实现文件与包级兼容导出：
@@ -51,6 +52,11 @@ def run_agent_tuning(
     default_profile_fn: Callable[[], dict[str, float]],
     emit_event_fn: Callable[..., None],
 ) -> dict[str, Any]:
+    """运行agent tuning。自动生成注释，请校验并补充。
+    
+    Returns:
+        Any: 返回值说明。
+    """
     request = AgentRunRequest(
         audio_data=audio_data,
         samplerate=samplerate,

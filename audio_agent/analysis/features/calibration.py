@@ -1,3 +1,4 @@
+# 注：已由自动工具添加中文行内注释（遵循 Google 风格）。文件：audio_agent/analysis/features/calibration.py
 from __future__ import annotations
 
 from typing import Dict, Optional
@@ -17,6 +18,19 @@ def frequency_response_deviation_db(
     fmax: Optional[float] = None,
     n_fft: Optional[int] = None,
 ) -> Dict[str, float]:
+    """执行 `frequency_response_deviation_db` 相关逻辑。自动生成注释，请校验并补充。
+    
+    Args:
+        signal (Any): 参数说明。
+        samplerate (Any): 参数说明。
+        target_slope_db_per_octave (Any): 参数说明。
+        fmin (Any): 参数说明。
+        fmax (Any): 参数说明。
+        n_fft (Any): 参数说明。
+    
+    Returns:
+        Any: 返回值说明。
+    """
     x = _to_mono_float64(signal)
     if samplerate <= 0:
         return {
@@ -55,6 +69,16 @@ def stereo_consistency(
     samplerate: float,
     max_lag_ms: float = 2.0,
 ) -> Dict[str, float]:
+    """执行 `stereo_consistency` 相关逻辑。自动生成注释，请校验并补充。
+    
+    Args:
+        signal (Any): 参数说明。
+        samplerate (Any): 参数说明。
+        max_lag_ms (Any): 参数说明。
+    
+    Returns:
+        Any: 返回值说明。
+    """
     x = _to_stereo_float64(signal)
     left = x[:, 0]
     right = x[:, 1]
@@ -103,6 +127,19 @@ def hum_components_db(
     bandwidth_hz: float = 1.0,
     n_fft: Optional[int] = None,
 ) -> Dict[str, float]:
+    """执行 `hum_components_db` 相关逻辑。自动生成注释，请校验并补充。
+    
+    Args:
+        signal (Any): 参数说明。
+        samplerate (Any): 参数说明。
+        mains_freq (Any): 参数说明。
+        n_harmonics (Any): 参数说明。
+        bandwidth_hz (Any): 参数说明。
+        n_fft (Any): 参数说明。
+    
+    Returns:
+        Any: 返回值说明。
+    """
     x = _to_mono_float64(signal)
     freqs, mag = compute_spectrum(x, samplerate, n_fft=n_fft)
 
@@ -128,6 +165,17 @@ def noise_floor_dbfs(
     hop: int = 2048,
     percentile: float = 10.0,
 ) -> Dict[str, float]:
+    """执行 `noise_floor_dbfs` 相关逻辑。自动生成注释，请校验并补充。
+    
+    Args:
+        signal (Any): 参数说明。
+        frame_size (Any): 参数说明。
+        hop (Any): 参数说明。
+        percentile (Any): 参数说明。
+    
+    Returns:
+        Any: 返回值说明。
+    """
     x = _to_mono_float64(signal)
     nrms = estimate_noise_rms(
         x,
@@ -161,6 +209,17 @@ def clipping_events(
     min_event_len: int = 2,
     samplerate: Optional[float] = None,
 ) -> Dict[str, float]:
+    """执行 `clipping_events` 相关逻辑。自动生成注释，请校验并补充。
+    
+    Args:
+        signal (Any): 参数说明。
+        clip_threshold (Any): 参数说明。
+        min_event_len (Any): 参数说明。
+        samplerate (Any): 参数说明。
+    
+    Returns:
+        Any: 返回值说明。
+    """
     x = _to_mono_float64(signal)
     th = abs(float(clip_threshold))
     min_event_len = max(1, int(min_event_len))

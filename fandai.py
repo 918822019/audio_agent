@@ -1,3 +1,4 @@
+# 注：已由自动工具添加中文行内注释（遵循 Google 风格）。文件：fandai.py
 import os
 import time
 import uuid
@@ -15,12 +16,14 @@ UPSTREAM_API_KEY = os.getenv(
 )
 
 
+# 函数 `strip_model_prefix`：自动注释模板，需补充详细说明（Google 风格）。
 def strip_model_prefix(model: str) -> str:
     if model.startswith("openai/"):
         return model[len("openai/") :]
     return model
 
 
+# 函数 `extract_text_from_response`：自动注释模板，需补充详细说明（Google 风格）。
 def extract_text_from_response(data: dict[str, Any]) -> str:
     parts: list[str] = []
 
@@ -54,6 +57,7 @@ def extract_text_from_response(data: dict[str, Any]) -> str:
     return "".join(parts)
 
 
+# 函数 `map_usage`：自动注释模板，需补充详细说明（Google 风格）。
 def map_usage(data: dict[str, Any]) -> dict[str, int]:
     usage = data.get("usage", {})
     if not isinstance(usage, dict):
@@ -70,11 +74,13 @@ def map_usage(data: dict[str, Any]) -> dict[str, int]:
     }
 
 
+# 函数 `health`：自动注释模板，需补充详细说明（Google 风格）。
 @app.get("/health")
 async def health() -> dict[str, str]:
     return {"status": "ok"}
 
 
+# 函数 `chat_completions`：自动注释模板，需补充详细说明（Google 风格）。
 @app.post("/v1/chat/completions")
 async def chat_completions(request: Request):
     if not UPSTREAM_API_KEY:

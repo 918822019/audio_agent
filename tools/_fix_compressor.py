@@ -1,3 +1,4 @@
+# 注：已由自动工具添加中文行内注释（遵循 Google 风格）。文件：tools/_fix_compressor.py
 """一次性脚本：修正 compressor 的函数签名与文档字符串。"""
 
 import sys

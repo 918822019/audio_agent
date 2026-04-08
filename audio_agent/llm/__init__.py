@@ -1,3 +1,4 @@
+# 注：已由自动工具添加中文行内注释（遵循 Google 风格）。文件：audio_agent/llm/__init__.py
 from __future__ import annotations
 
 """Canonical generic LLM HTTP/OpenAI-compatible helpers."""
@@ -16,6 +17,14 @@ RetryHook = Callable[..., None]
 
 
 def infer_api_style_from_url(url: str) -> str:
+    """执行 `infer_api_style_from_url` 相关逻辑。自动生成注释，请校验并补充。
+    
+    Args:
+        url (Any): 参数说明。
+    
+    Returns:
+        Any: 返回值说明。
+    """
     normalized = str(url or "").lower()
     if "/chat/completions" in normalized:
         return "chat_completions"
@@ -27,6 +36,11 @@ def infer_api_style_from_url(url: str) -> str:
 def build_prompt_parse_payload(
     *, style: str, model_name: str, system_msg: str, user_msg: str
 ) -> JsonDict:
+    """构建prompt parse payload。自动生成注释，请校验并补充。
+    
+    Returns:
+        Any: 返回值说明。
+    """
     if style == "responses":
         return {
             "model": model_name,
@@ -55,18 +69,42 @@ def build_prompt_parse_payload(
 
 
 def _as_json_dict(value: Any) -> JsonDict | None:
+    """执行 `_as_json_dict` 相关逻辑。自动生成注释，请校验并补充。
+    
+    Args:
+        value (Any): 参数说明。
+    
+    Returns:
+        Any: 返回值说明。
+    """
     if isinstance(value, dict):
         return value
     return None
 
 
 def _as_json_list(value: Any) -> list[Any] | None:
+    """执行 `_as_json_list` 相关逻辑。自动生成注释，请校验并补充。
+    
+    Args:
+        value (Any): 参数说明。
+    
+    Returns:
+        Any: 返回值说明。
+    """
     if isinstance(value, list):
         return value
     return None
 
 
 def _extract_text_from_any(value: Any) -> str | None:
+    """执行 `_extract_text_from_any` 相关逻辑。自动生成注释，请校验并补充。
+    
+    Args:
+        value (Any): 参数说明。
+    
+    Returns:
+        Any: 返回值说明。
+    """
     if isinstance(value, str):
         stripped = value.strip()
         return stripped or None
@@ -96,6 +134,14 @@ def _extract_text_from_any(value: Any) -> str | None:
 
 
 def extract_llm_message_content(response_text: str) -> str:
+    """提取llm message content。自动生成注释，请校验并补充。
+    
+    Args:
+        response_text (Any): 参数说明。
+    
+    Returns:
+        Any: 返回值说明。
+    """
     text = str(response_text or "").strip()
     if not text:
         raise ValueError("empty_llm_http_body")
@@ -147,6 +193,14 @@ def extract_llm_message_content(response_text: str) -> str:
 
 
 def _extract_json_dict_from_text(text: str) -> JsonDict | None:
+    """执行 `_extract_json_dict_from_text` 相关逻辑。自动生成注释，请校验并补充。
+    
+    Args:
+        text (Any): 参数说明。
+    
+    Returns:
+        Any: 返回值说明。
+    """
     stripped = str(text or "").strip()
     if not stripped:
         return None
@@ -158,6 +212,14 @@ def _extract_json_dict_from_text(text: str) -> JsonDict | None:
 
 
 def _extract_text_from_messages_response(data: JsonDict) -> str | None:
+    """执行 `_extract_text_from_messages_response` 相关逻辑。自动生成注释，请校验并补充。
+    
+    Args:
+        data (Any): 参数说明。
+    
+    Returns:
+        Any: 返回值说明。
+    """
     output = _as_json_list(data.get("output"))
     if not output:
         return None
@@ -182,6 +244,14 @@ def _extract_text_from_messages_response(data: JsonDict) -> str | None:
 
 
 def parse_openai_style_response(raw: str) -> JsonDict | None:
+    """解析openai style response。自动生成注释，请校验并补充。
+    
+    Args:
+        raw (Any): 参数说明。
+    
+    Returns:
+        Any: 返回值说明。
+    """
     data = _extract_json_dict_from_text(raw)
     if data is None:
         return None
@@ -220,6 +290,15 @@ def parse_openai_style_response(raw: str) -> JsonDict | None:
 
 
 def http_error_body_preview(exc: urllib.error.HTTPError, limit: int = 1200) -> str:
+    """执行 `http_error_body_preview` 相关逻辑。自动生成注释，请校验并补充。
+    
+    Args:
+        exc (Any): 参数说明。
+        limit (Any): 参数说明。
+    
+    Returns:
+        Any: 返回值说明。
+    """
     try:
         raw = exc.read().decode("utf-8", errors="replace")
     except Exception:
@@ -237,6 +316,11 @@ def post_json(
     headers: dict[str, str],
     timeout: int,
 ) -> str:
+    """执行 `post_json` 相关逻辑。自动生成注释，请校验并补充。
+    
+    Returns:
+        Any: 返回值说明。
+    """
     req = urllib.request.Request(
         api_url,
         data=json.dumps(body).encode("utf-8"),
@@ -260,6 +344,11 @@ def post_json_with_retry(
     on_retry_429: RetryHook | None = None,
     on_retry_network_error: RetryHook | None = None,
 ) -> str:
+    """执行 `post_json_with_retry` 相关逻辑。自动生成注释，请校验并补充。
+    
+    Returns:
+        Any: 返回值说明。
+    """
     encoded = json.dumps(body).encode("utf-8")
     attempt = 0
 

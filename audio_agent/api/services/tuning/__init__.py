@@ -1,3 +1,4 @@
+# 注：已由自动工具添加中文行内注释（遵循 Google 风格）。文件：audio_agent/api/services/tuning/__init__.py
 """调优服务子模块（按职责拆分）。
 
 推荐业务侧只使用：
@@ -58,6 +59,11 @@ def run_agent_tune(
     trace_id: str,
     logger: Any,
 ) -> JsonDict:
+    """运行agent tune。自动生成注释，请校验并补充。
+    
+    Returns:
+        Any: 返回值说明。
+    """
     from audio_agent.api.services import tuning_llm
 
     return tuning_llm.run_audio_tune(
@@ -75,6 +81,11 @@ def run_agent_tune(
 
 
 def parse_agent_prompt(*, prompt: str, api_key_override: str | None = None) -> JsonDict:
+    """解析agent prompt。自动生成注释，请校验并补充。
+    
+    Returns:
+        Any: 返回值说明。
+    """
     from audio_agent.api.services import tuning_llm
 
     return tuning_llm.llm_parse_prompt(
@@ -97,6 +108,11 @@ def judge_agent_ab(
     notify_fn: NotifyFn,
     err_builder: ErrBuilderFn,
 ) -> JsonDict:
+    """执行 `judge_agent_ab` 相关逻辑。自动生成注释，请校验并补充。
+    
+    Returns:
+        Any: 返回值说明。
+    """
     from audio_agent.api.services import tuning_llm
 
     return tuning_llm.make_ab_judge_result(
@@ -117,6 +133,11 @@ def judge_agent_ab(
 def build_error_out(
     *, request_id: str, trace_id: str, code: str, message: str
 ) -> JsonDict:
+    """构建error out。自动生成注释，请校验并补充。
+    
+    Returns:
+        Any: 返回值说明。
+    """
     from audio_agent.api.services import tuning_llm
 
     return tuning_llm._build_error_out(
@@ -145,6 +166,11 @@ def build_agent_tune_success_out(
     min_step_ms: int,
     total_elapsed: float,
 ) -> JsonDict:
+    """构建agent tune success out。自动生成注释，请校验并补充。
+    
+    Returns:
+        Any: 返回值说明。
+    """
     from audio_agent.api.services import tuning_llm
 
     return tuning_llm._build_agent_tune_success_out(

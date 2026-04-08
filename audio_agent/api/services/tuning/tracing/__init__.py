@@ -1,3 +1,4 @@
+# 注：已由自动工具添加中文行内注释（遵循 Google 风格）。文件：audio_agent/api/services/tuning/tracing/__init__.py
 """调优 tracing 子包。"""
 
 from .instrumentation import emit_event_compat

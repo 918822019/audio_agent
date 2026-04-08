@@ -1,3 +1,4 @@
+# 注：已由自动工具添加中文行内注释（遵循 Google 风格）。文件：audio_agent/backend/legacy/routes/compat.py
 from __future__ import annotations
 
 # pyright: reportPrivateUsage=false, reportUnknownVariableType=false
@@ -25,6 +26,7 @@ router = APIRouter(tags=["compat"])
 _STYLE_IDS = {"natural_chat", "clear_bright", "warm_close", "radio_host"}
 
 
+# 函数 `_server_mod`：自动注释模板，需补充详细说明（Google 风格）。
 def _server_mod():
     """
     延迟导入 server 模块，避免 routes <-> server 的循环导入。
@@ -38,6 +40,7 @@ def _server_mod():
     return server_mod
 
 
+# 函数 `_now_ts`：自动注释模板，需补充详细说明（Google 风格）。
 def _now_ts() -> float:
     """
     返回当前时间戳（秒，保留 6 位小数）。
@@ -49,6 +52,7 @@ def _now_ts() -> float:
     return round(time.time(), 6)
 
 
+# 函数 `_build_audit_item`：自动注释模板，需补充详细说明（Google 风格）。
 def _build_audit_item(
     *,
     request_id: str,
@@ -104,6 +108,14 @@ def _build_audit_item(
 
 
 def _normalize_style_id(style_id: Any) -> str:
+    """执行 `_normalize_style_id` 相关逻辑。自动生成注释，请校验并补充。
+    
+    Args:
+        style_id (Any): 参数说明。
+    
+    Returns:
+        Any: 返回值说明。
+    """
     normalized = str(style_id or "natural_chat")
     return normalized if normalized in _STYLE_IDS else "natural_chat"
 
@@ -111,6 +123,16 @@ def _normalize_style_id(style_id: Any) -> str:
 def _safe_record_server_action(
     server_mod: Any, name: str, params: dict[str, Any]
 ) -> None:
+    """执行 `_safe_record_server_action` 相关逻辑。自动生成注释，请校验并补充。
+    
+    Args:
+        server_mod (Any): 参数说明。
+        name (Any): 参数说明。
+        params (Any): 参数说明。
+    
+    Returns:
+        None: 无返回值。
+    """
     try:
         server_mod._record_action(name, params)
     except Exception:
@@ -118,6 +140,14 @@ def _safe_record_server_action(
 
 
 def _parse_prompt_info(payload: dict[str, Any]) -> tuple[str, dict[str, Any]]:
+    """执行 `_parse_prompt_info` 相关逻辑。自动生成注释，请校验并补充。
+    
+    Args:
+        payload (Any): 参数说明。
+    
+    Returns:
+        Any: 返回值说明。
+    """
     prompt = str(payload.get("prompt") or "")
     parsed = parse_style_from_prompt(prompt)
     style_id = str(parsed.get("style_id") or "natural_chat")
@@ -136,6 +166,11 @@ def _build_style_auto_tune_response(
     applied_to_backend: bool,
     prompt: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
+    """执行 `_build_style_auto_tune_response` 相关逻辑。自动生成注释，请校验并补充。
+    
+    Returns:
+        Any: 返回值说明。
+    """
     out = {
         "ok": True,
         "style": {"id": style_id},
@@ -150,6 +185,14 @@ def _build_style_auto_tune_response(
 
 
 def _fit_from_summary(summary: dict[str, Any], *, threshold_db: float = -58.0) -> str:
+    """执行 `_fit_from_summary` 相关逻辑。自动生成注释，请校验并补充。
+    
+    Args:
+        summary (Any): 参数说明。
+    
+    Returns:
+        Any: 返回值说明。
+    """
     avg_rms_db = float(summary.get("avg_rms_db", -60.0))
     return "good" if avg_rms_db >= threshold_db else "warn"
 
@@ -162,6 +205,11 @@ def _build_mic_auto_tune_response(
     summary: dict[str, Any],
     prompt: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
+    """执行 `_build_mic_auto_tune_response` 相关逻辑。自动生成注释，请校验并补充。
+    
+    Returns:
+        Any: 返回值说明。
+    """
     out = {
         "ok": True,
         "style": {"id": style_id},
@@ -174,6 +222,7 @@ def _build_mic_auto_tune_response(
     return out
 
 
+# 函数 `_executor`：自动注释模板，需补充详细说明（Google 风格）。
 def _executor():
     """
     获取决策执行器实例（兼容读取路径）。
@@ -194,6 +243,7 @@ def _executor():
     return getattr(getattr(ctrl, "decision", None), "executor", None)
 
 
+# 函数 `decision_execute`：自动注释模板，需补充详细说明（Google 风格）。
 @router.post("/api/decision/execute", summary="兼容决策执行接口")
 async def decision_execute(payload: dict[str, Any] = Body(default={})):
     """
@@ -382,6 +432,7 @@ async def decision_execute(payload: dict[str, Any] = Body(default={})):
         )
 
 
+# 函数 `decision_audit`：自动注释模板，需补充详细说明（Google 风格）。
 @router.get("/api/decision/audit", summary="兼容决策审计接口")
 async def decision_audit(request_id: str = "", limit: int = 20):
     """
@@ -445,6 +496,7 @@ async def decision_audit(request_id: str = "", limit: int = 20):
     return {"ok": True, "logs": logs}
 
 
+# 函数 `decision_actions`：自动注释模板，需补充详细说明（Google 风格）。
 @router.get("/api/decision/actions", summary="兼容决策动作列表接口")
 async def decision_actions():
     """
@@ -463,6 +515,7 @@ async def decision_actions():
     return {"ok": True, "actions": []}
 
 
+# 函数 `decision_circuit`：自动注释模板，需补充详细说明（Google 风格）。
 @router.get("/api/decision/circuit", summary="兼容熔断状态接口")
 async def decision_circuit():
     """
@@ -487,6 +540,7 @@ async def decision_circuit():
     return {"ok": True, "circuit": c}
 
 
+# 函数 `auto_tune`：自动注释模板，需补充详细说明（Google 风格）。
 @router.post("/api/styles/auto_tune", summary="兼容风格自动调优接口")
 async def auto_tune(payload: dict[str, Any] = Body(default={})):
     """
@@ -535,6 +589,7 @@ async def auto_tune(payload: dict[str, Any] = Body(default={})):
     )
 
 
+# 函数 `auto_tune_by_prompt`：自动注释模板，需补充详细说明（Google 风格）。
 @router.post("/api/styles/auto_tune_by_prompt", summary="兼容风格自动调优接口")
 async def auto_tune_by_prompt(payload: dict[str, Any] = Body(default={})):
     """
@@ -554,6 +609,7 @@ async def auto_tune_by_prompt(payload: dict[str, Any] = Body(default={})):
     )
 
 
+# 函数 `mic_auto_tune`：自动注释模板，需补充详细说明（Google 风格）。
 @router.post("/api/hardware/mic_auto_tune", summary="兼容麦克风自动调优接口")
 async def mic_auto_tune(payload: dict[str, Any] = Body(default={})):
     """
@@ -615,6 +671,7 @@ async def mic_auto_tune(payload: dict[str, Any] = Body(default={})):
     )
 
 
+# 函数 `mic_auto_tune_by_prompt`：自动注释模板，需补充详细说明（Google 风格）。
 @router.post("/api/hardware/mic_auto_tune_by_prompt", summary="兼容麦克风自动调优接口")
 async def mic_auto_tune_by_prompt(payload: dict[str, Any] = Body(default={})):
     """
@@ -636,6 +693,7 @@ async def mic_auto_tune_by_prompt(payload: dict[str, Any] = Body(default={})):
 @router.post(
     "/api/hardware/mic_auto_tune_from_wav", summary="兼容WAV麦克风自动调优接口"
 )
+# 函数 `mic_auto_tune_from_wav`：自动注释模板，需补充详细说明（Google 风格）。
 async def mic_auto_tune_from_wav(payload: dict[str, Any] = Body(default={})):
     """
     兼容“从 WAV 文件模拟麦克风自动调优”接口。
@@ -663,6 +721,7 @@ async def mic_auto_tune_from_wav(payload: dict[str, Any] = Body(default={})):
     "/api/hardware/mic_auto_tune_from_wav_by_prompt",
     summary="兼容WAV麦克风自动调优接口",
 )
+# 函数 `mic_auto_tune_from_wav_by_prompt`：自动注释模板，需补充详细说明（Google 风格）。
 async def mic_auto_tune_from_wav_by_prompt(payload: dict[str, Any] = Body(default={})):
     """
     兼容“按 prompt 的 WAV 麦克风自动调优”。
@@ -680,6 +739,7 @@ async def mic_auto_tune_from_wav_by_prompt(payload: dict[str, Any] = Body(defaul
     return out
 
 
+# 函数 `decision_capabilities`：自动注释模板，需补充详细说明（Google 风格）。
 @router.get("/api/decision/capabilities", summary="硬件能力探测")
 async def decision_capabilities():
     """
@@ -697,6 +757,7 @@ async def decision_capabilities():
     return {"ok": True, "capabilities": caps}
 
 
+# 函数 `decision_hw_info`：自动注释模板，需补充详细说明（Google 风格）。
 @router.get("/api/decision/hw_info", summary="硬件探测信息")
 async def decision_hw_info():
     """
@@ -714,6 +775,7 @@ async def decision_hw_info():
     return {"ok": True, "hw_info": hw_info}
 
 
+# 函数 `live_control_status`：自动注释模板，需补充详细说明（Google 风格）。
 @router.get("/api/hardware/live_control", summary="实时控制状态")
 async def live_control_status():
     """
@@ -733,6 +795,7 @@ async def live_control_status():
     }
 
 
+# 函数 `live_control_start`：自动注释模板，需补充详细说明（Google 风格）。
 @router.post("/api/hardware/live_control/start", summary="启动实时控制")
 async def live_control_start(payload: dict[str, Any] = Body(default={})):
     """
@@ -753,6 +816,7 @@ async def live_control_start(payload: dict[str, Any] = Body(default={})):
     return {"ok": True, "running": True}
 
 
+# 函数 `live_control_stop`：自动注释模板，需补充详细说明（Google 风格）。
 @router.post("/api/hardware/live_control/stop", summary="停止实时控制")
 async def live_control_stop():
     """停止实时控制循环。"""

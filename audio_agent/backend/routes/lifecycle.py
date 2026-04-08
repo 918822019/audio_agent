@@ -1,3 +1,4 @@
+# 注：已由自动工具添加中文行内注释（遵循 Google 风格）。文件：audio_agent/backend/routes/lifecycle.py
 from __future__ import annotations
 
 import time
@@ -14,6 +15,7 @@ from audio_agent.api.state import _err, get_store
 router = APIRouter(tags=["lifecycle"])
 
 
+# 函数 `_store_controller_and_state`：自动注释模板，需补充详细说明（Google 风格）。
 def _store_controller_and_state():
     """
     从全局状态仓库获取 controller 与 state。
@@ -28,6 +30,7 @@ def _store_controller_and_state():
     return store.controller, store.state
 
 
+# 函数 `_ensure_ids`：自动注释模板，需补充详细说明（Google 风格）。
 def _ensure_ids(
     request_id: str | None = None, trace_id: str | None = None
 ) -> tuple[str, str]:
@@ -48,6 +51,7 @@ def _ensure_ids(
     return req_id, trc_id
 
 
+# 函数 `_build_trace`：自动注释模板，需补充详细说明（Google 风格）。
 def _build_trace(request_id: str, trace_id: str, root_span: str) -> dict[str, str]:
     """
     构造 trace 上下文字典。
@@ -64,6 +68,7 @@ def _build_trace(request_id: str, trace_id: str, root_span: str) -> dict[str, st
     }
 
 
+# 函数 `_trace_emit`：自动注释模板，需补充详细说明（Google 风格）。
 def _trace_emit(
     *,
     trace: dict[str, str],
@@ -121,6 +126,7 @@ def _trace_emit(
     )
 
 
+# 函数 `_run_lifecycle_action`：自动注释模板，需补充详细说明（Google 风格）。
 def _run_lifecycle_action(
     *,
     action_name: str,
@@ -208,6 +214,7 @@ def _run_lifecycle_action(
         obs_events.clear_trace_context()
 
 
+# 函数 `_run_system_action`：自动注释模板，需补充详细说明（Google 风格）。
 def _run_system_action(
     *,
     action_name: str,
@@ -283,6 +290,7 @@ def _run_system_action(
     summary="启动 Agent",
     description="启动应用生命周期（尝试打开硬件流并进入 running 状态）。",
 )
+# 函数 `start_agent`：自动注释模板，需补充详细说明（Google 风格）。
 async def start_agent():
     """
     启动 Agent。
@@ -305,6 +313,7 @@ async def start_agent():
     summary="停止 Agent",
     description="停止应用生命周期（尝试关闭硬件流并进入 stopped 状态）。",
 )
+# 函数 `stop_agent`：自动注释模板，需补充详细说明（Google 风格）。
 async def stop_agent():
     """
     停止 Agent。
@@ -327,6 +336,7 @@ async def stop_agent():
     summary="读取运行状态",
     description="返回当前 Agent 状态：running / stopped / unknown。",
 )
+# 函数 `status`：自动注释模板，需补充详细说明（Google 风格）。
 async def status():
     """
     读取当前运行状态。
@@ -377,6 +387,7 @@ async def status():
     description="用于探活与网关检测，返回 `ok=true` 表示服务可达。",
     tags=["system"],
 )
+# 函数 `health`：自动注释模板，需补充详细说明（Google 风格）。
 async def health():
     """
     健康检查接口（轻量，无 trace 封装）。
@@ -393,6 +404,7 @@ async def health():
     description="读取 Application 环形缓冲中的最近日志（按时间倒序）。",
     tags=["system"],
 )
+# 函数 `get_logs`：自动注释模板，需补充详细说明（Google 风格）。
 async def get_logs(limit: int = 200):
     """
     读取内存日志。
@@ -408,11 +420,26 @@ async def get_logs(limit: int = 200):
     controller, _ = _store_controller_and_state()
 
     def _action():
+        """执行 `_action` 相关逻辑。自动生成注释，请校验并补充。
+        
+        Returns:
+            Any: 返回值说明。
+        """
         if hasattr(controller, "get_logs"):
             return controller.get_logs(limit=limit)
         return []
 
     def _ok(result: Any, req_id: str, trc_id: str) -> dict[str, Any]:
+        """执行 `_ok` 相关逻辑。自动生成注释，请校验并补充。
+        
+        Args:
+            result (Any): 参数说明。
+            req_id (Any): 参数说明。
+            trc_id (Any): 参数说明。
+        
+        Returns:
+            Any: 返回值说明。
+        """
         return {
             "ok": True,
             "logs": result if isinstance(result, list) else [],
@@ -433,6 +460,7 @@ async def get_logs(limit: int = 200):
     description="清空 Application 环形缓冲日志，不影响外部日志文件。",
     tags=["system"],
 )
+# 函数 `clear_logs`：自动注释模板，需补充详细说明（Google 风格）。
 async def clear_logs():
     """
     清空内存日志。
@@ -444,11 +472,26 @@ async def clear_logs():
     controller, _ = _store_controller_and_state()
 
     def _action():
+        """执行 `_action` 相关逻辑。自动生成注释，请校验并补充。
+        
+        Returns:
+            Any: 返回值说明。
+        """
         if hasattr(controller, "clear_logs"):
             controller.clear_logs()
         return None
 
     def _ok(_result: Any, req_id: str, trc_id: str) -> dict[str, Any]:
+        """执行 `_ok` 相关逻辑。自动生成注释，请校验并补充。
+        
+        Args:
+            _result (Any): 参数说明。
+            req_id (Any): 参数说明。
+            trc_id (Any): 参数说明。
+        
+        Returns:
+            Any: 返回值说明。
+        """
         return {"ok": True, "request_id": req_id, "trace_id": trc_id}
 
     return _run_system_action(

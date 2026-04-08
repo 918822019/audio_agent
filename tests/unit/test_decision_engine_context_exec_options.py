@@ -1,9 +1,11 @@
+# 注：已由自动工具添加中文行内注释（遵循 Google 风格）。文件：tests/unit/test_decision_engine_context_exec_options.py
 from audio_agent.judgement.engine import DecisionEngine
 from audio_agent.judgement.rules import Rule, RuleSet
 from audio_agent.judgement.policies import SimplePolicy
 from audio_agent.judgement.context import DecisionContext
 
 
+# 函数 `test_engine_process_passes_exec_options_to_executor`：自动注释模板，需补充详细说明（Google 风格）。
 def test_engine_process_passes_exec_options_to_executor():
     captured = {"options": None, "action": None}
 

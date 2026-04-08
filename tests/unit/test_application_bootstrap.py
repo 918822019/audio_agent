@@ -1,7 +1,9 @@
+# 注：已由自动工具添加中文行内注释（遵循 Google 风格）。文件：tests/unit/test_application_bootstrap.py
 from audio_agent.app import Application, ApplicationFactory, create_application
 from audio_agent.hardware.backends.mock_backend import MockBackend
 
 
+# 类 `CountingHardware`：自动注释模板，需补充详细说明（Google 风格）。
 class CountingHardware:
     def __init__(self):
         self.open_calls = 0
@@ -17,6 +19,7 @@ class CountingHardware:
         return {"devices": [{"id": "counting"}], "card_models": []}
 
 
+# 函数 `test_create_application_builds_decision_with_hw_probe`：自动注释模板，需补充详细说明（Google 风格）。
 def test_create_application_builds_decision_with_hw_probe():
     app = create_application(hardware=MockBackend())
 
@@ -26,6 +29,7 @@ def test_create_application_builds_decision_with_hw_probe():
     assert "devices" in app.decision.hw_info
 
 
+# 函数 `test_create_application_uses_injected_decision`：自动注释模板，需补充详细说明（Google 风格）。
 def test_create_application_uses_injected_decision():
     sentinel = object()
     app = create_application(hardware=MockBackend(), decision=sentinel)
@@ -33,6 +37,7 @@ def test_create_application_uses_injected_decision():
     assert app.decision is sentinel
 
 
+# 函数 `test_application_lifecycle_is_idempotent`：自动注释模板，需补充详细说明（Google 风格）。
 def test_application_lifecycle_is_idempotent():
     hardware = CountingHardware()
     app = Application(hardware=hardware)
@@ -45,6 +50,7 @@ def test_application_lifecycle_is_idempotent():
     assert hardware.close_calls == 1
 
 
+# 函数 `test_application_probe_falls_back_to_hardware_cache`：自动注释模板，需补充详细说明（Google 风格）。
 def test_application_probe_falls_back_to_hardware_cache():
     hardware = CountingHardware()
     app = Application(hardware=hardware)
@@ -54,6 +60,7 @@ def test_application_probe_falls_back_to_hardware_cache():
     assert probe["devices"][0]["id"] == "counting"
 
 
+# 函数 `test_factory_creates_components_with_capabilities_dict`：自动注释模板，需补充详细说明（Google 风格）。
 def test_factory_creates_components_with_capabilities_dict():
     factory = ApplicationFactory()
 

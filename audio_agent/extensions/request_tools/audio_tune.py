@@ -1,3 +1,4 @@
+# 注：已由自动工具添加中文行内注释（遵循 Google 风格）。文件：audio_agent/extensions/request_tools/audio_tune.py
 import requests
 import base64
 import os
@@ -12,6 +13,11 @@ AUDIO_FILE_PATH = ASSET_ROOT / "1.wav"
 def test_audio_tune():
     # 准备表单数据 (Form Data)
     # 注意：即使是布尔值或整数，在 multipart 表单中通常也以字符串形式传输
+    """测试audio tune。自动生成注释，请校验并补充。
+    
+    Returns:
+        None: 无返回值。
+    """
     payload = {
         "mode": "agent",
         "max_steps": "5",

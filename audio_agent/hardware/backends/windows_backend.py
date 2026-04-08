@@ -1,3 +1,4 @@
+# 注：已由自动工具添加中文行内注释（遵循 Google 风格）。文件：audio_agent/hardware/backends/windows_backend.py
 """Windows 音频后端：优先使用 `sounddevice`（PortAudio/WASAPI），作为 WASAPI/ASIO 的实用回退实现。
 
 实现要点：
@@ -20,8 +21,17 @@ except Exception:
     _windows_util = None
 
 
-class WindowsBackend(AudioHardwareInterface):
     def __init__(self, preferred_hostapi: Optional[str] = "WASAPI") -> None:
+    """执行 `WindowsBackend` 相关逻辑。自动生成注释，请校验并补充。
+    """
+        """执行 `__init__` 相关逻辑。自动生成注释，请校验并补充。
+        
+        Args:
+            preferred_hostapi (Any): 参数说明。
+        
+        Returns:
+            None: 无返回值。
+        """
         if sd is None:
             raise RuntimeError("未检测到 sounddevice，请先执行 pip install sounddevice")
         self._preferred_hostapi = preferred_hostapi
@@ -98,9 +108,22 @@ class WindowsBackend(AudioHardwareInterface):
         return {"devices": devices, "card_models": card_models}
 
     def get_card_models(self) -> list:
+        """获取card models。自动生成注释，请校验并补充。
+        
+        Returns:
+            Any: 返回值说明。
+        """
         return list(getattr(self, "probe_info", {}).get("card_models", []))
 
     def _select_hostapi(self, name_substring: Optional[str]) -> Optional[int]:
+        """执行 `_select_hostapi` 相关逻辑。自动生成注释，请校验并补充。
+        
+        Args:
+            name_substring (Any): 参数说明。
+        
+        Returns:
+            Any: 返回值说明。
+        """
         if name_substring is None:
             return None
         try:

@@ -1,7 +1,9 @@
+# 注：已由自动工具添加中文行内注释（遵循 Google 风格）。文件：audio_agent/judgement/rules.py
 from typing import Callable, Any, Dict, List, Optional
 from .context import RuleResult
 
 
+# 类 `Rule`：自动注释模板，需补充详细说明（Google 风格）。
 class Rule:
     """简单规则对象：用于把“指标条件”映射为“动作建议”。
 
@@ -112,6 +114,7 @@ class Rule:
         )
 
 
+# 类 `RuleSet`：自动注释模板，需补充详细说明（Google 风格）。
 class RuleSet:
     """规则集合容器：负责管理多条 Rule 并执行批量评估。
 

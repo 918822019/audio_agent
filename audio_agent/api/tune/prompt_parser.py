@@ -1,3 +1,4 @@
+# 注：已由自动工具添加中文行内注释（遵循 Google 风格）。文件：audio_agent/api/tune/prompt_parser.py
 from __future__ import annotations
 
 from typing import Any
@@ -6,6 +7,11 @@ from .contracts import STYLE_PROMPT_HINTS
 
 
 def _empty_prompt_result() -> dict[str, Any]:
+    """执行 `_empty_prompt_result` 相关逻辑。自动生成注释，请校验并补充。
+    
+    Returns:
+        Any: 返回值说明。
+    """
     return {
         "style_id": "natural_chat",
         "confidence": 0.0,
@@ -26,6 +32,14 @@ def _empty_prompt_result() -> dict[str, Any]:
 def _score_prompt_by_keywords(
     text: str,
 ) -> tuple[dict[str, float], list[dict[str, str]]]:
+    """执行 `_score_prompt_by_keywords` 相关逻辑。自动生成注释，请校验并补充。
+    
+    Args:
+        text (Any): 参数说明。
+    
+    Returns:
+        Any: 返回值说明。
+    """
     scores = {key: 0.0 for key in STYLE_PROMPT_HINTS.keys()}
     matched: list[dict[str, str]] = []
 
@@ -40,6 +54,15 @@ def _score_prompt_by_keywords(
 
 
 def _confidence_from_scores(scores: dict[str, float], best_style: str) -> float:
+    """执行 `_confidence_from_scores` 相关逻辑。自动生成注释，请校验并补充。
+    
+    Args:
+        scores (Any): 参数说明。
+        best_style (Any): 参数说明。
+    
+    Returns:
+        Any: 返回值说明。
+    """
     top = float(scores.get(best_style, 0.0))
     sorted_scores = sorted(scores.values(), reverse=True)
     second = float(sorted_scores[1]) if len(sorted_scores) > 1 else 0.0
@@ -48,6 +71,7 @@ def _confidence_from_scores(scores: dict[str, float], best_style: str) -> float:
     return min(1.0, (top - second + 1.0) / (top + 1.0))
 
 
+# 函数 `style_from_prompt`：自动注释模板，需补充详细说明（Google 风格）。
 def style_from_prompt(prompt: str) -> dict[str, Any]:
     """
     使用“关键词打分”方式，从自然语言 prompt 推断目标风格。

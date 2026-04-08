@@ -1,3 +1,4 @@
+# 注：已由自动工具添加中文行内注释（遵循 Google 风格）。文件：audio_agent/domain/agent/types.py
 """Agent 调参运行期状态数据结构定义。"""
 
 from __future__ import annotations
@@ -8,6 +9,7 @@ from typing import Any
 import numpy as np
 
 
+# 类 `BestState`：自动注释模板，需补充详细说明（Google 风格）。
 @dataclass
 class BestState:
     """记录当前最优结果快照。"""
@@ -20,6 +22,7 @@ class BestState:
     applied: np.ndarray | None = None
 
 
+# 类 `CounterState`：自动注释模板，需补充详细说明（Google 风格）。
 @dataclass
 class CounterState:
     """记录迭代过程中的计数器状态。"""
@@ -31,6 +34,7 @@ class CounterState:
     llm_cooldown_left: int = 0
 
 
+# 类 `RuntimeState`：自动注释模板，需补充详细说明（Google 风格）。
 @dataclass
 class RuntimeState:
     """调参主循环的完整运行态。"""
